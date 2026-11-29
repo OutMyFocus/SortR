@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="icon" href="/static/app-icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <meta name="theme-color" content="#0e1013">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="SortR">
+  <title>SortR · Calibrate</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <meta name="color-scheme" content="dark light">
+  <script src="/static/look.js"></script>
+  <style>
+    /* Calibrate: the Mault sorter set up one servo at a time, with a live picture of each part,
+       its sensors read live, and dry test moves. Phone first: everything stacks in one column. */
+    .wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 72px; display: grid; gap: 18px; }
+    .head h1 { margin: 0; font-size: 1.5rem; letter-spacing: -.01em; }
+    .head p { margin: 4px 0 0; }
+    .panel { padding: 18px; display: grid; gap: 14px; min-width: 0; }
+    .panel h2 { margin: 0; font-size: 1.08rem; display: flex; align-items: center; gap: 10px; }
+    .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none;
+           background: var(--grad); color: #fff; font: 700 .85rem var(--font); }
+    .sub { color: var(--muted); font-size: .9rem; margin: 0; }
+    .warnbox { border: 1px solid color-mix(in oklab, var(--warn) 55%, transparent); background: color-mix(in oklab, var(--warn) 10%, transparent);
+               border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; }
+    .warnbox p { margin: 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); flex: none; }
+    .dot.ok { background: var(--good); }
+    .btn { padding: 10px 14px; cursor: pointer; border-radius: 12px; color: inherit; font: inherit; }
+    .btn.big { padding: 14px 16px; font-weight: 650; }
+    /* the parts to pick from: one chip each, in a row that scrolls sideways on a phone */
+    .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+    .chips button { flex: none; display: grid; gap: 2px; text-align: left; padding: 9px 13px; border-radius: 12px; cursor: pointer;
+                    border: 1px solid var(--line); background: var(--raised); color: inherit; font: inherit; }
+    .chips button small { color: var(--muted); font-size: .76rem; }
+    .chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
+    .chips button .tick { color: var(--good); font-weight: 700; }
+    /* the part being set */
+    .stage { display: grid; gap: 12px; grid-template-columns: 1fr; }
+    @media (min-width: 640px) { .stage { grid-template-columns: 1fr 1fr; align-items: center; } }
+    .pic { background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 8px; }
+    .pic svg { display: block; width: 100%; height: auto; }
+    .pic figcaption { color: var(--muted); font-size: .78rem; text-align: center; padding: 2px 4px 4px; }
+    .readout { display: flex; align-items: baseline; justify-content: center; gap: 12px; }
+    .readout b { font: 750 2.6rem var(--display); letter-spacing: -.02em; }
+    .readout span { color: var(--muted); font-size: .9rem; }
+    input[type=range].big { width: 100%; height: 34px; accent-color: var(--accent); }
+    .nudge { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .nudge button { padding: 13px 0; font: 700 1rem var(--mono); }
+    .step { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; display: grid; gap: 4px; }
+    .step b { font-size: 1rem; }
+    .positions { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .pos { border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: grid; gap: 8px; background: var(--raised); }
+    .pos.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+    .pos header { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+    .pos header b { text-transform: capitalize; }
+    .pos header span { font: 600 .9rem var(--mono); }
+    .pos .row { display: grid; grid-template-columns: 1fr; gap: 6px; }
+    .pos .row .btn { padding: 10px 6px; }
+    .pos .changed { color: var(--accent); }
+    .err { color: var(--warn); font-size: .9rem; margin: 0; }
+    /* sensors */
+    .sensors { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .sensor { border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 6px; justify-items: center; text-align: center; background: var(--raised); }
+    .lamp { width: 54px; height: 54px; border-radius: 50%; background: var(--hover); border: 2px solid var(--line-strong); transition: background .12s, box-shadow .12s; }
+    .sensor.card .lamp { background: var(--good); box-shadow: 0 0 22px color-mix(in oklab, var(--good) 70%, transparent); border-color: transparent; }
+    .sensor.off .lamp { background: repeating-linear-gradient(45deg, var(--hover) 0 6px, transparent 6px 12px); }
+    .sensor b { font-size: 1rem; }
+    .sensor small { color: var(--muted); }
+    .flash { animation: flash .6s ease-out; }
+    @keyframes flash { from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--good) 80%, transparent); } to { box-shadow: 0 0 0 18px transparent; } }
+    /* test moves */
+    .tests { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+    .tests .btn { display: grid; gap: 2px; text-align: center; white-space: normal; padding: 12px 8px; }
+    .tests .btn small { color: var(--muted); font-weight: 400; font-size: .78rem; }
+    .result { font-size: .95rem; margin: 0; min-height: 1.3em; }
+    .map svg { width: 100%; max-width: 520px; height: auto; display: block; margin: 0 auto; }
+    .map .box { fill: var(--panel-solid); stroke: var(--line-strong); stroke-width: 2; }
+    .map .bin { fill: var(--panel-solid); stroke: var(--line-strong); stroke-width: 2; }
+    .map .bin.hl { stroke: var(--accent); fill: color-mix(in srgb, var(--accent) 20%, var(--panel-solid)); }
+    .map .arrow { fill: none; stroke: var(--muted); stroke-width: 2; marker-end: url(#cal-arrow); }
+    .map .arrow.hl { stroke: var(--accent); stroke-width: 3; }
+    .map text { fill: var(--text); font: 650 18px var(--font); }
+    .map text.muted { fill: var(--muted); font-weight: 500; font-size: 15px; }
+    label.inline { display: flex; gap: 8px; align-items: center; }
+    label.inline input[type=number] { width: 5.5em; padding: 8px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised); color: inherit; font: inherit; }
+    #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--panel-solid); z-index: 50;
+             border: 1px solid var(--line-strong); padding: 10px 16px; border-radius: 12px; max-width: calc(100% - 32px); box-shadow: var(--shadow-pop); }
+    @media (max-width: 420px) { .readout b { font-size: 2.2rem; } .panel { padding: 14px; } }
+  </style>
+</head>
+<body>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+  <marker id="cal-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0 0 L10 5 L0 10 Z" fill="var(--muted)" /></marker>
+  <symbol id="i-logo" viewBox="0 0 24 24">
+      <rect x="3.6" y="4.2" width="9" height="13" rx="1.9" transform="rotate(-14 8.1 10.7)" fill="currentColor" opacity=".38" />
+      <rect x="6.2" y="4.6" width="9" height="13" rx="1.9" transform="rotate(-4 10.7 11.1)" fill="currentColor" opacity=".62" />
+      <rect x="9.2" y="5.4" width="9.4" height="13.6" rx="1.9" transform="rotate(8 13.9 12.2)" fill="currentColor" />
+      <path d="M13.9 8.6c.4 2 1.1 2.8 3.1 3.2-2 .4-2.7 1.2-3.1 3.2-.4-2-1.1-2.8-3.1-3.2 2-.4 2.7-1.2 3.1-3.2Z" transform="rotate(8 13.9 12.2)" fill="var(--logo-spark, var(--bg))" />
+    </symbol>
+</svg>
+<header class="top">
+  <div class="brand"><svg class="logo"><use href="#i-logo" /></svg><span>SortR</span></div>
+</header>
+<script src="/static/shell.js"></script>
+<div class="wrap">
+  <div class="head">
+    <h1>Calibrate</h1>
+    <p class="sub">Set up the Mault sorter one servo at a time, check its sensors, then try each move without a card.
+      Everything you save is kept on the sorter's Pi.</p>
+  </div>
+
+  <section class="panel" id="setupPanel">
+    <h2><span class="num">1</span>Your build</h2>
+    <div class="row"><span class="dot" id="boardDot"></span><span id="boardText" class="sub">Checking the servo board…</span></div>
+    <p class="sub" id="remoteNote" hidden></p>
+    <div class="warnbox" id="notMault" hidden>
+      <p><b>This page sets up the Mault sorter.</b> The app is set to another machine right now.</p>
+      <div class="row"><button class="btn primary" id="toMault">Switch to the Mault sorter</button></div>
+    </div>
+    <div class="row">
+      <span class="sub">Sorting modules built</span>
+      <div class="seg" id="modules" role="group" aria-label="Sorting modules built">
+        <button type="button" data-n="1" aria-pressed="false">1 module</button>
+        <button type="button" data-n="2" aria-pressed="false">2 modules</button>
+      </div>
+    </div>
+    <div class="warnbox" id="narrow" hidden>
+      <p><b>Wider servo travel is off.</b> The angles on this page (closed about 155, open about 50) need it on,
+        or the paddles won't swing far enough.</p>
+      <div class="row"><button class="btn primary" id="wideOn">Turn it on</button></div>
+    </div>
+    <p class="sub">Before a horn goes on: pick the part below, press its first position (<b>closed</b>, or
+      <b>centre</b> for the pusher) so the servo turns there, hold the part in that place, then press the horn on
+      and screw it in.</p>
+  </section>
+
+  <section class="panel" id="servoPanel">
+    <h2><span class="num">2</span>Servos</h2>
+    <div class="chips" id="chips" role="group" aria-label="Pick a part"></div>
+    <div class="stage">
+      <figure class="pic" style="margin:0"><svg id="partPic" viewBox="0 0 320 210" role="img" aria-label="The part"></svg>
+        <figcaption>A drawing, not to scale. The coloured part follows your slider.</figcaption></figure>
+      <figure class="pic" style="margin:0"><svg id="dial" viewBox="0 0 320 190" role="img" aria-label="Servo angle"></svg>
+        <figcaption>The servo's angle. Marks are the saved positions; keep away from the red ends.</figcaption></figure>
+    </div>
+    <div class="readout"><b id="angle">90°</b><span id="pct">Mault app 50 %</span></div>
+    <input type="range" class="big" id="slider" min="0" max="180" step="1" value="90" aria-label="Servo angle">
+    <div class="nudge">
+      <button class="btn" data-nudge="-5">−5</button><button class="btn" data-nudge="-1">−1</button>
+      <button class="btn" data-nudge="1">+1</button><button class="btn" data-nudge="5">+5</button>
+    </div>
+    <p class="err" id="endWarn" hidden></p>
+    <div class="step" id="guide"></div>
+    <div class="positions" id="positions"></div>
+    <div class="row">
+      <button class="btn ghost" id="relaxOne">Let this servo go</button>
+      <button class="btn primary" id="nextPart">Next part →</button>
+    </div>
+  </section>
+
+  <section class="panel" id="feedPanel">
+    <h2><span class="num">3</span>Feeder</h2>
+    <p class="sub">The feeder is the 360° servo on channel 15: it has no angles, only a speed and a direction.
+      Put a few cards in the hopper.</p>
+    <label class="inline" style="flex-wrap:wrap">Speed <input type="range" id="feedSpeed" min="0.1" max="1" step="0.05" style="flex:1;min-width:140px;accent-color:var(--accent)">
+      <output id="feedSpeedOut" style="font:600 .95rem var(--mono)">0.5</output></label>
+    <div class="row">
+      <label class="inline">Push for <input type="number" id="feedSecs" min="0.05" max="5" step="0.05"> s</label>
+      <label class="inline">Keep pushing after gate 1 sees it <input type="number" id="feedAfter" min="0" max="1" step="0.05"> s</label>
+    </div>
+    <div class="tests">
+      <button class="btn" id="feedFwd">Push<small>forward, for the seconds above</small></button>
+      <button class="btn" id="feedBack">Back<small>backward, same time</small></button>
+      <button class="btn primary" id="feedGate">Feed to the gate<small style="color:inherit;opacity:.8">until gate 1 sees a card</small></button>
+      <button class="btn ghost" id="feedStop">Stop</button>
+    </div>
+    <label class="switch"><input type="checkbox" id="feedReverse"><span></span>Feeder turns the other way (cards go back
+      into the hopper on Push)</label>
+    <div class="row"><button class="btn" id="feedSave">Save speed and times</button></div>
+    <p class="result" id="feedResult"></p>
+  </section>
+
+  <section class="panel" id="sensorPanel">
+    <h2><span class="num">4</span>Sensors</h2>
+    <label class="switch big"><input type="checkbox" id="fitted"><span></span>My sensors are wired (hopper on pin 36, gate 1 on pin 38)</label>
+    <div class="sensors" id="sensors"></div>
+    <p class="sub"><b>To set one:</b> nothing in front of it, turn its little blue screw until its second LED goes
+      off. Hold a card where a card passes: turn back slowly until the LED (and the light here) just comes on. Take the
+      card away: both go off again.</p>
+  </section>
+
+  <section class="panel" id="testPanel">
+    <h2><span class="num">5</span>Test moves</h2>
+    <p class="sub">The moves of a real sort, without feeding or reading a card. Try them empty first, then with a card
+      laid in module 1.</p>
+    <figure class="map" style="margin:0"><svg id="map" viewBox="0 0 520 300" role="img" aria-label="Where each bin is"></svg></figure>
+    <div class="tests" id="tests"></div>
+    <p class="result" id="testResult"></p>
+  </section>
+</div>
+<div id="toast" hidden></div>
+<div id="toastLive" class="sr-only" role="status" aria-live="polite"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const KIND = (part) => part.endsWith("_door") ? "floor" : part.endsWith("_paddle") ? "side" : part.endsWith("_push") ? "pusher" : "other";
+const KIND_NAME = { floor: "Floor paddle", side: "Side paddles", pusher: "Pusher", other: "Servo" };
+const moduleOf = (part) => (/^m(\d)_/.exec(part) || [])[1];
+const nameOf = (part) => `${KIND_NAME[KIND(part)]}${moduleOf(part) ? " · module " + moduleOf(part) : ""}`;
+// What each position looks like, in the order to set them (the first one is where the horn goes on).
+const GUIDE = {
+  floor: { closed: "Shut: the floor paddle lies flat under the card, so the card can't drop through. Set this one first: the horn goes on here.",
+           open: "Open: the floor paddle swings down out of the way, so the card drops on to the next module (or out the end)." },
+  side: { closed: "Shut: the side paddles stand up beside the card and keep it in the middle. The horn goes on here.",
+          open: "Open: they swing down out of the pusher's way, so the card can be pushed off the side." },
+  pusher: { centre: "Middle: the arm stands straight, clear of both walls. The horn goes on here.",
+            left: "Left (bin 1 side on module 1): swing towards that wall and stop just before it touches.",
+            right: "Right (bin 2 side on module 1): the same towards the other wall." },
+};
+const SAFE = [10, 170];
+let last = null, part = null, built = false;
+let toastTimer;
+function toast(text) {
+  const t = $("toast"); t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 4000);
+  const live = $("toastLive"); live.textContent = ""; requestAnimationFrame(() => { live.textContent = text; });
+}
+async function answerOf(res) {
+  try { return await res.json(); } catch (e) { return { error: `The sorter answered with an error (${res.status}).` }; }
+}
+async function api(path, body) {
+  try {
+    const res = await fetch(path, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json" },
+                                    body: body ? JSON.stringify(body) : undefined });
+    return await answerOf(res);
+  } catch (e) { return { error: "Couldn't reach the sorter." }; }
+}
+// A call that changes the machine: the answer is the machine's state, shown at once.
+async function call(path, body) {
+  const d = await api(path, body);
+  if (d.error) { toast(d.error); return null; }
+  if (d.parts) show(d);
+  return d;
+}
+
+// --- numbers: angle <-> pulse <-> Mault's percent ---------------------------------------------
+function percentOf(angle) {
+  if (!last || !last.pulse) return null;
+  const [lo, hi] = last.pulse, [t0, t1] = last.percent_ticks || [120, 490];
+  const us = lo + (angle / 180) * (hi - lo), ticks = us / (1e6 / 50 / 4096);
+  return Math.round(((ticks - t0) / (t1 - t0)) * 100);
+}
+
+// --- the page from the machine's state --------------------------------------------------------
+function show(s) {
+  last = s;
+  const ok = s.servos && s.servos.ok;
+  $("boardDot").classList.toggle("ok", !!ok);
+  $("boardText").textContent = ok ? "Servo board found." : (s.servos && s.servos.error) || "Servo board not found.";
+  $("remoteNote").hidden = !s.remote;
+  if (s.remote) $("remoteNote").textContent = `This page drives the sorter's Pi at ${s.remote}: moves and saves happen there.`;
+  const mault = s.model === "mault";
+  $("notMault").hidden = mault || s.model == null;
+  for (const id of ["servoPanel", "feedPanel", "sensorPanel", "testPanel"]) $(id).hidden = !mault;
+  for (const b of $("modules").querySelectorAll("button")) b.setAttribute("aria-pressed", String(+b.dataset.n === (s.modules || 1)));
+  $("narrow").hidden = !mault || !!s.wide_travel;
+  if (!mault) return;
+  const names = Object.keys(s.parts).sort((a, b) => s.parts[a].channel - s.parts[b].channel);
+  if (!part || !s.parts[part]) part = names[0];
+  drawChips(names);
+  drawPart(!built);
+  drawTests();
+  if (!built) {
+    built = true;
+    const f = s.feeder_defaults || {};
+    $("feedSpeed").value = f.speed ?? 0.5; $("feedSpeedOut").value = (+$("feedSpeed").value).toFixed(2);
+    $("feedSecs").value = f.seconds ?? 0.5; $("feedAfter").value = f.push ?? 0;
+    $("feedReverse").checked = !!f.reverse;
+  }
+}
+function drawChips(names) {
+  const key = names.join() + "|" + part + "|" + names.map((n) => JSON.stringify(last.parts[n].positions)).join();
+  if ($("chips").dataset.key === key) return;
+  $("chips").dataset.key = key;
+  $("chips").innerHTML = names.map((n) => {
+    const p = last.parts[n], done = Object.entries(p.positions).some(([k, a]) => a !== p.factory[k]);
+    return `<button type="button" data-part="${n}" aria-pressed="${n === part}"><span>${esc(KIND_NAME[KIND(n)])}${done ? ' <span class="tick" title="Has saved angles">✓</span>' : ""}</span>
+      <small>module ${esc(moduleOf(n) || "-")} · channel ${p.channel}</small></button>`;
+  }).join("");
+}
+$("chips").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-part]"); if (!b) return;
+  part = b.dataset.part; $("chips").dataset.key = ""; drawChips(Object.keys(last.parts).sort((a, c) => last.parts[a].channel - last.parts[c].channel));
+  target = null; drawPart(true);
+});
+
+let target = null;   // the position being set (highlighted, and named in the guide)
+// Parts whose servo this page has moved (slider, nudge, Go). Until then the slider only shows a
+// saved angle, not where the servo is, so Save stays off: a servo that let go could be anywhere.
+const touched = new Set();
+function drawPart(moveSlider) {
+  const p = last.parts[part]; if (!p) return;
+  const order = Object.keys(p.positions);
+  if (!target || !(target in p.positions)) target = order[0];
+  if (moveSlider || (p.angle != null && document.activeElement !== $("slider"))) {
+    if (p.angle != null) $("slider").value = p.angle;
+    else if (moveSlider && !touched.has(part)) $("slider").value = p.positions[target];
+  }
+  const ready = touched.has(part);
+  const a = +$("slider").value;
+  $("angle").textContent = `${Math.round(a)}°`;
+  const pc = percentOf(a);
+  $("pct").textContent = pc == null ? "" : `Mault app ${pc} %`;
+  const w = $("endWarn");
+  w.hidden = !(a < SAFE[0] || a > SAFE[1]);
+  w.textContent = `Near the servo's end (keep it ${SAFE[0]}–${SAFE[1]}): it buzzes and wears out there. Move the horn a tooth instead.`;
+  const kind = KIND(part), g = (GUIDE[kind] || {})[target] || "";
+  const i = order.indexOf(target);
+  $("guide").innerHTML = `<span class="sub">${esc(nameOf(part))} · step ${i + 1} of ${order.length}</span>
+    <b>Set “${esc(target)}”</b><span>${esc(g)}</span>
+    <span class="sub">${ready ? `Drag the slider (or tap −1 / +1) until it sits right, then press <b>Save as ${esc(target)}</b>.`
+      : `First press <b>Go to ${esc(target)}</b> (or move the slider) so the servo turns: Save comes on after that.`}</span>`;
+  $("positions").innerHTML = order.map((pos) => {
+    const v = p.positions[pos], changed = v !== p.factory[pos];
+    return `<div class="pos${pos === target ? " on" : ""}" data-pos="${pos}"><header><b>${esc(pos)}</b>
+      <span class="${changed ? "changed" : ""}" title="${changed ? "Saved (it was " + p.factory[pos] + "°)" : "Not saved yet: the starting guess"}">${v}°${changed ? " ✓" : ""}</span></header>
+      <div class="row"><button class="btn primary" data-save="${pos}"${ready ? "" : " disabled"}>Save as ${esc(pos)}</button><button class="btn" data-go="${pos}">Go to ${esc(pos)}</button></div></div>`;
+  }).join("");
+  $("partPic").innerHTML = picture(kind, pose(kind, p.positions, a));
+  $("dial").innerHTML = dial(a, p.positions);
+}
+// How far the part is between its positions: 0 shut .. 1 open, or -1 left .. 1 right for the pusher.
+function pose(kind, pos, a) {
+  if (kind === "pusher") {
+    const c = pos.centre ?? 90, d = a - c, l = (pos.left ?? 70) - c, r = (pos.right ?? 110) - c;
+    if (d === 0) return 0;
+    if (l !== 0 && Math.sign(d) === Math.sign(l)) return -Math.min(1.4, d / l);
+    return r !== 0 ? Math.min(1.4, d / r) : 0;
+  }
+  const c = pos.closed ?? 155, o = pos.open ?? 50;
+  return o === c ? 0 : Math.max(-0.3, Math.min(1.3, (a - c) / (o - c)));
+}
+// A front view of one module: the card in its channel, the floor paddle under it, the side paddles
+// beside it, the pusher above. The part being set is drawn in the accent colour at its live pose.
+function picture(kind, t) {
+  const hl = (k) => kind === k ? 'stroke="var(--accent)" fill="var(--accent)"' : 'stroke="var(--muted)" fill="var(--muted)" opacity=".55"';
+  const floorAngle = kind === "floor" ? t * 65 : 0, sideAngle = kind === "side" ? t * 75 : 0, pushAngle = kind === "pusher" ? t * 30 : 0;
+  const m = (last && moduleOf(part)) || 1, lb = m === "2" ? 3 : 1;
+  return `
+    <rect x="8" y="118" width="62" height="70" rx="6" fill="none" stroke="var(--line-strong)" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="39" y="158" text-anchor="middle" fill="var(--muted)" font-size="13" font-weight="600">Bin ${lb}</text>
+    <rect x="250" y="118" width="62" height="70" rx="6" fill="none" stroke="var(--line-strong)" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="281" y="158" text-anchor="middle" fill="var(--muted)" font-size="13" font-weight="600">Bin ${lb + 1}</text>
+    <rect x="106" y="134" width="108" height="5" rx="1.5" fill="var(--gold)" opacity=".9"/>
+    <text x="200" y="128" text-anchor="middle" fill="var(--muted)" font-size="11">card</text>
+    <g transform="rotate(${floorAngle} 96 146)"><rect x="96" y="142" width="128" height="8" rx="3" ${hl("floor")}/></g>
+    <circle cx="96" cy="146" r="4" fill="var(--text)"/>
+    <g transform="rotate(${-sideAngle} 92 140)"><rect x="88" y="84" width="8" height="56" rx="3" ${hl("side")}/></g>
+    <g transform="rotate(${sideAngle} 228 140)"><rect x="224" y="84" width="8" height="56" rx="3" ${hl("side")}/></g>
+    <circle cx="92" cy="140" r="3.5" fill="var(--text)"/><circle cx="228" cy="140" r="3.5" fill="var(--text)"/>
+    <g transform="rotate(${-pushAngle} 160 26)"><rect x="155" y="26" width="10" height="96" rx="4" ${hl("pusher")}/><rect x="146" y="112" width="28" height="10" rx="3" ${hl("pusher")}/></g>
+    <circle cx="160" cy="26" r="5" fill="var(--text)"/>
+    <text x="160" y="204" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="650">${esc(KIND_NAME[kind])} · module ${m}, seen from the front</text>`;
+}
+// The servo's half circle: 0 on the left, 180 on the right (as the horn guide pictures), needle at the slider.
+function dial(a, positions) {
+  const cx = 160, cy = 160, r = 120;
+  const pt = (deg, rr) => { const t = Math.PI * (1 - deg / 180); return [cx + rr * Math.cos(t), cy - rr * Math.sin(t)]; };
+  const arc = (d0, d1, rr) => { const [x0, y0] = pt(d0, rr), [x1, y1] = pt(d1, rr); return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${rr} ${rr} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+  let out = `<path d="${arc(0, 180, r)} Z" fill="var(--raised)" stroke="var(--line-strong)" stroke-width="2"/>
+    <path d="${arc(0, SAFE[0], r - 4)}" stroke="var(--bad)" stroke-width="8" fill="none" opacity=".7"/>
+    <path d="${arc(SAFE[1], 180, r - 4)}" stroke="var(--bad)" stroke-width="8" fill="none" opacity=".7"/>`;
+  for (let d = 0; d <= 180; d += 30) {
+    const [x0, y0] = pt(d, r), [x1, y1] = pt(d, r - 10), [tx, ty] = pt(d, r + 14);
+    out += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="var(--muted)" stroke-width="2"/>
+      <text x="${tx}" y="${ty + 4}" text-anchor="middle" fill="var(--muted)" font-size="11">${d}</text>`;
+  }
+  let labels = "", prevAngle = -99, prevR = r - 76;
+  // Labels of positions close together (a pusher's left, centre and right) take turns at two
+  // distances from the middle, so they don't print over each other.
+  for (const [pos, v] of Object.entries(positions).sort((x, y) => x[1] - y[1])) {
+    const lr = v - prevAngle < 34 && prevR === r - 44 ? r - 76 : r - 44;
+    prevAngle = v; prevR = lr;
+    const [x0, y0] = pt(v, r - 2), [x1, y1] = pt(v, r - 26), [tx, ty] = pt(v, lr), on = pos === target;
+    out += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${on ? "var(--accent)" : "var(--good)"}" stroke-width="${on ? 5 : 3}"/>`;
+    labels += `<text x="${tx}" y="${ty + 4}" text-anchor="middle" fill="${on ? "var(--accent)" : "var(--text)"}" font-size="12" font-weight="650"
+      stroke="var(--panel-solid)" stroke-width="4" paint-order="stroke">${esc(pos)} ${Math.round(v)}°</text>`;
+  }
+  const [nx, ny] = pt(a, r - 8);
+  out += `<line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" opacity=".9"/>
+    <circle cx="${cx}" cy="${cy}" r="9" fill="var(--text)"/>` + labels;
+  return out;
+}
+
+// --- moving the servo -------------------------------------------------------------------------
+let busy = false, pending = null;
+async function send(angle) {     // at most one move in flight, always ending where you let go
+  if (busy) { pending = angle; return; }
+  busy = true;
+  try { await call("/api/machine/move", { channel: last.parts[part].channel, angle }); } finally { busy = false; }
+  if (pending != null) { const next = pending; pending = null; send(next); }
+}
+$("slider").addEventListener("input", () => { touched.add(part); drawPart(); send(+$("slider").value); });
+for (const b of document.querySelectorAll("[data-nudge]")) {
+  b.onclick = () => {
+    const v = Math.max(0, Math.min(180, +$("slider").value + +b.dataset.nudge));
+    $("slider").value = v; touched.add(part); drawPart(); send(v);
+  };
+}
+$("positions").addEventListener("click", async (e) => {
+  const go = e.target.closest("[data-go]"), sv = e.target.closest("[data-save]");
+  const box = e.target.closest(".pos");
+  if (box && !go && !sv) { target = box.dataset.pos; drawPart(); return; }
+  if (go) {
+    target = go.dataset.go;
+    const got = await call("/api/machine/move", { part, position: target });
+    if (got) { $("slider").value = got.parts[part].positions[target]; touched.add(part); drawPart(); }
+  }
+  if (sv) {
+    const pos = sv.dataset.save, angle = +$("slider").value;
+    target = pos;
+    const got = await call("/api/machine/save", { part, position: pos, angle });
+    if (!got) return;
+    const kept = got.parts && got.parts[part] && got.parts[part].positions[pos];
+    if (kept == null || Math.abs(+kept - angle) > 0.5) {
+      toast(`Not saved! The sorter still has ${kept == null ? "nothing" : kept + "°"} for ${pos}. Open the Pi's own page (http://10.0.0.247:5000/machine/calibrate?stay=1) and save it there.`);
+      return;
+    }
+    // On to the next position of this part, then the next part.
+    const order = Object.keys(got.parts[part].positions), i = order.indexOf(pos);
+    toast(`Saved: ${nameOf(part)} “${pos}” is ${angle}°.` + (i + 1 < order.length ? ` Next: ${order[i + 1]}.` : " This part is done."));
+    if (i + 1 < order.length) target = order[i + 1];
+    drawPart();
+  }
+});
+$("relaxOne").onclick = async () => {
+  if (await call("/api/machine/move", { channel: last.parts[part].channel, angle: null })) { touched.delete(part); drawPart(); }
+};
+$("nextPart").onclick = () => {
+  const names = Object.keys(last.parts).sort((a, b) => last.parts[a].channel - last.parts[b].channel);
+  part = names[(names.indexOf(part) + 1) % names.length]; target = null;
+  $("chips").dataset.key = ""; drawChips(names); drawPart(true);
+  $("servoPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
+// --- build settings ---------------------------------------------------------------------------
+$("modules").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-n]"); if (!b) return;
+  const got = await call("/api/machine/save", { mault_modules: +b.dataset.n });
+  if (got) toast(+b.dataset.n === 2 ? "Saved: 2 modules. Module 2's servos (channels 3-5) and bins 3 and 4 are on." : "Saved: 1 module. Cards that pass through drop out the end.");
+});
+$("wideOn").onclick = async () => { if (await call("/api/machine/save", { wide_travel: true })) toast("Saved: Wider servo travel is on."); };
+$("toMault").onclick = async () => { if (await call("/api/machine/save", { model: "mault" })) toast("Saved: this is the Mault sorter now. Every servo let go."); };
+
+// --- feeder -----------------------------------------------------------------------------------
+$("feedSpeed").oninput = () => { $("feedSpeedOut").value = (+$("feedSpeed").value).toFixed(2); };
+const feed = (backward) => call("/api/machine/feed", { seconds: +$("feedSecs").value, speed: +$("feedSpeed").value, backward });
+$("feedFwd").onclick = () => feed(false);
+$("feedBack").onclick = () => feed(true);
+$("feedStop").onclick = () => call("/api/machine/stop", {});
+$("feedGate").onclick = async () => {
+  $("feedResult").textContent = "Feeding, watching gate 1…";
+  const d = await api("/api/machine/feed_gate", { speed: +$("feedSpeed").value });
+  $("feedResult").textContent = d.error || (d.feed && d.feed.message) || "";
+  if (d.parts) show(d);
+};
+$("feedReverse").onchange = async (e) => {
+  if (await call("/api/machine/save", { reverse: e.target.checked }))
+    toast(e.target.checked ? "Saved: the feeder turns the other way now." : "Saved: the feeder turns the normal way.");
+};
+$("feedSave").onclick = async () => {
+  if (await call("/api/machine/save", { seconds: +$("feedSecs").value, speed: +$("feedSpeed").value, push: +$("feedAfter").value || 0 }))
+    toast("Saved: the feeder uses this speed and these times from now on.");
+};
+
+// --- sensors, read live -----------------------------------------------------------------------
+const SENSOR_NAME = { hopper: "Hopper", 1: "Gate 1", 2: "Gate 2" };
+const counts = {};
+function showSensors(g) {
+  $("fitted").checked = !!g.fitted;
+  const box = $("sensors"), keys = ["hopper", "1", "2"].filter((k) => k in (g.pins || {}));
+  if (box.dataset.keys !== keys.join()) {
+    box.dataset.keys = keys.join();
+    box.innerHTML = keys.map((k) => `<div class="sensor" id="s-${k}"><div class="lamp"></div><b>${esc(SENSOR_NAME[k] || k)}</b>
+      <span class="state">…</span><small>GPIO${esc(g.pins[k])} · seen <span class="count">0</span>×</small></div>`).join("");
+  }
+  for (const k of keys) {
+    const el = $("s-" + k), now = g.now[k], seen = g.seen ? g.seen[k] : now;
+    el.classList.toggle("off", now == null);
+    el.classList.toggle("card", !!seen);
+    const word = k === "hopper" ? ["Cards in it", "Empty"] : ["Card!", "Clear"];
+    el.querySelector(".state").textContent = now == null ? "Not wired" : (seen ? word[0] : word[1]);
+    const was = el.dataset.was === "1";
+    if (seen && !was) {
+      counts[k] = (counts[k] || 0) + 1;
+      const lamp = el.querySelector(".lamp"); lamp.classList.remove("flash"); void lamp.offsetWidth; lamp.classList.add("flash");
+    }
+    el.dataset.was = seen ? "1" : "0";
+    el.querySelector(".count").textContent = counts[k] || 0;
+  }
+}
+let watching = false;
+async function watchSensors() {
+  if (watching) return;
+  watching = true;
+  while (!document.hidden && last && last.model === "mault") {
+    const g = await api("/api/machine/gates?ms=250");
+    if (g.error) { await new Promise((r) => setTimeout(r, 2000)); continue; }
+    showSensors(g);
+    if (!g.fitted) await new Promise((r) => setTimeout(r, 1500));
+  }
+  watching = false;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) watchSensors(); });
+$("fitted").onchange = async (e) => {
+  const d = await api("/api/machine/health/sensors", { kind: "full", fitted: e.target.checked });
+  if (d.error) { toast(d.error); e.target.checked = !e.target.checked; return; }
+  toast(e.target.checked ? "Saved: the sensors are read now. Wave a card in front of each one." : "Saved: the sensors aren't read.");
+};
+
+// --- test moves -------------------------------------------------------------------------------
+function drawTests() {
+  const two = (last.modules || 1) === 2, bins = last.bins || [];
+  const key = bins.join() + two;
+  if ($("tests").dataset.key === key) return;
+  $("tests").dataset.key = key;
+  const label = { 1: ["Bin 1", "module 1, pushed left"], 2: ["Bin 2", "module 1, pushed right"],
+                  3: ["Bin 3", "module 2, pushed left"], 4: ["Bin 4", "module 2, pushed right"],
+                  5: [two ? "Bin 5 (end)" : "Pass through", two ? "through both floors" : "drops through module 1's floor"] };
+  $("tests").innerHTML = bins.map((b) => `<button class="btn" data-bin="${b}">${esc(label[b] ? label[b][0] : "Bin " + b)}<small>${esc(label[b] ? label[b][1] : "")}</small></button>`).join("")
+    + `<button class="btn" id="tFeed">Feed<small>to gate 1</small></button>
+       <button class="btn" id="tHome">Home<small>everything shut, pushers in the middle</small></button>
+       <button class="btn ghost" id="tRelax">Relax all<small>every servo lets go</small></button>`;
+  $("tFeed").onclick = () => $("feedGate").click();
+  $("tHome").onclick = async () => { $("testResult").textContent = "Going home…"; if (await call("/api/machine/home", {})) $("testResult").textContent = "Every part is home: floors and side paddles shut, pushers in the middle."; };
+  $("tRelax").onclick = async () => { if (await call("/api/machine/relax", {})) $("testResult").textContent = "Every servo let go."; };
+  drawMap(null);
+}
+$("tests").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-bin]"); if (!b) return;
+  const n = b.dataset.bin;
+  for (const x of $("tests").querySelectorAll("button")) x.disabled = true;
+  drawMap(n);
+  $("testResult").textContent = `Moving as for bin ${n}…`;
+  const d = await api("/api/machine/drop", { bin: +n, wait: false });
+  $("testResult").textContent = d.error || `Done: moved as for ${n === "5" ? ((last.modules || 1) === 2 ? "the end bin" : "a pass-through") : "bin " + n}, and everything is back.`;
+  if (d.parts) show(d);
+  for (const x of $("tests").querySelectorAll("button")) x.disabled = false;
+});
+for (const type of ["mouseover", "focusin"]) $("tests").addEventListener(type, (e) => { const b = e.target.closest("[data-bin]"); drawMap(b ? b.dataset.bin : null); });
+$("tests").addEventListener("mouseleave", () => drawMap(null));
+// Where each bin is: the feeder at the top, a module per row with its two bins at the sides,
+// the end below. The bin being tried lights up with the path the card takes.
+function drawMap(hl) {
+  const two = last && (last.modules || 1) === 2;
+  const rows = two ? [1, 2] : [1];
+  let y = 14, out = `<rect class="box" x="200" y="${y}" width="120" height="34" rx="8"/><text x="260" y="${y + 22}" text-anchor="middle">Feeder</text>`;
+  y += 34;
+  rows.forEach((m) => {
+    const top = y + 24, left = (m - 1) * 2 + 1, right = left + 1, on = (b) => hl === String(b);
+    const through = hl === "5" || (hl && +hl > right);
+    out += `<path class="arrow${hl ? " hl" : ""}" d="M260 ${y} V${top - 2}"/>
+      <rect class="box" x="175" y="${top}" width="170" height="56" rx="8"/><text x="260" y="${top + 25}" text-anchor="middle">Module ${m}</text>
+      <text class="muted" x="260" y="${top + 45}" text-anchor="middle">${through ? "floor opens" : on(left) || on(right) ? "sides open, push" : "floor, sides, pusher"}</text>
+      <path class="arrow${on(left) ? " hl" : ""}" d="M173 ${top + 28} H122"/><path class="arrow${on(right) ? " hl" : ""}" d="M347 ${top + 28} H398"/>
+      <rect class="bin${on(left) ? " hl" : ""}" x="10" y="${top + 4}" width="110" height="48" rx="8"/><text x="65" y="${top + 34}" text-anchor="middle">Bin ${left}</text>
+      <rect class="bin${on(right) ? " hl" : ""}" x="400" y="${top + 4}" width="110" height="48" rx="8"/><text x="455" y="${top + 34}" text-anchor="middle">Bin ${right}</text>`;
+    y = top + 56;
+    if (!through && m === rows[rows.length - 1]) return;
+  });
+  out += `<path class="arrow${hl === "5" ? " hl" : ""}" d="M260 ${y} V${y + 22}"/>
+    <rect class="bin${hl === "5" ? " hl" : ""}" x="190" y="${y + 24}" width="140" height="40" rx="8"/>
+    <text x="260" y="${y + 49}" text-anchor="middle">${two ? "Bin 5 (end)" : "Pass through"}</text>`;
+  const h = y + 72;
+  $("map").setAttribute("viewBox", `0 0 520 ${h}`);
+  $("map").innerHTML = out;
+}
+
+try {
+  const look = JSON.parse(localStorage.getItem("mtg-scanner-look") || "{}");
+  if (look.theme) document.documentElement.dataset.theme = look.theme;
+  if (look.accent) document.documentElement.style.setProperty("--accent", look.accent);
+} catch (e) {}
+call("/api/machine").then((s) => { if (s) watchSensors(); });
+</script>
+</body>
+</html>

@@ -71,10 +71,22 @@ down. Until then the Pi keeps its own charger, with both on one switched power b
 
 ## Setting it up in SortR
 
-1. **Machine** page: *Which machine* is **Mault sorter** (the default).
-2. Centre each servo at 90 with its slider before pressing its horn on, then set each position and
-   save it under its name. The angles in `config.py` (`SERVOS_MAULT`) are only starting points.
-3. Try **Bin 1** to **Bin 5** and the feed buttons.
+Use the **Calibrate** page (Machine menu, or `/machine/calibrate`). It works on a phone.
+
+1. **Your build**: pick how many sorting modules are built (1 while testing; module 2's servos on
+   channels 3-5 and bins 3 and 4 appear when you pick 2). Wider servo travel must be on.
+2. **Servos**: pick a part (floor paddle, side paddles, pusher, per module). Press **Go to closed**
+   (the pusher: **Go to centre**) so the servo turns there, hold the part in place and press the horn
+   on. Then for each position: slide or tap -1 / +1 until it sits right and press **Save as ...**.
+   The dial shows the angle and the saved positions; the number beside it is the same angle in
+   Mault's own app percent (ticks 120-490 at 50 Hz), to match the build video. Starting points with
+   Wider servo travel on: paddles closed 155 / open 50, pusher centre 90 / left 70 / right 110.
+3. **Feeder**: speed, direction, a timed push, and **Feed to the gate** (turns until gate 1 sees a
+   card, then keeps pushing for the saved extra time).
+4. **Sensors**: tick *My sensors are wired*. Each sensor's light on the page turns green while it
+   sees a card, and counts every card that flicks past. Set each one with its blue screw.
+5. **Test moves**: Bin 1, Bin 2 (and 3, 4), pass-through / end bin, Feed, Home and Relax all, without
+   feeding or reading a card.
 
 Not in yet: full sort runs on this machine (feeding to the first gate, scanning there and sorting
 on their own). They need the built machine to place the camera and test the gate sensors.

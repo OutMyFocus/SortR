@@ -200,12 +200,35 @@ class Machine:
     def _servos_key(model: str) -> str:
         return {"mk2": "servos_mk2", "mault": "servos_mault"}.get(model, "servos")
 
+    def mault_modules(self) -> int:
+        """How many Mault sorting modules are built (1 or 2): config.MAULT_MODULES until the
+        Calibrate page saves another number."""
+        n = load_saved().get("mault_modules", getattr(config, "MAULT_MODULES", 2))
+        return 2 if n == 2 else 1
+
+    def set_mault_modules(self, n: int):
+        """Module 2 built or not. Its servos let go when it's taken away, so none holds."""
+        n = int(n)
+        if n not in (1, 2):
+            raise ValueError("The Mault sorter has 1 or 2 sorting modules")
+        saved = load_saved()
+        saved["mault_modules"] = n
+        self._write(saved)
+        if n == 1:
+            for part, (channel, _) in config.SERVOS_MAULT.items():
+                if part.startswith("m2_"):
+                    try:
+                        self.set_angle(channel, None)
+                    except (RuntimeError, OSError):
+                        pass     # no servo board here: nothing is holding anyway
+
     def bins(self) -> dict:
         """The bins this machine can drop into: {number: how}."""
         if self.model() == "mk2":
             return config.SORT_BINS_MK2
         if self.model() == "mault":
-            return config.SORT_BINS_MAULT
+            built = self.mault_modules()
+            return {b: how for b, how in config.SORT_BINS_MAULT.items() if how[0] is None or how[0] <= built}
         return getattr(config, "SORT_BINS", {1: "left", 2: "centre", 3: "right"})
 
     def stop_part(self) -> str:
@@ -218,6 +241,9 @@ class Machine:
         model = model_of(all_saved)
         saved = all_saved.get(self._servos_key(model), {})
         parts = copy.deepcopy(parts_for(model))
+        if model == "mault":    # only the modules that are built (Calibrate page)
+            built = self.mault_modules()
+            parts = {p: v for p, v in parts.items() if not (p[:1] == "m" and p[1:2].isdigit() and int(p[1]) > built)}
         for part, positions in saved.items():
             if part in parts and isinstance(positions, dict):
                 for pos, angle in positions.items():
@@ -508,7 +534,8 @@ class Machine:
             self.set_angle(channel, target)
             time.sleep(pause)
 
-    def drop(self, bin_no: int, pins_seconds=None, doors_seconds=None, tilt_seconds=None, card_gone=None):
+    def drop(self, bin_no: int, pins_seconds=None, doors_seconds=None, tilt_seconds=None, card_gone=None,
+             wait_for_card: bool = True):
         """Send the card on the bed to a bin (config.SORT_BINS): drop the stop pins so the
         card slides onto the level tray, then open the trapdoors (bin 2) or tilt the chute
         to the side (bins 1 and 3); then put everything back. About 6 s. Nothing watches the
@@ -520,7 +547,7 @@ class Machine:
         if self.model() == "mk2":
             return self._drop_mk2(bin_no, card_gone)
         if self.model() == "mault":
-            return self._drop_mault(bin_no)
+            return self._drop_mault(bin_no, wait_for_card)
         bins = getattr(config, "SORT_BINS", {1: "left", 2: "centre", 3: "right"})
         try:
             position = bins[int(bin_no)]
@@ -641,15 +668,18 @@ class Machine:
                 if part in servos:
                     self.move(part, position)
 
-    def _drop_mault(self, bin_no):
+    def _drop_mault(self, bin_no, wait_for_card: bool = True):
         """Mault sorter: the card waits in module 1's gate. For a bin on a later module (or
         the end bin) the trapdoors before it open one after the other and the card slides on.
         At its module the paddle opens, the pusher slides the card off to that side, waits,
-        comes back, and the paddle shuts. Everything ends shut, pushers in the middle."""
-        bins = config.SORT_BINS_MAULT
+        comes back, and the paddle shuts. Everything ends shut, pushers in the middle.
+        wait_for_card=False skips waiting for the gate sensor (the Calibrate page's dry test moves)."""
+        bins = self.bins()
         try:
             module, side = bins[int(bin_no)]
         except (KeyError, TypeError, ValueError):
+            if str(bin_no).isdigit() and int(bin_no) in config.SORT_BINS_MAULT:
+                raise ValueError(f"Bin {bin_no} is on module 2, which isn't built yet: pick 2 modules on the Calibrate page")
             raise ValueError(f"No such bin: {bin_no!r} (bins are {', '.join(map(str, bins))})")
         servos = self.servos()
         modules = sorted({int(p[1]) for p in servos if p.startswith("m") and p.endswith("_door")})
@@ -666,7 +696,8 @@ class Machine:
             if module is not None:
                 if f"m{module}_push" not in servos:
                     raise ValueError(f"The Mault sorter has no module {module}")
-                self._wait_for_gate(module)
+                if wait_for_card:
+                    self._wait_for_gate(module)
                 self.move(f"m{module}_paddle", "open")
                 time.sleep(float(config.MAULT_PADDLE_SECONDS))
                 self.move(f"m{module}_push", side)
@@ -712,6 +743,60 @@ class Machine:
                 health.event("sort", f"No card seen in module {module}'s gate: pushing anyway", "warn")
                 return False
             time.sleep(0.05)
+
+    def gates_watch(self, ms: float = 0) -> dict:
+        """The Mault sensors for the Calibrate page: {"fitted", "pins", "now": {where: True/False/None},
+        "seen": {where: saw a card at any moment in the next `ms` milliseconds}}. A card flicking
+        past a gate is quicker than the page asks, so it reads every 10 ms for up to a second."""
+        from . import bin_sensors
+        ms = max(0.0, min(1000.0, float(ms or 0)))
+        built = self.mault_modules()
+        wanted = {k: v for k, v in config.MAULT_GATE_PINS.items() if k == "hopper" or int(k) <= built}
+        now = {k: v for k, v in self.gates().items() if k in wanted}
+        seen = dict(now)
+        end = time.monotonic() + ms / 1000
+        while time.monotonic() < end:
+            time.sleep(0.01)
+            for k, v in self.gates().items():
+                if k in seen and v:
+                    seen[k] = True
+            now = {k: v for k, v in self.gates().items() if k in wanted}
+        return {"fitted": bin_sensors.shared().fitted()["full"],
+                "pins": {str(k): v for k, v in wanted.items()},
+                "now": {str(k): v for k, v in now.items()},
+                "seen": {str(k): v for k, v in seen.items()}}
+
+    def feed_to_gate(self, speed=None, max_seconds=None) -> dict:
+        """Mault: turn the feeder until module 1's gate sensor sees a card, keep pushing for the
+        saved "push after" seconds, and stop; or stop after max_seconds (config.MAULT_FEED_MAX_SECONDS).
+        With no gate sensor ticked as wired it is a timed push of max_seconds.
+        Returns {"seen": True/False/None, "seconds", "message"}."""
+        if self.model() != "mault":
+            raise ValueError("Feed to the gate is for the Mault sorter (it watches module 1's gate sensor)")
+        limit = min(5.0, max(0.2, float(max_seconds or getattr(config, "MAULT_FEED_MAX_SECONDS", 3.0))))
+        after = float(self.feeder_defaults().get("push") or 0.0)
+        before = self.gates().get(1)
+        if before:
+            return {"seen": True, "seconds": 0.0,
+                    "message": "Gate 1 already sees a card: take it out (or check the sensor), then try again."}
+        start = time.monotonic()
+        self.feed(seconds=limit, speed=speed)
+        if before is None:
+            return {"seen": None, "seconds": limit,
+                    "message": f"No gate sensor ticked as wired, so the feeder just turned for {limit:g} s."}
+        try:
+            while time.monotonic() < start + limit:
+                if self.gates().get(1):
+                    took = round(time.monotonic() - start, 2)
+                    if after > 0:
+                        time.sleep(after)
+                    return {"seen": True, "seconds": took,
+                            "message": f"Gate 1 saw the card after {took:g} s" + (f", then pushed {after:g} s more." if after else ".")}
+                time.sleep(0.01)
+        finally:
+            self.stop_feeder()
+        return {"seen": False, "seconds": limit,
+                "message": f"No card reached gate 1 in {limit:g} s. Cards in the hopper? Feeder turning the right way?"}
 
     def _feeder_servo(self):
         """The Mault feeder's continuous servo on the servo board, or None with servo_error set."""
@@ -861,6 +946,9 @@ class Machine:
                           "error": self.relay_error} if model == "mk2" else None,
                 "models": MODELS,
                 "gates": {str(k): v for k, v in self.gates().items()} if model == "mault" else None,
+                "modules": self.mault_modules() if model == "mault" else None,
+                "pulse": list(self.pulse_range()),
+                "percent_ticks": list(getattr(config, "MAULT_PERCENT_TICKS", (120, 490))),
                 "bins": list(self.bins()),
             }
 
@@ -871,6 +959,10 @@ def add_machine_routes(app, machine: Machine, web_dir):
     @app.get("/machine")
     def machine_page():
         return send_from_directory(web_dir, "machine.html")
+
+    @app.get("/machine/calibrate")
+    def calibrate_page():
+        return send_from_directory(web_dir, "calibrate.html")
 
     # the error itself goes to the log; the page gets the plain advice
     HARDWARE = "Lost touch with the servo board. Check its power and wiring, then try again."
@@ -937,8 +1029,33 @@ def add_machine_routes(app, machine: Machine, web_dir):
     def machine_drop():
         """Send the card on the bed to a bin (no feeding, no camera)."""
         body = request.get_json(silent=True) or {}
+        if body.get("wait") is False:   # the Calibrate page's dry test: no card, no waiting for one
+            return answer(lambda: machine.drop(body.get("bin"), wait_for_card=False), guard="claim")
         return answer(lambda: machine.drop(body.get("bin"), body.get("pins_seconds"),
                                            body.get("doors_seconds"), body.get("tilt_seconds")), guard="claim")
+
+    @app.get("/api/machine/gates")
+    def machine_gates():
+        """The Mault sensors, live: ?ms=300 also says whether each one saw a card at any
+        moment in the next 300 ms (Calibrate page)."""
+        try:
+            return jsonify(machine.gates_watch(float(request.args.get("ms") or 0)))
+        except (ValueError, TypeError) as e:
+            return jsonify(error=str(e)), 400
+        except RuntimeError as e:
+            return jsonify(error=str(e)), 503
+
+    @app.post("/api/machine/feed_gate")
+    def machine_feed_gate():
+        """Mault: feed until module 1's gate sees a card (Calibrate page)."""
+        body = request.get_json(silent=True) or {}
+        out = {}
+        def run():
+            out.update(machine.feed_to_gate(body.get("speed"), body.get("max_seconds")))
+        got = answer(run, "Lost touch with the feeder servo. Check its wiring, then try again.", guard="claim")
+        if isinstance(got, tuple):
+            return got
+        return jsonify(got.get_json() | {"feed": out})
 
     @app.post("/api/machine/save")
     def machine_save():
@@ -949,6 +1066,8 @@ def add_machine_routes(app, machine: Machine, web_dir):
                                                         body.get("angle")), SAVING)
         if "model" in body:
             return answer(lambda: machine.set_model(str(body["model"])), SAVING, guard="check")
+        if "mault_modules" in body:
+            return answer(lambda: machine.set_mault_modules(body["mault_modules"]), SAVING, guard="check")
         if "home_at_startup" in body:
             return answer(lambda: machine.set_home_at_startup(bool(body["home_at_startup"])), SAVING)
         if "wide_travel" in body:

@@ -89,6 +89,7 @@
     <p class="err" id="servoErr" hidden></p>
     <p class="sub" id="remoteNote" hidden></p>
     <p class="sub"><label>Which machine <select id="modelPick"></select></label></p>
+    <p class="row" id="maultCal" hidden><a class="btn primary" href="/machine/calibrate">Calibrate the Mault sorter, step by step</a></p>
     <p class="sub" id="maultNote" hidden><b>Mault sorter:</b> its angles start as guesses. Each module has a trapdoor
       (door), a paddle and a pusher. Set each servo with its slider, then save it under the position it is in.
       Bin 1 and 2 are module 1's left and right, bin 3 and 4 module 2's, bin 5 the end bin. The feed buttons turn
@@ -260,7 +261,9 @@
 <script>
 const NAMES = { pins: "Stop pins", chute: "Chute tilt", door_r: "Right trapdoor", door_l: "Left trapdoor",
                 stop: "Stop bar", push1: "Level 1 pusher", door_f: "Front trapdoor", door_b: "Back trapdoor",
-                push2: "Level 2 pusher" };
+                push2: "Level 2 pusher",
+                m1_door: "Module 1 floor paddle", m1_paddle: "Module 1 side paddles", m1_push: "Module 1 pusher",
+                m2_door: "Module 2 floor paddle", m2_paddle: "Module 2 side paddles", m2_push: "Module 2 pusher" };
 let last = null;      // the latest state, for the buttons that act on every part
 const $ = (id) => document.getElementById(id);
 let toastTimer;
@@ -338,6 +341,7 @@ function show(s) {
 function showModel(s) {
   const mk2 = s.model === "mk2";
   $("maultNote").hidden = s.model !== "mault";
+  $("maultCal").hidden = s.model !== "mault";
   const g = s.gates || {}, word = (v, yes, no) => v == null ? "no sensor yet" : (v ? yes : no);
   $("maultGates").textContent = s.gates ? `Sensors: hopper ${word(g.hopper, "has cards", "empty")}, gate 1 ${word(g["1"], "card", "clear")}, gate 2 ${word(g["2"], "card", "clear")}.` : "";
   const pick = $("modelPick"), models = Object.entries(s.models || {}).filter(([k]) => k !== "mk1");

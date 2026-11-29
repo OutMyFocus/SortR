@@ -130,10 +130,23 @@ class RemoteMachine:
         return self._call("/api/machine/feed_one", {"speed": speed, "max_seconds": max_seconds, "zone": zone,
                                                     "backoff": backoff, "push": push}, timeout=(2, 15))
 
-    def drop(self, bin_no, pins_seconds=None, doors_seconds=None, tilt_seconds=None):
-        self._call("/api/machine/drop", {"bin": bin_no, "pins_seconds": pins_seconds,
-                                         "doors_seconds": doors_seconds, "tilt_seconds": tilt_seconds},
-                   timeout=(2, 30))
+    def drop(self, bin_no, pins_seconds=None, doors_seconds=None, tilt_seconds=None, card_gone=None,
+             wait_for_card: bool = True):
+        body = {"bin": bin_no, "pins_seconds": pins_seconds, "doors_seconds": doors_seconds,
+                "tilt_seconds": tilt_seconds}
+        if not wait_for_card:
+            body = {"bin": bin_no, "wait": False}
+        self._call("/api/machine/drop", body, timeout=(2, 30))
+
+    def gates_watch(self, ms: float = 0) -> dict:
+        return self._call(f"/api/machine/gates?ms={int(max(0, min(1000, float(ms or 0))))}")
+
+    def feed_to_gate(self, speed=None, max_seconds=None) -> dict:
+        return self._call("/api/machine/feed_gate", {"speed": speed, "max_seconds": max_seconds},
+                          timeout=(2, 15)).get("feed", {})
+
+    def set_mault_modules(self, n: int):
+        self._call("/api/machine/save", {"mault_modules": n})
 
     def sort_one(self, bin_no, speed=None, drop=None, backoff=None, push=None) -> dict:
         return self._call("/api/machine/sort_one", {"bin": bin_no, "speed": speed, "drop": drop, "backoff": backoff,
