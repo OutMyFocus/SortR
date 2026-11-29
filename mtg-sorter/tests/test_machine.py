@@ -1340,7 +1340,9 @@ def test_a_fresh_install_drives_the_mault_sorter(client, monkeypatch):
     assert fresh.MACHINE_MODEL == "mault"
     monkeypatch.setattr(config, "MACHINE_MODEL", "mault")
     state = client.get("/api/machine").get_json()
-    assert state["model"] == "mault" and sorted(state["parts"]) == sorted(config.SERVOS_MAULT)
+    # Nic builds one sorting module first (2026-11-29): module 2's servos show once 2 are picked
+    assert fresh.MAULT_MODULES == 1
+    assert state["model"] == "mault" and sorted(state["parts"]) == ["m1_door", "m1_paddle", "m1_push"]
     page = client.get("/machine").get_data(as_text=True)
     assert "First machine" not in page and "data-model" not in page
 
@@ -1483,6 +1485,7 @@ def mault(client, machine, monkeypatch):
     for name in ("MAULT_SLIDE_SECONDS", "MAULT_PADDLE_SECONDS", "MAULT_PUSH_HOLD", "MAULT_PUSH_SECONDS", "MAULT_STAGGER"):
         monkeypatch.setattr(config, name, 0.01)
     machine._kit.continuous_servo = [FakeContinuous() for _ in range(16)]
+    monkeypatch.setattr(config, "MAULT_MODULES", 2)   # the whole machine (Nic's test build has 1: see below)
     state = client.post("/api/machine/save", json={"model": "mault"}).get_json()
     assert state["model"] == "mault", state
     return state
@@ -1555,3 +1558,110 @@ def test_mault_pushes_anyway_when_no_card_shows_in_the_gate(client, logged, maul
 
 def test_mault_sensors_show_as_not_fitted_until_ticked(client, mault):
     assert mault["gates"] == {"hopper": None, "1": None, "2": None}
+
+
+# --- Mault: one module built, and the Calibrate page ------------------------------------------
+
+class FakePin:
+    def __init__(self, active=False):
+        self.is_active = active
+
+
+@pytest.fixture
+def sensors(monkeypatch):
+    """The Mault sensors on fake pins, ticked as wired. pins[16] is the hopper, pins[20] gate 1."""
+    from mtgscanner import bin_sensors
+    pins = {}
+    fake = bin_sensors.BinSensors(make_input=lambda pin: pins.setdefault(pin, FakePin()))
+    monkeypatch.setattr(bin_sensors, "_shared", fake)
+    fake.set_fitted("full", True)
+    return pins
+
+
+def test_the_starting_angles_are_the_build_videos_with_wide_travel(client, mault):
+    m1 = {p: v["positions"] for p, v in mault["parts"].items() if p.startswith("m1_")}
+    assert m1 == {"m1_door": {"closed": 155, "open": 50}, "m1_paddle": {"closed": 155, "open": 50},
+                  "m1_push": {"centre": 90, "left": 70, "right": 110}}
+    assert mault["wide_travel"] is True and mault["pulse"] == [500, 2500]
+    assert mault["percent_ticks"] == [120, 490]
+
+
+def test_one_module_hides_module_2_and_its_bins(client, logged, mault):
+    state = client.post("/api/machine/save", json={"mault_modules": 1}).get_json()
+    assert state["modules"] == 1
+    assert sorted(state["parts"]) == ["m1_door", "m1_paddle", "m1_push"]
+    assert state["bins"] == [1, 2, 5]
+    r = client.post("/api/machine/drop", json={"bin": 3})
+    assert r.status_code == 400 and "module 2" in r.get_json()["error"]
+    # a pass-through only opens module 1's floor
+    assert client.post("/api/machine/drop", json={"bin": 5, "wait": False}).status_code == 200
+    m = moves(logged)
+    assert ("m1_door", "open") in m and not [x for x in m if x[0].startswith("m2_")]
+    # and 2 brings it all back
+    assert client.post("/api/machine/save", json={"mault_modules": 2}).get_json()["bins"] == [1, 2, 3, 4, 5]
+    assert client.post("/api/machine/save", json={"mault_modules": 3}).status_code == 400
+
+
+def test_saved_angles_stay_with_the_mault_sorter_only(client, mault):
+    client.post("/api/machine/save", json={"part": "m1_door", "position": "closed", "angle": 151})
+    assert client.get("/api/machine").get_json()["parts"]["m1_door"]["positions"]["closed"] == 151
+    mk2 = client.post("/api/machine/save", json={"model": "mk2"}).get_json()
+    assert mk2["parts"]["stop"]["positions"] == config.SERVOS_MK2["stop"][1]
+
+
+def test_a_dry_test_move_does_not_wait_for_a_card(client, logged, mault, monkeypatch):
+    monkeypatch.setattr(config, "MAULT_GATE_TIMEOUT", 5.0)
+    monkeypatch.setattr(logged, "gates", lambda: {"hopper": False, 1: False, 2: False})   # no card ever comes
+    start = time.monotonic()
+    assert client.post("/api/machine/drop", json={"bin": 1, "wait": False}).status_code == 200
+    assert time.monotonic() - start < 2       # no 5 s wait for a card that never comes
+    assert ("m1_push", "left") in moves(logged)
+
+
+def test_the_calibrate_page_is_served(client, mault):
+    r = client.get("/machine/calibrate")
+    assert r.status_code == 200 and b"Calibrate" in r.data
+
+
+def test_sensors_read_live_and_catch_a_card_flicking_past(client, mault, sensors, monkeypatch):
+    client.post("/api/machine/save", json={"mault_modules": 1})
+    g = client.get("/api/machine/gates").get_json()
+    assert g["fitted"] is True and g["pins"] == {"hopper": 16, "1": 20}
+    assert g["now"] == {"hopper": False, "1": False}
+    sensors[16].is_active = True
+    flick = threading.Timer(0.05, lambda: setattr(sensors[20], "is_active", True))
+    back = threading.Timer(0.1, lambda: setattr(sensors[20], "is_active", False))
+    flick.start(); back.start()
+    g = client.get("/api/machine/gates?ms=300").get_json()
+    assert g["now"] == {"hopper": True, "1": False} and g["seen"]["1"] is True
+
+
+def test_sensors_not_wired_read_as_none(client, mault):
+    g = client.get("/api/machine/gates?ms=0").get_json()
+    assert g["fitted"] is False and set(g["now"].values()) == {None}
+
+
+def test_feed_to_the_gate_stops_when_gate_1_sees_the_card(client, machine, mault, sensors):
+    feeder = machine._kit.continuous_servo[config.MAULT_FEEDER_CHANNEL]
+    threading.Timer(0.1, lambda: setattr(sensors[20], "is_active", True)).start()
+    r = client.post("/api/machine/feed_gate", json={"speed": 0.6, "max_seconds": 2})
+    assert r.status_code == 200, r.get_json()
+    out = r.get_json()["feed"]
+    assert out["seen"] is True and 0.05 < out["seconds"] < 1
+    assert feeder.fraction is None and machine.feeding is False
+
+
+def test_feed_to_the_gate_gives_up_and_says_so(client, machine, mault, sensors):
+    r = client.post("/api/machine/feed_gate", json={"speed": 0.6, "max_seconds": 0.2}).get_json()
+    assert r["feed"]["seen"] is False and "No card reached gate 1" in r["feed"]["message"]
+    assert machine.feeding is False
+
+
+def test_feed_to_the_gate_without_sensors_is_a_timed_push(client, machine, mault):
+    r = client.post("/api/machine/feed_gate", json={"max_seconds": 0.2}).get_json()
+    assert r["feed"]["seen"] is None and "No gate sensor" in r["feed"]["message"]
+
+
+def test_feed_to_the_gate_is_for_the_mault_sorter_only(client):
+    client.post("/api/machine/save", json={"model": "mk2"})
+    assert client.post("/api/machine/feed_gate", json={}).status_code == 400

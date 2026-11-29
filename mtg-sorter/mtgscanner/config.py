@@ -215,18 +215,24 @@ MK2_PUSH_SPEED = 45           # pusher servo degrees a second, on average
 MK2_PUSH_STEP = 1             # about this many degrees per step (up to 1.6 mid-move)
 MK2_PUSH_HOLD = 0.3           # the pusher waits at the side this long before coming back
 # --- Mault sorter (mault.xyz/build), driven by this app instead of its own controller board.
-# Two sorting modules in a row, each with a trapdoor, a paddle gate and a pusher, on the servo
-# board channels the Mault build guide uses (module 1: 0-2, module 2: 3-5, feeder: 15). The
-# angles are only starting points near the middle: set each one on the Machine page once the
-# horns are on. Picked with {"model": "mault"} saved from the Machine page.
+# Two sorting modules in a row, each with a floor paddle (the trapdoor: "door"), the side paddles
+# ("paddle") and a pusher, on the servo board channels the Mault build guide uses (module 1: 0-2,
+# module 2: 3-5, feeder: 15). Starting angles from the build video with Wider servo travel on
+# (500-2500 us): Mault's "90 %" closed is about 155 here, open about 50; the pusher is 90 in the
+# middle, about 70 left and 110 right (2026-11-29). Set each one on the Calibrate page
+# (/machine/calibrate) once the horns are on: what's saved there wins over these.
 SERVOS_MAULT = {
-    "m1_door":   (0, {"closed": 90, "open": 110}),               # module 1 trapdoor: open lets the card on to module 2
-    "m1_paddle": (1, {"closed": 90, "open": 110}),               # module 1 paddle: lowers out of the pusher's way
-    "m1_push":   (2, {"centre": 90, "left": 60, "right": 120}),  # module 1 pusher: bins 1 (left) and 2 (right)
-    "m2_door":   (3, {"closed": 90, "open": 110}),
-    "m2_paddle": (4, {"closed": 90, "open": 110}),
-    "m2_push":   (5, {"centre": 90, "left": 60, "right": 120}),  # module 2 pusher: bins 3 (left) and 4 (right)
+    "m1_door":   (0, {"closed": 155, "open": 50}),               # module 1 floor paddle: open lets the card on to module 2
+    "m1_paddle": (1, {"closed": 155, "open": 50}),               # module 1 side paddles: open out of the pusher's way
+    "m1_push":   (2, {"centre": 90, "left": 70, "right": 110}),  # module 1 pusher: bins 1 (left) and 2 (right)
+    "m2_door":   (3, {"closed": 155, "open": 50}),
+    "m2_paddle": (4, {"closed": 155, "open": 50}),
+    "m2_push":   (5, {"centre": 90, "left": 70, "right": 110}),  # module 2 pusher: bins 3 (left) and 4 (right)
 }
+# Sorting modules built so far (1 or 2), until the Calibrate page saves another number. Nic tests
+# with one module first (2026-11-29): module 2's servos and bins 3 and 4 stay hidden until then,
+# and the end bin (5) is wherever a card goes when it drops through module 1's floor.
+MAULT_MODULES = 1
 SERVO_HOME_MAULT = {"m1_push": "centre", "m2_push": "centre", "m1_paddle": "closed", "m2_paddle": "closed",
                     "m1_door": "closed", "m2_door": "closed"}
 SERVO_KEEP_HOLDING_MAULT = ("m1_door", "m2_door", "m1_paddle", "m2_paddle")
@@ -246,6 +252,11 @@ MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo
 # once "Sensors are fitted" is ticked on the Machine health page (as Mk2's did).
 MAULT_GATE_PINS = {"hopper": 16, 1: 20, 2: 21}
 MAULT_GATE_TIMEOUT = 3.0      # wait this long at most for a card to reach its module's gate
+MAULT_FEED_MAX_SECONDS = 3.0  # "Feed to the gate" turns the feeder this long at most, waiting for gate 1 to see a card
+# Mault's own app sets its servos in percent: PCA9685 ticks 120 (0 %) to 490 (100 %) at 50 Hz
+# (one tick is 1e6 / 50 / 4096 = 4.88 us). The Calibrate page shows each angle in that percent
+# too, so the numbers in Mault's build video can be matched.
+MAULT_PERCENT_TICKS = (120, 490)
 # Mk2's power relay (MK2.md, Power): servos, feeder motor and lights get their 5 V through it.
 # The app closes it (pin high, the module's trigger jumper on HIGH) when it starts on Mk2; when
 # the app stops the pin lets go, the module's pull-down opens the relay and everything goes dark.

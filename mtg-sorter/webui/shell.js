@@ -13,6 +13,7 @@
     wishlist: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     history: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     bins: '<path d="M3.5 9h17l-1.5 10.5h-14L3.5 9ZM8 9V5.5h8V9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 12v4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    calibrate: '<path d="M5 7h8m4 0h2M5 12h3m4 0h7M5 17h10m4 0h0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/>',
     machine: '<path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     cards: '<circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15 15 5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     play: '<rect x="4" y="4" width="16" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/><circle cx="15" cy="15" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>',
@@ -46,6 +47,7 @@
     { key: "decks", href: "/decks", label: "Decks", desc: "Build decks, check them and find upgrades" },
     { key: "play", href: "/play", label: "Play", desc: "Life counter and the games log" },
     { key: "machine", href: "/machine", label: "Machine", desc: "Test the servos and feeder" },
+    { key: "calibrate", href: "/machine/calibrate", label: "Calibrate", desc: "Set up the Mault sorter's servos and sensors" },
     { key: "health", href: "/machine/health", label: "Machine health", desc: "Everything the sorter reports, live" },
     { key: "bins", href: "/bins", label: "Bins", desc: "What goes in each bin" },
     { key: "lights", href: "/lights", label: "Lights", desc: "Color of the light strip" },
@@ -56,7 +58,7 @@
   const GROUPS = [
     { key: "g-cards", label: "Cards", icon: "collection", pages: ["collection", "sets", "wishlist", "news", "cards", "history"] },
     { key: "g-decks", label: "Decks", icon: "decks", pages: ["decks", "play"] },
-    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "health", "bins", "lights"] },
+    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "calibrate", "health", "bins", "lights"] },
     { key: "g-system", label: "Settings", icon: "settings", pages: ["settings", "maintenance"] },
   ];
   const LOOK_KEY = "mtg-scanner-look";
@@ -442,7 +444,7 @@
   addEventListener("online", () => { fails = 0; net.hidden = true; });
 
   // ---------- who's logged in ----------
-  const NEEDS = { machine: "machine", health: "machine", lights: "machine", maintenance: "admin" };
+  const NEEDS = { machine: "machine", calibrate: "machine", health: "machine", lights: "machine", maintenance: "admin" };
   fetch("/api/me").then(r => r.ok ? r.json() : null).then(s => {
     if (!s || !s.accounts) return;
     blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => !s.perms[perm]).map(([key]) => key));
