@@ -28,6 +28,10 @@ window.scanFor = function (row, select, opts = {}) {
   }
   async function load() {
     try {
+      // Without the machine permission the server refuses /api/machine/account (403), and the
+      // row has nothing to show, so don't ask.
+      const me = window.MTGMe || await fetch("/api/me").then((r) => r.ok ? r.json() : null);
+      if (me && me.accounts && me.perms && !me.perms.machine) { row.hidden = true; return; }
       const res = await fetch("/api/machine/account");
       if (res.ok) show(await res.json());
     } catch (e) { /* the page carries on without it */ }
