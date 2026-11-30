@@ -253,6 +253,30 @@ MAULT_PUSH_SECONDS = 0.3      # time the pusher gets to reach the side, and to c
 # 5-10 degrees off (Nic, 2026-11-30). 200 = a 45 degree stroke in about 0.23 s. 0 = jump.
 MAULT_PUSHERS = ("m1_push", "m2_push")
 MAULT_PUSH_SPEED = 200
+# The push that throws the card into its bin is a jump all the same: glided out, the pusher
+# slowed at the end of its stroke and the card stopped part way off the module (Nic,
+# 2026-11-30: "pushed it too softly and it didnt fall in the bin"). Only where it comes back
+# to has to be exact, so the way back to the centre still glides. True = glide out as well.
+MAULT_PUSH_OUT_GLIDES = False
+# Sorting on its own (sort_run.py), with what worked by hand on Nic's machine (2026-11-29/30):
+# the feeder turns in short pulses and gate 1 is read in the pause after each, as the
+# designer's own firmware does; one long push overshot and dragged a second card out.
+MAULT_FEED_PULSE = 0.05        # feeder on this long (seconds)...
+MAULT_FEED_PAUSE = 0.1         # ...then off this long, reading gate 1
+MAULT_FEED_PULSED_MAX = 5.0    # no card in the gate after this long: nothing came out
+# The moment the gate sees the card the feeder runs backwards, pulling the next card (which has
+# started to follow) back into the hopper. Without it two cards came out ("you need to pull
+# back the cards when you feed one out", Nic, 2026-11-30). 0 seconds = no pull-back.
+MAULT_PULLBACK_SECONDS = 0.45
+MAULT_PULLBACK_SPEED = 0.75
+# Before every card the module is put back, one part at a time: pusher to the centre, paddles
+# shut, trapdoor shut ("everything to recenter before feeding a new card", Nic, 2026-11-30).
+# One at a time because the 5 V supply sags when two servos start together.
+MAULT_RECENTRE_PAUSE = 0.3     # between two parts
+MAULT_RECENTRE_SETTLE = 0.5    # after the last one, before the feeder turns
+MAULT_READ_SECONDS = 3.0       # the camera gets this long to read a card; then the unread bin
+MAULT_CLEAR_SECONDS = 1.0      # after a push, gate 1 has this long to see the card gone
+MAULT_DROP_TRIES = 2           # pushes at one card before the run stops with it still there
 MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo
 # The Mault sorter's card sensors (hardware/mault/MAULT.md): the same TCRT5000 modules and Pi pins
 # as Mk2's bin sensors, moved. One looks into the hopper, one into each module's gate. They read

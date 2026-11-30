@@ -82,9 +82,9 @@ def claim(machine, who: str):
     if lock is None:
         return
     model = getattr(machine, "model", lambda: "mk1")()
-    if model == "mault" and who in ("tuning run", "sort run", "one-card feed", "test run"):
-        raise RuntimeError(f"The {who} doesn't drive the Mault sorter yet. Set each part's angles on the "
-                           "Machine page and try the Bin buttons; runs come once the machine is built.")
+    if model == "mault" and who in ("tuning run", "one-card feed", "test run"):
+        raise RuntimeError(f"The {who} doesn't drive the Mault sorter yet. Use Start sorting, or the "
+                           "Calibrate page's feed and Bin buttons.")
     if who == "tuning run" and model == "mk2":
         raise RuntimeError(f"The {who} doesn't drive Mk2 yet. Set each part's angles on the Machine page "
                            "and try the Bin buttons; runs come once those work.")
@@ -470,8 +470,9 @@ class Machine:
             kit = self._servos()
         return kit
 
-    def move(self, part: str, position: str):
-        """Move a part to one of its named positions, e.g. move("pins", "down")."""
+    def move(self, part: str, position: str, jump: bool = False):
+        """Move a part to one of its named positions, e.g. move("pins", "down"). `jump`: go
+        straight there even if this part normally glides (the Mault push into a bin)."""
         try:
             channel, positions = self.servos()[part]
             angle = positions[position]
@@ -481,7 +482,7 @@ class Machine:
         start = self.angles.get(channel)
         if start is None:   # let go (relaxed) or just started: sweep from where it was last sent
             start = self.last_angles().get(str(channel))
-        speed = self._glide_speed(part)
+        speed = None if jump else self._glide_speed(part)
         if speed and start is not None and angle is not None:
             self._sweep(channel, float(start), float(angle), speed)   # smoothly, no jump
         else:
@@ -703,8 +704,10 @@ class Machine:
                 time.sleep(float(config.MAULT_PADDLE_SECONDS))
                 # The pusher glides (MAULT_PUSH_SPEED); it gets at least MAULT_PUSH_SECONDS
                 # to reach each end, counting the glide itself.
+                # Out to the side in one jump, so the card is thrown clear (MAULT_PUSH_OUT_GLIDES);
+                # back to the centre in a glide, so the centre stays where it was saved.
                 started = time.monotonic()
-                self.move(f"m{module}_push", side)
+                self.move(f"m{module}_push", side, jump=not getattr(config, "MAULT_PUSH_OUT_GLIDES", False))
                 time.sleep(max(0.0, float(config.MAULT_PUSH_SECONDS) - (time.monotonic() - started))
                            + float(config.MAULT_PUSH_HOLD))
                 started = time.monotonic()
@@ -771,6 +774,73 @@ class Machine:
                 "pins": {str(k): v for k, v in wanted.items()},
                 "now": {str(k): v for k, v in now.items()},
                 "seen": {str(k): v for k, v in seen.items()}}
+
+    def recentre_mault(self):
+        """Mault: put every module back before a card is fed, one part at a time (the 5 V
+        supply sags when two servos start together): pusher to the centre, paddles shut,
+        trapdoor shut, then a moment to settle."""
+        servos = self.servos()
+        pause = float(getattr(config, "MAULT_RECENTRE_PAUSE", 0.3))
+        for m in range(1, self.mault_modules() + 1):
+            for part, position in ((f"m{m}_push", "centre"), (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
+                if part in servos:
+                    self.move(part, position)
+                    time.sleep(pause)
+        time.sleep(float(getattr(config, "MAULT_RECENTRE_SETTLE", 0.5)))
+
+    def feed_pulsed(self, speed=None, should_stop=None) -> dict:
+        """Mault: feed one card into module 1 the way that worked by hand: the feeder turns in
+        short pulses (config.MAULT_FEED_PULSE) and gate 1 is read in the pause after each
+        (MAULT_FEED_PAUSE), so it stops the moment the card arrives instead of dragging the
+        next one out with it. Then it runs backwards for a moment (MAULT_PULLBACK_*), which
+        pulls the following card back into the hopper. Gives up after MAULT_FEED_PULSED_MAX
+        seconds, and at once when should_stop() says so; both end with the same pull-back, so
+        a card that came half way out goes back in.
+        Returns {"result": "landed" | "none" | "stopped", "pulses", "seconds"}.
+        Raises RuntimeError when gate 1's sensor isn't wired or already sees a card."""
+        if self.model() != "mault":
+            raise ValueError("The pulsed feed is for the Mault sorter (it watches module 1's gate sensor)")
+        before = self.gates().get(1)
+        if before is None:
+            raise RuntimeError("Module 1's gate sensor isn't ticked as wired (Machine health, \"Sensors are "
+                               "fitted\"): the machine can't tell when a card has arrived.")
+        if before:
+            raise RuntimeError("Gate 1 already sees a card: take it off the module (or check the sensor).")
+        speed = min(1.0, max(0.1, float(speed or self.feeder_defaults()["speed"])))
+        pulse = min(0.5, max(0.05, float(getattr(config, "MAULT_FEED_PULSE", 0.05))))
+        pause = max(0.02, float(getattr(config, "MAULT_FEED_PAUSE", 0.1)))
+        limit = min(15.0, max(0.5, float(getattr(config, "MAULT_FEED_PULSED_MAX", 5.0))))
+        start = time.monotonic()
+        result, pulses = "none", 0
+        try:
+            while result == "none" and time.monotonic() - start < limit:
+                if should_stop is not None and should_stop():
+                    result = "stopped"
+                    break
+                self.feed(seconds=pulse, speed=speed)
+                pulses += 1
+                time.sleep(pulse)
+                self.stop_feeder()
+                end = time.monotonic() + pause
+                while True:
+                    if self.gates().get(1):
+                        result = "landed"
+                        break
+                    if time.monotonic() >= end:
+                        break
+                    time.sleep(0.01)
+            took = round(time.monotonic() - start, 2)
+            back = float(getattr(config, "MAULT_PULLBACK_SECONDS", 0.45))
+            if back > 0 and pulses:
+                back = min(1.5, back)
+                self.feed(seconds=back, speed=float(getattr(config, "MAULT_PULLBACK_SPEED", 0.75)), backward=True)
+                time.sleep(back)
+        finally:
+            self.stop_feeder()      # never leave the feeder turning
+        health.event("feed", f"Pulsed feed: {result} after {pulses} pulses, {took:g} s"
+                     if result != "none" else f"Pulsed feed: nothing reached gate 1 in {took:g} s ({pulses} pulses)",
+                     "info" if result == "landed" else "warn")
+        return {"result": result, "pulses": pulses, "seconds": took}
 
     def feed_to_gate(self, speed=None, max_seconds=None) -> dict:
         """Mault: turn the feeder until module 1's gate sensor sees a card, keep pushing for the
