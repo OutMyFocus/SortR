@@ -69,6 +69,13 @@ class Busy(RuntimeError):
     being fed): the Machine page's buttons wait until it has stopped."""
 
 
+# The Mault sorter's hopper and gate sensors are read only once the Machine health page's
+# bin-full switch is on (they share its pins and its switch): said in the switch's own words.
+SENSORS_OFF = ("module 1's gate sensor is switched off: on Machine health, turn on \"Bin-full sensors "
+               "(TCRT5000) are wired\" (on the Mault sorter it switches on the hopper and gate sensors too), "
+               "then press Start again")
+
+
 def busy_message(who: str) -> str:
     return f"The {who} is using the machine: wait for it to stop, then try again."
 
@@ -722,7 +729,7 @@ class Machine:
 
     def gates(self) -> dict:
         """The Mault sorter's card sensors: {"hopper": cards in it?, 1: card in module 1's gate?, ...}.
-        None for one that isn't fitted (Machine health, "Sensors are fitted") or can't be read."""
+        None for one that isn't fitted (Machine health, "Bin-full sensors (TCRT5000) are wired") or can't be read."""
         from . import bin_sensors
         sensors = bin_sensors.shared()
         fitted = sensors.fitted()["full"]
@@ -802,8 +809,7 @@ class Machine:
             raise ValueError("The pulsed feed is for the Mault sorter (it watches module 1's gate sensor)")
         before = self.gates().get(1)
         if before is None:
-            raise RuntimeError("Module 1's gate sensor isn't ticked as wired (Machine health, \"Sensors are "
-                               "fitted\"): the machine can't tell when a card has arrived.")
+            raise RuntimeError(SENSORS_OFF)
         if before:
             raise RuntimeError("Gate 1 already sees a card: take it off the module (or check the sensor).")
         speed = min(1.0, max(0.1, float(speed or self.feeder_defaults()["speed"])))

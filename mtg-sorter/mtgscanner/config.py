@@ -280,7 +280,7 @@ MAULT_DROP_TRIES = 2           # pushes at one card before the run stops with it
 MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo
 # The Mault sorter's card sensors (hardware/mault/MAULT.md): the same TCRT5000 modules and Pi pins
 # as Mk2's bin sensors, moved. One looks into the hopper, one into each module's gate. They read
-# once "Sensors are fitted" is ticked on the Machine health page (as Mk2's did).
+# once "Bin-full sensors (TCRT5000) are wired" is on, on the Machine health page (as Mk2's did).
 MAULT_GATE_PINS = {"hopper": 16, 1: 20, 2: 21}
 MAULT_GATE_TIMEOUT = 3.0      # wait this long at most for a card to reach its module's gate
 MAULT_FEED_MAX_SECONDS = 3.0  # "Feed to the gate" turns the feeder this long at most, waiting for gate 1 to see a card
@@ -304,7 +304,7 @@ SERVO_WIDE_TRAVEL = True       # until the Machine page's switch is saved (the a
 # Mk2's bin sensors (hardware/mk2/MK2.md, Pin map), read by the Machine health page. Each bin
 # has a TCRT5000 "bin full" module looking through the slot in its back wall, and can have an
 # A3144 hall sensor under it that sees the bin's magnet ("bin in"). Until they're wired, the
-# page shows them as not connected (tick "Sensors are fitted" there once they are). Power the
+# page shows them as not connected (turn on "Bin-full sensors (TCRT5000) are wired" there once they are). Power the
 # TCRT5000 modules from the Pi's 3.3 V (pin 1 or 17), never 5 V: their DO pin then gives the
 # Pi 3.3 V too.
 BIN_FULL_PINS = {1: 16, 2: 20, 3: 21, 4: 12}

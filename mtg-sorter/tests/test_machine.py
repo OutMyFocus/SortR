@@ -1691,7 +1691,7 @@ def test_mault_pulsed_feed_needs_an_empty_gate_and_a_wired_sensor(machine, mault
     with pytest.raises(RuntimeError, match="already sees a card"):
         machine.feed_pulsed()
     module.fitted = False
-    with pytest.raises(RuntimeError, match="isn't ticked as wired"):
+    with pytest.raises(RuntimeError, match="Bin-full sensors"):
         machine.feed_pulsed()
     assert module.feeds == []
 
@@ -1777,7 +1777,18 @@ def test_mault_sort_run_needs_the_gate_sensor(mault_one, machine, monkeypatch):
     module = FakeModule(machine, monkeypatch, fitted=False)
     client.post("/api/machine/sort", json={})
     d = sort_done(client)
-    assert "gate sensor" in d["done"] and module.feeds == [] and module.drops == []
+    assert "gate sensor" in d["done"] and "Bin-full sensors (TCRT5000) are wired" in d["done"]
+    assert module.feeds == [] and module.drops == []
+
+
+def test_mault_sort_run_never_calls_its_hopper_or_gate_a_full_bin(mault_one, machine, monkeypatch):
+    # The Mault sorter's sensor pins are the hopper and the gates: read as bin-full sensors
+    # they said "Bin 1, 2 is full" all through a run (2026-11-30).
+    from mtgscanner.sort_run import SortRun
+    run = SortRun(None, None, machine)
+    monkeypatch.setattr(run, "_sensed_full", lambda: [1, 2])
+    s = run.status()
+    assert s["warning"] is None and s["full"] == []
 
 
 def test_mault_sort_run_stops_mid_feed_when_stop_is_pressed(mault_one, machine, monkeypatch):
