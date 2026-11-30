@@ -248,6 +248,11 @@ MAULT_SLIDE_SECONDS = 0.6     # a card through one open trapdoor to the next mod
 MAULT_PADDLE_SECONDS = 0.3    # paddle open this long before the pusher moves, and to shut after
 MAULT_PUSH_HOLD = 0.15        # the pusher waits at the side this long before coming back
 MAULT_PUSH_SECONDS = 0.3      # time the pusher gets to reach the side, and to come back
+# The Mault pushers glide to each position at about this many degrees a second (cosine ease,
+# MK2_PUSH_STEP steps) instead of jumping: a jump threw the arm past its angle and it settled
+# 5-10 degrees off (Nic, 2026-11-30). 200 = a 45 degree stroke in about 0.23 s. 0 = jump.
+MAULT_PUSHERS = ("m1_push", "m2_push")
+MAULT_PUSH_SPEED = 200
 MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo
 # The Mault sorter's card sensors (hardware/mault/MAULT.md): the same TCRT5000 modules and Pi pins
 # as Mk2's bin sensors, moved. One looks into the hopper, one into each module's gate. They read
