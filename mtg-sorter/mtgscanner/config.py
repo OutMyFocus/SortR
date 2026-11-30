@@ -302,6 +302,8 @@ PUSHCAM_STEADY = 1.0              # two looks must agree within this many degree
 PUSHCAM_OFF_TRACK = 1.0           # a dot this many dot-widths off its learned line = the camera moved
 PUSHCAM_FAR = 30.0                # a dot is still looked for this many degrees past the ends of the sweep (a pusher jammed far out)
 PUSHCAM_SKIPS_WARN = 5            # this many checks in a row not done: say so
+PUSHCAM_MIN_ANGLES = 4            # Camera calibrate: a dot has to show at this many stops of the sweep to be learned
+PUSHCAM_EDGE_SHARE = 0.6          # Camera calibrate: a dot smaller than this share of its usual size is half under the plate
 PUSHCAM_SWEEP_STEP = 4            # Camera calibrate: degrees between pictures
 PUSHCAM_SWEEP_SETTLE = 0.4        # Camera calibrate: s standing still before each picture
 MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo

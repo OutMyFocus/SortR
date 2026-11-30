@@ -74,13 +74,14 @@ BETWEEN = (0.4775, 0.475)      # on the strip of plate between the two slots, wh
 
 
 def scene(angle, size=SIZE, shift=(0, 0), card=False, green_card=False, noise=6, fixed=False, hide=(), turn=0,
-          dark=False, travel=1.0, rub=None):
+          dark=False, travel=1.0, rub=None, shows=None):
     """A picture of module 1 from above with the pusher at `angle`. shift: the camera bumped
     that many pixels; card: a card lying over both slots; green_card: a green card away from
     the slots; fixed: a third dot on the plate that stays put (True, or where as a share of
     the picture); hide: dots (0, 1) rubbed away; turn: the picture turned 90/180/270 degrees;
     dark: the lights off; travel: see dot_xy; rub: {dot: share of its width left} for a dot
-    that is partly rubbed off."""
+    that is partly rubbed off; shows: {dot: (lo, hi)}, the pusher angles a dot shows through
+    its slot at (elsewhere it is under the plate; within 2 degrees of an end, half under)."""
     w, h = size
     sx, sy = shift
     img = np.full((h, w, 3), 150, np.float32)
@@ -97,8 +98,15 @@ def scene(angle, size=SIZE, shift=(0, 0), card=False, green_card=False, noise=6,
     if green_card:
         rect(0.62, 0.55, 0.97, 0.85, (70, 170, 60))
     for which in (0, 1):
+        share = (rub or {}).get(which, 1.0)
+        if shows and which in shows:
+            lo, hi = shows[which]
+            if not lo <= angle <= hi:
+                continue
+            if min(angle - lo, hi - angle) < 2:
+                share *= 0.5
         if which not in hide:
-            dot(*dot_xy(angle, size, which, travel), (rub or {}).get(which, 1.0))
+            dot(*dot_xy(angle, size, which, travel), share)
     if fixed:
         fx, fy = PLATE if fixed is True else fixed
         dot(fx * w, fy * h)
@@ -323,6 +331,61 @@ def test_a_sloppy_linkage_keeps_both_its_dots(lo, centre, hi, play):
             assert math.hypot(x - ex, y - ey) < 2.0, (angle, which)
     for angle in (lo, lo + 1.5, centre, hi - 1.5, hi):
         assert pc.measure(scene(angle), got, centre)["angle"] == pytest.approx(angle, abs=0.8)
+
+
+# Nic's module (2026-11-30): each finger's dot only shows through its slot for about half the
+# swing, the bottom one at the low angles and the top one at the high ones, with a few degrees
+# in between where neither shows.
+HALVES = {1: (50, 82), 0: (88, 110)}
+
+
+def test_dots_that_show_for_part_of_the_swing_are_each_learned_where_they_show():
+    out = pc.learn(sweep(56, 80, 104, shows=HALVES), 80)
+    assert out["ok"] and out["dots"] == 2, out["message"]
+    top, bottom = out["ref"]["dots"]
+    assert top["angles"][0] >= 88 and top["angles"][-1] == 104
+    assert bottom["angles"][0] == 56 and 78 <= bottom["angles"][-1] <= 82
+    for which, dot in ((0, top), (1, bottom)):
+        assert len(dot["xy"]) == len(dot["angles"])
+        for angle, (x, y) in zip(dot["angles"], dot["xy"]):
+            assert math.hypot(x - dot_xy(angle, SIZE, which)[0], y - dot_xy(angle, SIZE, which)[1]) < 2.0, (which, angle)
+    assert "only shows for part of the swing" in out["message"] and "no dot shows" in out["message"]
+    assert "right at the end of where a dot shows" in out["message"]       # centre 80 is the bottom dot's last
+    assert "right at the end" not in pc.learn(sweep(56, 80, 104, shows={1: (50, 92), 0: (88, 110)}), 80)["message"]
+    rows = {row["angle"]: row["dots"] for row in out["table"]}
+    assert rows[56][0] is None and rows[56][1] is not None and rows[104][1] is None and rows[104][0] is not None
+    assert pc.clean_ref(json.loads(json.dumps(out["ref"]))) == out["ref"]
+
+
+@pytest.mark.parametrize("angle", [57, 64, 72, 79, 90, 97, 103])
+def test_a_dot_that_shows_part_way_reads_the_pusher_on_its_own(angle):
+    """With one dot under the plate the other says where the pusher is, and the hidden dot's
+    line carried on (the slots are in line) never claims the dot that shows."""
+    got = learned_ref(lo=56, centre=80, hi=104, shows=HALVES)
+    out = pc.measure(scene(angle, shows=HALVES), got, 80)
+    assert out["status"] == "ok", out["why"]
+    assert out["angle"] == pytest.approx(angle, abs=0.8) and len(out["found"]) == 1
+
+
+def test_where_neither_dot_shows_the_check_is_skipped():
+    got = learned_ref(lo=56, centre=80, hi=104, shows=HALVES)
+    out = pc.measure(scene(85, shows=HALVES), got, 80)
+    assert out["status"] == "unseen" and "no dot shows" in out["why"]
+    # a card over the slots is the same: nothing is read, nothing moves
+    assert pc.measure(scene(70, shows=HALVES, card=True), got, 80)["status"] == "unseen"
+
+
+def test_no_dot_showing_at_centre_says_so():
+    out = pc.learn(sweep(56, 80, 104, shows={1: (50, 70), 0: (88, 110)}), 80)
+    assert not out["ok"] and "at its centre" in out["message"]
+
+
+def test_a_part_way_dot_has_to_lie_inside_the_sweep_in_the_settings_file():
+    got = learned_ref(lo=56, centre=80, hi=104, shows=HALVES)
+    dot = got["dots"][0]
+    for bad in ([], [200.0] * len(dot["xy"]), dot["angles"][::-1], "some"):
+        assert pc.clean_ref(got | {"dots": [dot | {"angles": bad}]}) is None, bad
+    assert pc.clean_ref(got | {"dots": [dot | {"xy": dot["xy"][:-1]}]}) is None
 
 
 def test_a_stroke_too_short_to_measure_says_so():
@@ -994,6 +1057,21 @@ def test_camera_calibrate_copes_with_a_sloppy_linkage(client, mault, machine):
     assert cal["ok"] and cal["dots"] == 2 and cal["fixed"] == 1, cal["message"]
     assert cal["slack"] == pytest.approx(8, abs=0.8)
     assert [row["angle"] for row in cal["table"]][:2] == [67, 70] and cal["table"][-1]["angle"] == 113
+
+
+def test_dots_that_show_for_half_the_swing_still_put_the_pusher_right(client, mault, machine):
+    """Nic's module on the real sweep (centre 90, left 70, right 110): Camera calibrate learns
+    each dot where it shows, and a pusher that came back 7 degrees short is nudged back."""
+    machine.look = Linkage(machine, fixed=True, shows={1: (60, 97), 0: (95, 120)})
+    cal = client.post("/api/machine/camera_calibrate", json={"part": "m1_push"}).get_json()["calibrate"]
+    assert cal["ok"] and cal["dots"] == 2 and cal["fixed"] == 1, cal["message"]
+    assert "part of the swing" in cal["message"]
+    client.post("/api/machine/save", json={"camera_reference": True, "pusher": "m1_push"})
+    machine.look.slip = -7
+    r, _ = dry_drop(client, machine, 2)
+    last = r.get_json()["camera_check"]["parts"]["m1_push"]["last"]
+    assert last["status"] == "fixed", last
+    assert last["error"] == pytest.approx(-7, abs=0.8) and abs(last["error_after"]) < 1.5
 
 
 def test_camera_calibrate_says_why_it_will_not_start(client, mault, machine, sensors):
