@@ -277,6 +277,33 @@ MAULT_RECENTRE_SETTLE = 0.5    # after the last one, before the feeder turns
 MAULT_READ_SECONDS = 3.0       # the camera gets this long to read a card; then the unread bin
 MAULT_CLEAR_SECONDS = 1.0      # after a push, gate 1 has this long to see the card gone
 MAULT_DROP_TRIES = 2           # pushes at one card before the run stops with it still there
+# The pusher's camera check (pusher_check.py; Nic, 2026-11-30). The pusher is a cheap servo on a
+# printed linkage and weak 5 V power: even gliding it can come back a few degrees off centre, and
+# the horn can slip a tooth. There is a green Sharpie dot on each pusher finger where it shows
+# through its slot in the top plate; the camera over module 1 looks at the dots after every card
+# and the pusher is nudged back when it stands off centre. Where the dots are in the picture is
+# learned with Camera calibrate on the Calibrate page, never written here: the camera gets moved
+# and swapped.
+# A third green dot on the plate between the slots, which doesn't move, is what lets the check
+# nudge: without it a camera knocked along the slots looks like a pusher that turned, so the check
+# only watches and reports.
+PUSHCAM_HUE = (0.30, 0.55)        # the dots' colour as a share of the colour wheel (green Sharpie photographs dark teal)
+PUSHCAM_MIN_SAT = 0.25            # grey plastic and white card borders are below this
+PUSHCAM_MIN_VAL = 0.20            # the slot itself is near black
+PUSHCAM_DOT_SHARE = (0.000004, 0.0004)  # a dot's share of the whole picture (8-830 px at 1080x1920; today's are about 88)
+PUSHCAM_TOLERANCE = 3.0           # degrees off centre that are left alone (the fault being fixed is 5-10)
+PUSHCAM_TRIES = 3                 # nudges per check at most: more only hammers a pusher that can't get there
+PUSHCAM_MAX_TRIM = 15.0           # trim + nudge never past this, either way: further off is a slipped horn, not drift
+PUSHCAM_LEARN = 0.3               # share of a nudge that is kept as trim, so a one-off miss doesn't pull every card after it
+PUSHCAM_SETTLE = 0.1              # s standing still before the picture (on top of MAULT_PUSH_SECONDS)
+PUSHCAM_NUDGE_SETTLE = 0.3        # s after a nudge before looking again
+PUSHCAM_FRAME_SECONDS = 0.5       # wait at most this long for a picture, else skip the check for this card
+PUSHCAM_STEADY = 1.0              # two looks must agree within this many degrees before anything moves
+PUSHCAM_OFF_TRACK = 1.0           # a dot this many dot-widths off its learned line = the camera moved
+PUSHCAM_FAR = 30.0                # a dot is still looked for this many degrees past the ends of the sweep (a pusher jammed far out)
+PUSHCAM_SKIPS_WARN = 5            # this many checks in a row not done: say so
+PUSHCAM_SWEEP_STEP = 4            # Camera calibrate: degrees between pictures
+PUSHCAM_SWEEP_SETTLE = 0.4        # Camera calibrate: s standing still before each picture
 MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo
 # The Mault sorter's card sensors (hardware/mault/MAULT.md): the same TCRT5000 modules and Pi pins
 # as Mk2's bin sensors, moved. One looks into the hopper, one into each module's gate. They read

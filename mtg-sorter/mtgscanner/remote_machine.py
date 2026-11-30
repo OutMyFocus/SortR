@@ -145,6 +145,18 @@ class RemoteMachine:
         return self._call("/api/machine/feed_gate", {"speed": speed, "max_seconds": max_seconds},
                           timeout=(2, 15)).get("feed", {})
 
+    # The pusher's camera check (pusher_check.py) happens on the Pi, which has both the camera
+    # and the servos: these only pass the Calibrate page's three calls on. There is no look
+    # and no check_pusher here on purpose, so the server can never calibrate from its side.
+    def camera_calibrate(self, part: str = "m1_push") -> dict:
+        return self._call("/api/machine/camera_calibrate", {"part": part}, timeout=(2, 90)).get("calibrate", {})
+
+    def camera_reference_save(self, keep: bool, part: str = "m1_push"):
+        self._call("/api/machine/save", {"camera_reference": bool(keep), "pusher": part})
+
+    def set_camera_check(self, on: bool):
+        self._call("/api/machine/save", {"camera_check": bool(on)})
+
     def set_mault_modules(self, n: int):
         self._call("/api/machine/save", {"mault_modules": n})
 

@@ -314,6 +314,29 @@ def scans_part(scanner, run) -> tuple[dict, list]:
     return out, problems
 
 
+def camera_check_problems(cam) -> list:
+    """The Mault pusher's camera check (pusher_check.py), while it is switched on: a pusher it
+    couldn't bring back to centre is bad; a camera that moved, a pusher read as off centre
+    but not nudged (no dot on the plate), or a check that couldn't be done for
+    config.PUSHCAM_SKIPS_WARN cards in a row, is a warning."""
+    if not isinstance(cam, dict) or not cam.get("on"):
+        return []
+    problems = []
+    for p in (cam.get("parts") or {}).values():
+        last = p.get("last") or {}
+        if last.get("status") == "stuck":
+            problems.append(_problem("pusher", "bad", last.get("text") or ""))
+        elif last.get("status") == "moved":
+            problems.append(_problem("pusher", "warn", last.get("text") or "",
+                                     "Press Camera calibrate on the Calibrate page."))
+        elif last.get("status") == "unsure":      # off centre, and not nudged: no dot on the plate
+            problems.append(_problem("pusher", "warn", last.get("text") or "",
+                                     "Draw a green dot on the plate between the slots, then press Camera calibrate."))
+        elif (p.get("unseen_row") or 0) >= int(getattr(config, "PUSHCAM_SKIPS_WARN", 5)):
+            problems.append(_problem("pusher", "warn", last.get("text") or ""))
+    return problems
+
+
 def overall(problems: list) -> str:
     states = {p["state"] for p in problems}
     return "bad" if "bad" in states else "warn" if "warn" in states else "ok"
@@ -335,6 +358,7 @@ def report(scanner, machine, sensors=None, run=None) -> dict:
     relay = state.get("relay")
     if relay and not relay.get("on") and relay.get("error"):
         problems.append(_problem("power", "bad", "Power relay: " + relay["error"]))
+    problems += camera_check_problems(state.get("camera_check"))
     problems = [p for p in problems if p["state"] != "off"]
     with _lock:
         events = list(EVENTS)[::-1][:80]
@@ -345,7 +369,8 @@ def report(scanner, machine, sensors=None, run=None) -> dict:
         "pi": pi, "camera": camera,
         "machine": {"model": state.get("model"), "relay": relay, "busy": getattr(machine, "run", None),
                     "servo_board": state.get("servos"), "wide_travel": state.get("wide_travel"),
-                    "safe_range": list(getattr(config, "SERVO_SAFE_RANGE", (10, 170)))},
+                    "safe_range": list(getattr(config, "SERVO_SAFE_RANGE", (10, 170))),
+                    "camera_check": state.get("camera_check")},
         "servos": servos, "feeder": feeder, "bins": bins, "lights": lights_part(scanner), "scans": scans,
         "counts": counts, "events": events,
     }
