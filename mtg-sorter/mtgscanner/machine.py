@@ -481,8 +481,9 @@ class Machine:
         start = self.angles.get(channel)
         if start is None:   # let go (relaxed) or just started: sweep from where it was last sent
             start = self.last_angles().get(str(channel))
-        if part in getattr(config, "MK2_PUSHERS", ()) and self.model() == "mk2" and start is not None:
-            self._sweep(channel, float(start), float(angle))      # slowly, so a card doesn't jam
+        speed = self._glide_speed(part)
+        if speed and start is not None and angle is not None:
+            self._sweep(channel, float(start), float(angle), speed)   # smoothly, no jump
         else:
             self.set_angle(channel, angle)
         if part in ("pins", "stop") and position == "up" and moving:
@@ -521,10 +522,10 @@ class Machine:
                 continue
             channel, target = servos[part][0], float(servos[part][1][position])
             start = last.get(str(channel))
-            # Pushers no faster than a sort moves them (MK2_PUSH_SPEED).
-            part_speed = min(speed, float(getattr(config, "MK2_PUSH_SPEED", speed)))                 if part in getattr(config, "MK2_PUSHERS", ()) else speed
-            if part in getattr(config, "MK2_PUSHERS", ()) and self.model() == "mk2" \
-                    and isinstance(start, (int, float)) and part_speed > 0:
+            # Pushers no faster than a sort moves them (MK2_PUSH_SPEED / MAULT_PUSH_SPEED).
+            glide = self._glide_speed(part)
+            part_speed = min(speed, glide) if glide else speed
+            if glide and isinstance(start, (int, float)) and part_speed > 0:
                 self._sweep(channel, float(start), target, part_speed)   # the same glide as a sort
             elif isinstance(start, (int, float)) and part_speed > 0:
                 steps = int(abs(target - start) // 2)            # 2 degree steps
@@ -700,10 +701,15 @@ class Machine:
                     self._wait_for_gate(module)
                 self.move(f"m{module}_paddle", "open")
                 time.sleep(float(config.MAULT_PADDLE_SECONDS))
+                # The pusher glides (MAULT_PUSH_SPEED); it gets at least MAULT_PUSH_SECONDS
+                # to reach each end, counting the glide itself.
+                started = time.monotonic()
                 self.move(f"m{module}_push", side)
-                time.sleep(float(config.MAULT_PUSH_SECONDS) + float(config.MAULT_PUSH_HOLD))
+                time.sleep(max(0.0, float(config.MAULT_PUSH_SECONDS) - (time.monotonic() - started))
+                           + float(config.MAULT_PUSH_HOLD))
+                started = time.monotonic()
                 self.move(f"m{module}_push", "centre")
-                time.sleep(float(config.MAULT_PUSH_SECONDS))
+                time.sleep(max(0.0, float(config.MAULT_PUSH_SECONDS) - (time.monotonic() - started)))
         finally:
             for m in modules:
                 for part, position in ((f"m{m}_push", "centre"), (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
@@ -802,6 +808,18 @@ class Machine:
         """The Mault feeder's continuous servo on the servo board, or None with servo_error set."""
         kit = self._fresh_servos()
         return None if kit is None else kit.continuous_servo[int(config.MAULT_FEEDER_CHANNEL)]
+
+    def _glide_speed(self, part):
+        """Degrees a second a pusher sweeps at, or None for a part that just jumps. Mk2 pushers
+        glide at MK2_PUSH_SPEED. Mault pushers glide at MAULT_PUSH_SPEED: a fast jump threw the
+        arm past its angle and it settled 5-10 degrees off, centre 80 ending at 85-90
+        (Nic, 2026-11-30). 0 turns the Mault glide off."""
+        model = self.model()
+        if model == "mk2" and part in getattr(config, "MK2_PUSHERS", ()):
+            return float(getattr(config, "MK2_PUSH_SPEED", 45)) or None
+        if model == "mault" and part in getattr(config, "MAULT_PUSHERS", ()):
+            return float(getattr(config, "MAULT_PUSH_SPEED", 0)) or None
+        return None
 
     def _sweep(self, channel, a, b, speed=None):
         """Turn a pusher from angle a to b at a slow average speed (config.MK2_PUSH_SPEED

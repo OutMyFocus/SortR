@@ -1484,6 +1484,7 @@ class FakeContinuous:
 def mault(client, machine, monkeypatch):
     for name in ("MAULT_SLIDE_SECONDS", "MAULT_PADDLE_SECONDS", "MAULT_PUSH_HOLD", "MAULT_PUSH_SECONDS", "MAULT_STAGGER"):
         monkeypatch.setattr(config, name, 0.01)
+    monkeypatch.setattr(config, "MAULT_PUSH_SPEED", 20000)   # glide, but quickly in tests
     machine._kit.continuous_servo = [FakeContinuous() for _ in range(16)]
     monkeypatch.setattr(config, "MAULT_MODULES", 2)   # the whole machine (Nic's test build has 1: see below)
     state = client.post("/api/machine/save", json={"model": "mault"}).get_json()
@@ -1522,6 +1523,35 @@ def test_mault_end_bin_opens_every_trapdoor_and_moves_no_pusher(client, logged, 
     assert m.index(("m1_door", "open")) < m.index(("m2_door", "open"))
     assert not [x for x in m if x[0].endswith("_push") and x[1] != "centre"]
     assert not [x for x in m if x[1] == "open" and x[0].endswith("_paddle")]
+
+
+def test_mault_pushers_glide_instead_of_jumping(client, machine, mault, monkeypatch):
+    # A jump threw the arm past its angle and it settled 5-10 degrees off (Nic, 2026-11-30).
+    push = mault["parts"]["m1_push"]["channel"]
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "centre"}).status_code == 200
+    sent = []
+    real = machine.set_angle
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a, *k, **kw: (sent.append((ch, a)), real(ch, a, *k, **kw))[1])
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "left"}).status_code == 200
+    angles = [a for ch, a in sent if ch == push]
+    centre = mault["parts"]["m1_push"]["positions"]["centre"]
+    left = mault["parts"]["m1_push"]["positions"]["left"]
+    assert len(angles) >= abs(left - centre) // 2
+    steps = [abs(b - a) for a, b in zip([centre] + angles, angles)]
+    assert max(steps) <= 2.5
+    assert angles[-1] == left
+    assert machine._kit.servo[push].angle == pytest.approx(left)
+
+
+def test_mault_pushers_jump_when_the_glide_is_off(client, machine, mault, monkeypatch):
+    monkeypatch.setattr(config, "MAULT_PUSH_SPEED", 0)
+    push = mault["parts"]["m1_push"]["channel"]
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "centre"}).status_code == 200
+    sent = []
+    real = machine.set_angle
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a, *k, **kw: (sent.append((ch, a)), real(ch, a, *k, **kw))[1])
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "left"}).status_code == 200
+    assert [a for ch, a in sent if ch == push] == [mault["parts"]["m1_push"]["positions"]["left"]]
 
 
 def test_mault_pushers_keep_holding_after_a_move(client, machine, mault, monkeypatch):
