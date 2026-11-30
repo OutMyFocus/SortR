@@ -235,7 +235,9 @@ SERVOS_MAULT = {
 MAULT_MODULES = 1
 SERVO_HOME_MAULT = {"m1_push": "centre", "m2_push": "centre", "m1_paddle": "closed", "m2_paddle": "closed",
                     "m1_door": "closed", "m2_door": "closed"}
-SERVO_KEEP_HOLDING_MAULT = ("m1_door", "m2_door", "m1_paddle", "m2_paddle")
+# The pushers hold too: let go after 1.5 s, a pusher is limp and its linkage, a card or a
+# hand drags it off the angle it was sent to, so "Go to" a saved angle looked wrong (2026-11-30).
+SERVO_KEEP_HOLDING_MAULT = ("m1_door", "m2_door", "m1_paddle", "m2_paddle", "m1_push", "m2_push")
 HOME_AT_STARTUP_MAULT = False  # as Mk2: guessed angles could push a part into the frame
 # Mault bins: number -> (module, side). Bin 5 is the end bin: the card goes through every trapdoor.
 SORT_BINS_MAULT = {1: (1, "left"), 2: (1, "right"), 3: (2, "left"), 4: (2, "right"), 5: (None, "end")}
