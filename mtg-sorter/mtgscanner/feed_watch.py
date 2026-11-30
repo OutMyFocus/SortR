@@ -23,7 +23,7 @@ import cv2
 import numpy as np
 from flask import jsonify, request
 
-from . import config, health
+from . import config, health, view
 from .machine import Busy, claim, load_saved, release
 
 SMALL_W = 160   # pictures are compared at this width: plenty to see a card, and quick
@@ -130,6 +130,20 @@ class FeedWatcher:
             (lights.hold if on else lights.release)()
         except Exception:
             pass
+
+    def look(self, settle: float = 0.0, timeout: float = 0.5):
+        """One fresh picture for the pusher's camera check (pusher_check.py): taken after standing
+        still `settle` seconds, turned as on the Scan page but NOT cropped or straightened (Crop
+        can be changed and Straighten moves by itself between cards; either would look like the
+        camera moving). None with no machine camera here or no picture in time.
+        (Nic, 2026-11-30)"""
+        fresh = getattr(self.scanner.source, "fresh", None)
+        if fresh is None:
+            return None
+        if settle > 0:
+            time.sleep(settle)
+        frame = fresh(time.monotonic(), timeout)
+        return None if frame is None else view.apply(frame, self.scanner.rotate, None)
 
     def _feeder_setting(self, name, value, default, top):
         """A per-call value, else the one saved from the Machine page (Machine.feeder_defaults),
@@ -450,6 +464,10 @@ def add_feed_watch_routes(app, scanner, machine):
     """POST /api/machine/feed_one: feed a card watching the camera. On the server (no
     hardware) the Pi does it, since the Pi has both the motor and the camera."""
     watcher = None if hasattr(machine, "feed_one") else FeedWatcher(scanner, machine)
+    if watcher is not None:
+        # The pusher's camera check looks through this. The server has no watcher (the Pi has
+        # the camera and the servos), so it can never calibrate from its own side.
+        machine.look = watcher.look
     run = machine.feed_one if watcher is None else watcher.feed_one
     LOST = "Lost touch with the sorter's servo board or motor. Check its power and wiring, then try again."
 

@@ -31,7 +31,8 @@ card isn't dropped into it. It waits on the bed with the stop bar up ("waiting",
 send it to the unread bin instead, or press Stop.
 
 The run stops on its own when a card is left on the bed after the retries (something is
-caught) or when nothing came out twice in a row.
+caught) or when nothing came out twice in a row. On the Mault sorter it also stops when the
+camera sees a pusher standing off centre and can't nudge it back (machine.check_pusher).
 
 Wanted cards (Bins page, 2026-11-08): a card on the wanted list goes to the wanted bin,
 whatever the price rules say, until the listed number of copies has been pulled in this
@@ -47,7 +48,7 @@ import time
 from flask import jsonify, request
 
 from . import accounts, config, health, machine_account, sort_rules
-from .machine import SENSORS_OFF, claim, release
+from .machine import SENSORS_OFF, PusherOff, claim, release
 
 log = logging.getLogger(__name__)
 
@@ -273,7 +274,7 @@ class SortRun:
                         out = self._mault_card(card, speed)
                     else:
                         out = self.watcher.sort_one(None, speed=speed, choose=lambda fed, c=card: self._choose(c))
-                except (DoubleFeed, StopHere) as e:
+                except (DoubleFeed, StopHere, PusherOff) as e:
                     with self.lock:
                         self.state["cards"].append(card | {"seconds": round(time.monotonic() - t0, 1)})
                     reason = str(e)

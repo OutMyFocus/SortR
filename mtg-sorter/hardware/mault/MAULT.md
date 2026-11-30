@@ -85,8 +85,93 @@ Use the **Calibrate** page (Machine menu, or `/machine/calibrate`). It works on 
    card, then keeps pushing for the saved extra time).
 4. **Sensors**: tick *My sensors are wired*. Each sensor's light on the page turns green while it
    sees a card, and counts every card that flicks past. Set each one with its blue screw.
-5. **Test moves**: Bin 1, Bin 2 (and 3, 4), pass-through / end bin, Feed, Home and Relax all, without
+5. **Camera check**: the camera learns where the pusher's green dots go, then checks the pusher after
+   every card (see [Camera check](#camera-check-the-green-dots) below).
+6. **Test moves**: Bin 1, Bin 2 (and 3, 4), pass-through / end bin, Feed, Home and Relax all, without
    feeding or reading a card.
+
+## Camera check (the green dots)
+
+The pusher is a cheap servo on a printed linkage and weak 5 V power. Even gliding, it can come back
+from a push a few degrees off its centre, and the horn can slip a tooth. The camera over module 1 sees
+that and puts it right (2026-11-30).
+
+**What it does.** Right after the pusher comes back to the middle, with the card gone, the app takes
+one picture and reads how far the pusher stands from its centre. Within 3 degrees it is left alone.
+Further off, the pusher is nudged back and looked at again, up to 3 tries. 30 % of each nudge that
+worked is kept as a **trim** that sits under every angle of that pusher from then on, so a pusher that
+is off the same way every time stops needing nudges after a few cards. Trim and nudge together never
+go past 15 degrees, and never take the servo outside 10-170. Your saved centre, left and right are
+never changed: the page keeps showing the angles you saved. It costs about 0.15 s a card when nothing
+is wrong.
+
+**The dots.** One green Sharpie dot, about 5 mm, on each pusher finger where it shows through its slot
+in the top plate. They slide along the slots when the pusher turns. A **third dot on the plate itself,
+between the two slots**, is what lets the check nudge: it does not move, so if it is somewhere else in
+the picture the camera was bumped, and a camera that only gave a few pixels is allowed for. Without
+it, a camera knocked along the slots looks exactly the same as a pusher that turned, so the check
+**only watches**: it says how far off the pusher reads, and nudges nothing and keeps no trim. Draw the
+third dot, press Camera calibrate again, and it nudges.
+
+**Camera calibrate.** The app does not know where the dots are in the picture until it has watched
+them move. Do it the first time, and again whenever the camera is moved or swapped (the Camera Module
+3 going in), a dot is redrawn, the horn is taken off and refitted, or Rotate is changed on the Scan
+page.
+
+1. Module 1 empty, light on, the three green dots drawn, the pusher's centre, left and right saved (step 2).
+2. Press **Camera calibrate**. The side paddles open and the pusher sweeps slowly from left to right
+   and back, stopping every 4 degrees for a picture. About 15 seconds.
+3. Read the picture it shows. A yellow line runs along each slot where a dot slid, with a small
+   circle at every stop. A green ring is where each dot sits with the pusher at centre. A blue square
+   is a dot that stays put (the one on the plate). If it found nothing, the whole picture is shown
+   with a red ring on every green spot the camera saw, and the message says what to check.
+4. Look at the pusher itself: it now stands exactly where **Go to centre** in step 2 puts it, and
+   should be straight in the middle. The camera can't know what straight is, only you can. Straight:
+   press **Save**. Not straight: **Cancel**, set its centre in step 2, and press Camera calibrate again.
+
+Nothing is saved until Save, and a result left unsaved for 15 minutes has to be done again.
+
+A trim the check has already learned stays under the pusher during the sweep, the same as it is
+under the slider and Go to centre, and Save keeps it: doing Camera calibrate again never moves the
+pusher from where it was being held. To start the trim again from 0, turn the switch off first (off,
+nothing is under the angles), set centre in step 2, Camera calibrate, Save, and turn it back on.
+
+**The switch.** *Check the pusher with the camera on every card* comes on by itself the first time
+Camera calibrate is saved, and can be turned off at any time; off, nothing is added under the pusher's
+angles. To try it without a card, press **Bin 1** under Test moves: it runs the real check.
+
+**What the messages mean.**
+
+| Message | What it means | What to do |
+|---|---|---|
+| ... is 1.2 degrees off centre: fine. | Within 3 degrees. Nothing moved | Nothing |
+| ... came back 6.8 degrees off centre after a left push: nudged it back | It was off and the nudge worked. Part of it went into the trim | Nothing. If it says this for every card, the trim is still catching up |
+| Couldn't see ...'s green dots (...): check skipped, nothing moved. | No picture, a card over the slots or in the gate, lights off, a dot rubbed away, or the two dots disagreeing. The sort carries on | Nothing for a one-off. If it stays: lights, the camera on the Scan page, redraw the dot |
+| The camera hasn't been able to check ... for 5 cards in a row | The same, five cards running | Look at the module and the picture on the Scan page |
+| Camera calibrate needs doing again (...) | The dots are in the picture but not where they were learned: the camera moved, the picture's size changed, or centre was saved outside what was swept. Nothing is nudged | Press Camera calibrate |
+| ... reads 7.3 degrees off centre, but was not nudged: with no green dot on the plate ... | It reads off, but with only the two finger dots that could just as well be a bumped camera. Nothing moved, the sort carries on | Draw a green dot on the plate between the slots, then Camera calibrate |
+| ... no room left to correct it (limit 15 degrees) | More than 15 degrees off: the horn has probably slipped a tooth. **Stops the drop and a sort run** | Horn off, Go to centre, horn back on straight, Camera calibrate, look, Save. The trim it had stays under it the whole time, so straight on the bench is straight in the sort |
+| ... did not move when the camera check nudged it | It was told to move and the dots stayed put (also a pusher jammed far out at one side). **Stops** | Something is holding it, or the servo has no power. Clear it, then Bin 1 under Test moves |
+| ... is still 6.2 degrees off centre after 3 nudges | It moves, but doesn't settle. **Stops** | A loose horn screw, or a card caught under it. Then Bin 1 under Test moves |
+
+After one of the three that stop, the pusher is put back where it was and no trim is kept.
+
+**Where it shows.** The Calibrate page's Camera check panel has the last check (how far off, what was
+done, the trim) and how many checks were fine, nudged, not seen or stopped. Machine health shows every
+nudge and every problem as a line in its Events list (they all start with "Module 1's pusher" or
+"Camera calibrate"), and shows a stopped pusher, a moved camera, a pusher read as off but not nudged,
+or a run of unseen checks as a problem at the top. Checks that were fine are counted, not listed.
+
+**Settings.** `PUSHCAM_*` in `mtgscanner/config.py`: the tolerance (3 degrees), tries (3), the limit
+(15 degrees), the share kept as trim (0.3), the waits, and the dots' colour. The colour range was set
+with the Brio webcam; another camera may need `PUSHCAM_HUE`, `PUSHCAM_MIN_SAT` or `PUSHCAM_MIN_VAL`
+changed (if Camera calibrate finds no dots, the red rings show what it took for green). Lock the Pi
+camera's focus on the Scan page so the dots stay sharp.
+
+**Limits.** Only the centre is checked, not where the pusher stops at left and right. The reference is
+only as true as the slow sweep on the day, which is why step 4 asks you to look. Without the dot on
+the plate nothing is nudged at all. Left and right have to be far enough apart for the dots to slide
+about four dot-widths in the picture; if not, Camera calibrate says the dots only moved so many pixels.
 
 Not in yet: full sort runs on this machine (feeding to the first gate, scanning there and sorting
 on their own). They need the built machine to place the camera and test the gate sensors.
@@ -115,6 +200,7 @@ It stops by itself, with the machine put back and the feeder still, when:
 | a card is still on the module after the push | Take it off. If it only moved part way, give the pusher a wider left and right on the Calibrate page; if two cards came out together, turn the hopper's spring screw 1/8 turn. |
 | nothing came out twice in a row | The hopper is empty, or the bottom card isn't on the roller. |
 | module 1's gate sensor is switched off | On Machine health turn on "Bin-full sensors (TCRT5000) are wired": on the Mault sorter that switch also turns on the hopper and gate sensors, and the run needs gate 1 to know when a card has arrived. |
+| Module 1's pusher did not move when the camera check nudged it / is still ... degrees off centre / ... has no room left to correct it | With the camera check on, the camera saw the pusher come back off its centre and couldn't nudge it back. The pusher is put back as it was. See [Camera check](#camera-check-the-green-dots) for what each one means. |
 
 The timings are in `config.py` (`MAULT_FEED_PULSE`, `MAULT_FEED_PAUSE`, `MAULT_PULLBACK_SECONDS`,
 `MAULT_PULLBACK_SPEED`, `MAULT_RECENTRE_*`, `MAULT_READ_SECONDS`, `MAULT_DROP_TRIES`). With one module built the bins

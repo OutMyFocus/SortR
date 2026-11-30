@@ -80,6 +80,12 @@
     .tests .btn { display: grid; gap: 2px; text-align: center; white-space: normal; padding: 12px 8px; }
     .tests .btn small { color: var(--muted); font-weight: 400; font-size: .78rem; }
     .result { font-size: .95rem; margin: 0; min-height: 1.3em; }
+    /* camera check: the table of where the dots were, and the picture of what was found */
+    .camtable { width: 100%; border-collapse: collapse; font: .85rem var(--mono); }
+    .camtable th, .camtable td { padding: 4px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+    .camtable th { color: var(--muted); font-weight: 600; }
+    #camPic { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 8px; }
+    .switch:has(input:disabled) { opacity: .5; cursor: default; }
     .map svg { width: 100%; max-width: 520px; height: auto; display: block; margin: 0 auto; }
     .map .box { fill: var(--panel-solid); stroke: var(--line-strong); stroke-width: 2; }
     .map .bin { fill: var(--panel-solid); stroke: var(--line-strong); stroke-width: 2; }
@@ -197,8 +203,39 @@
       card away: both go off again.</p>
   </section>
 
+  <section class="panel" id="camPanel">
+    <h2><span class="num">5</span>Camera check</h2>
+    <p class="sub">The camera looks down at module 1 and watches the green dot on each pusher finger. After every card
+      it checks the pusher came back to the middle, and nudges it back if it didn't. Your saved angles are never
+      changed. Draw a third green dot on the plate between the two slots: it never moves, so the camera can tell a
+      pusher that turned from a camera that was bumped. Without it the check only watches and nudges nothing.</p>
+    <div class="row"><span class="dot" id="camDot"></span><span id="camText" class="sub">Checking…</span></div>
+    <div class="step"><b>Camera calibrate</b>
+      <span>Take any card out of module 1. Save the pusher's centre, left and right first (step 2). The pusher sweeps
+        slowly from left to right and back while the camera learns where the dots go: about 15 seconds. Do it again
+        whenever the camera is moved or swapped.</span></div>
+    <div class="row"><button class="btn primary big" id="camCal">Camera calibrate</button></div>
+    <p class="result" id="camResult"></p>
+    <div id="camFound" hidden style="display:grid;gap:14px">
+      <figure class="pic" style="margin:0"><img id="camPic" alt="What the camera found">
+        <figcaption id="camCaption">Yellow line: where each dot slides. Green ring: the dot with the pusher at centre.
+          Blue square: a dot that stays put.</figcaption></figure>
+      <table class="camtable" id="camTable"></table>
+      <div class="warnbox" id="camLook">
+        <p><b>Look at the pusher now:</b> it should stand straight in the middle. It stands where <b>Go to centre</b>
+          in step 2 puts it. If it isn't straight, press Cancel, set its centre in step 2, and press Camera calibrate
+          again. The camera can't know what straight is: only you can.</p>
+        <div class="row"><button class="btn primary" id="camSave">Save</button><button class="btn" id="camCancel">Cancel</button></div>
+      </div>
+    </div>
+    <label class="switch big"><input type="checkbox" id="camOn"><span></span>Check the pusher with the camera on every card</label>
+    <p class="sub" id="camHint">Comes on once Camera calibrate has been saved.</p>
+    <p class="result" id="camLast">No check yet.</p>
+    <p class="sub">To try it: press <b>Bin 1</b> under Test moves.</p>
+  </section>
+
   <section class="panel" id="testPanel">
-    <h2><span class="num">5</span>Test moves</h2>
+    <h2><span class="num">6</span>Test moves</h2>
     <p class="sub">The moves of a real sort, without feeding or reading a card. Try them empty first, then with a card
       laid in module 1.</p>
     <figure class="map" style="margin:0"><svg id="map" viewBox="0 0 520 300" role="img" aria-label="Where each bin is"></svg></figure>
@@ -270,7 +307,7 @@ function show(s) {
   if (s.remote) $("remoteNote").textContent = `This page drives the sorter's Pi at ${s.remote}: moves and saves happen there.`;
   const mault = s.model === "mault";
   $("notMault").hidden = mault || s.model == null;
-  for (const id of ["servoPanel", "feedPanel", "sensorPanel", "testPanel"]) $(id).hidden = !mault;
+  for (const id of ["servoPanel", "feedPanel", "sensorPanel", "camPanel", "testPanel"]) $(id).hidden = !mault;
   for (const b of $("modules").querySelectorAll("button")) b.setAttribute("aria-pressed", String(+b.dataset.n === (s.modules || 1)));
   $("narrow").hidden = !mault || !!s.wide_travel;
   if (!mault) return;
@@ -279,6 +316,7 @@ function show(s) {
   drawChips(names);
   drawPart(!built);
   drawTests();
+  showCam(s.camera_check);
   if (!built) {
     built = true;
     const f = s.feeder_defaults || {};
@@ -527,6 +565,75 @@ $("fitted").onchange = async (e) => {
   toast(e.target.checked ? "Saved: the sensors are read now. Wave a card in front of each one." : "Saved: the sensors aren't read.");
 };
 
+// --- camera check: the camera watches the pusher's green dots ---------------------------------
+const CAM_PART = "m1_push";     // the camera looks at module 1
+function showCam(c) {
+  const p = c && c.parts && c.parts[CAM_PART], ref = p && p.reference, last = p && p.last;
+  const moved = !!(last && last.status === "moved");
+  let text = "Not set up yet: press Camera calibrate.";
+  if (!c || !p) text = "The sorter didn't say anything about the camera check.";
+  else if (!c.camera) text = "No camera on this computer.";
+  else if (moved) text = "Camera calibrate needs doing again.";
+  else if (ref && !c.on) text = "Learned, but the check is switched off.";
+  else if (ref && !ref.fixed) text = `Watching only: ${ref.dots} dot${ref.dots === 1 ? "" : "s"} learned, but none that stays put. Draw a green dot on the plate between the slots and press Camera calibrate again: then the pusher is nudged back too.`;
+  else if (ref) text = `Ready: ${ref.dots} dot${ref.dots === 1 ? "" : "s"} learned, and ${ref.fixed} that stay${ref.fixed === 1 ? "s" : ""} put.`;
+  $("camDot").classList.toggle("ok", !!(c && c.on && ref && ref.fixed && c.camera && !moved));
+  $("camText").textContent = text;
+  $("camOn").checked = !!(c && c.on);
+  $("camOn").disabled = !ref;
+  $("camHint").hidden = !!ref;
+  const out = $("camLast");
+  if (!last) { out.textContent = "No check yet."; out.classList.remove("err"); return; }
+  const n = c.counts || {}, total = (n.ok || 0) + (n.fixed || 0) + (n.unsure || 0) + (n.unseen || 0) + (n.moved || 0) + (n.stuck || 0);
+  const trim = +p.trim || 0;
+  // every kind that is in the total is named, so the numbers add up
+  out.textContent = `Last check ${new Date(last.at * 1000).toLocaleTimeString()}: ${last.text} · ${total} check${total === 1 ? "" : "s"}: `
+    + `${n.ok || 0} fine, ${n.fixed || 0} nudged, ${n.unsure ? `${n.unsure} off but not nudged, ` : ""}${(n.unseen || 0) + (n.moved || 0)} not seen, `
+    + `${n.stuck || 0} stopped · Trim ${trim > 0 ? "+" : ""}${trim.toFixed(1)}°`;
+  out.classList.toggle("err", moved || last.status === "stuck" || last.status === "unsure" || (p.unseen_row || 0) >= (c.skips_warn || 5));
+}
+function showFound(cal) {
+  $("camResult").textContent = cal.message + (cal.ok ? "" : " Red rings: every green spot the camera saw.");
+  $("camResult").classList.toggle("err", !cal.ok);
+  $("camFound").hidden = !cal.preview;
+  $("camPic").src = cal.preview || "";
+  $("camCaption").hidden = !cal.ok;
+  $("camLook").hidden = !cal.ok;
+  const xy = (d) => d ? `${Math.round(d[0])}, ${Math.round(d[1])}` : "";
+  const dots = cal.ok ? cal.dots : 0;
+  $("camTable").hidden = !cal.ok;
+  $("camTable").innerHTML = !cal.ok ? "" : `<tr><th>Angle</th>${Array.from({ length: dots }, (_, i) => `<th>Dot ${i + 1} (x, y)</th>`).join("")}</tr>`
+    + cal.table.map((row) => `<tr><td>${esc(row.angle)}°${row.angle === cal.centre ? " centre" : ""}</td>${row.dots.map((d) => `<td>${esc(xy(d))}</td>`).join("")}</tr>`).join("");
+}
+$("camCal").onclick = async () => {
+  $("camCal").disabled = true;
+  $("camFound").hidden = true;
+  $("camResult").classList.remove("err");
+  $("camResult").textContent = "Sweeping the pusher, watching the dots…";
+  const d = await api("/api/machine/camera_calibrate", { part: CAM_PART });
+  $("camCal").disabled = false;
+  if (d.parts) show(d);
+  if (d.error || !d.calibrate) { $("camResult").textContent = d.error || "The sorter didn't answer."; $("camResult").classList.add("err"); return; }
+  showFound(d.calibrate);
+};
+$("camSave").onclick = async () => {
+  const got = await call("/api/machine/save", { camera_reference: true, pusher: CAM_PART });
+  if (!got) return;
+  $("camFound").hidden = true;
+  $("camResult").textContent = "";
+  toast(got.camera_check && got.camera_check.on ? "Saved. The check is on." : "Saved. Turn the switch on to use it.");
+};
+$("camCancel").onclick = async () => {
+  await call("/api/machine/save", { camera_reference: false, pusher: CAM_PART });
+  $("camFound").hidden = true;
+  $("camResult").textContent = "Cancelled: nothing was saved.";
+};
+$("camOn").onchange = async (e) => {
+  const on = e.target.checked;
+  if (!(await call("/api/machine/save", { camera_check: on }))) { e.target.checked = !on; return; }
+  toast(on ? "Saved: the camera checks the pusher after every card." : "Saved: the camera check is off.");
+};
+
 // --- test moves -------------------------------------------------------------------------------
 function drawTests() {
   const two = (last.modules || 1) === 2, bins = last.bins || [];
@@ -554,6 +661,7 @@ $("tests").addEventListener("click", async (e) => {
   const d = await api("/api/machine/drop", { bin: +n, wait: false });
   $("testResult").textContent = d.error || `Done: moved as for ${n === "5" ? ((last.modules || 1) === 2 ? "the end bin" : "a pass-through") : "bin " + n}, and everything is back.`;
   if (d.parts) show(d);
+  else { const s = await api("/api/machine"); if (s.parts) show(s); }   // an error: still show the camera's last check
   for (const x of $("tests").querySelectorAll("button")) x.disabled = false;
 });
 for (const type of ["mouseover", "focusin"]) $("tests").addEventListener(type, (e) => { const b = e.target.closest("[data-bin]"); drawMap(b ? b.dataset.bin : null); });

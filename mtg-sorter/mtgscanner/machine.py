@@ -15,6 +15,7 @@ config.py on the Pi would: see deploy/update.sh).
 """
 
 import copy
+import functools
 import json
 import math
 import threading
@@ -22,7 +23,7 @@ import time
 
 from flask import jsonify, request, send_from_directory
 
-from . import config, health
+from . import config, health, pusher_check
 
 
 def settings_file():
@@ -67,6 +68,23 @@ def per_model(model: str, name: str, default=None):
 class Busy(RuntimeError):
     """Something else is driving the machine right now (a sort run, a tuning run, a card
     being fed): the Machine page's buttons wait until it has stopped."""
+
+
+def saves(method):
+    """For every Machine method that reads the settings file, changes something and writes it
+    back: one at a time. The camera check saves its trim from the sort run's thread, so a
+    Save pressed on a page at that moment used to be able to read the file before the trim
+    went in and write it back without it (or the other way round). (Nic, 2026-11-30)"""
+    @functools.wraps(method)
+    def one_at_a_time(self, *args, **kwargs):
+        with self._saving:
+            return method(self, *args, **kwargs)
+    return one_at_a_time
+
+
+class PusherOff(RuntimeError):
+    """The camera sees a Mault pusher off centre and the nudges didn't bring it back: stop
+    rather than keep sorting (Nic, 2026-11-30)."""
 
 
 # The Mault sorter's hopper and gate sensors are read only once the Machine health page's
@@ -133,6 +151,15 @@ class Machine:
         self.run = None           # what drives the machine on its own right now (see claim)
         self._relay = None        # Mk2's power relay, once switched on
         self.relay_error = None
+        # The Mault pusher's camera check (pusher_check.py; Nic, 2026-11-30)
+        self.look = None             # look(settle, timeout) -> picture or None; feed_watch sets it on the computer with the camera
+        self._saving = threading.RLock()   # held over every read-change-write of the settings file (see saves)
+        self._trims = None           # {channel: degrees} the camera check keeps under a Mault pusher (read when first needed; _write forgets it)
+        self._nudges = {}            # channel -> this stay's extra degrees from the camera check (never saved)
+        self._camera_proposal = {}   # part -> (time.monotonic(), reference, trim under the sweep) from Camera calibrate, waiting for Save
+        self.camera_last = {}        # part -> the last check, for the page
+        self.camera_counts = {"ok": 0, "fixed": 0, "unsure": 0, "unseen": 0, "moved": 0, "stuck": 0}
+        self._unseen_row = {}        # part -> checks in a row that couldn't be done
 
     # --- connecting ---------------------------------------------------------
 
@@ -182,6 +209,7 @@ class Machine:
         """"mk1" (the first machine) or "mk2", as saved on the Machine page."""
         return model_of(load_saved())
 
+    @saves
     def set_model(self, model: str):
         """Switch machines. Every servo lets go first, so nothing holds at the other
         machine's angle; each machine keeps its own saved angles."""
@@ -196,6 +224,7 @@ class Machine:
             pass     # no servo board here: nothing is holding anyway
         saved["model"] = model
         self._write(saved)
+        self._nudges.clear()
         if model == "mk2":
             self.power_on()
 
@@ -213,6 +242,7 @@ class Machine:
         n = load_saved().get("mault_modules", getattr(config, "MAULT_MODULES", 2))
         return 2 if n == 2 else 1
 
+    @saves
     def set_mault_modules(self, n: int):
         """Module 2 built or not. Its servos let go when it's taken away, so none holds."""
         n = int(n)
@@ -269,11 +299,19 @@ class Machine:
                 "push": float(saved.get("push", getattr(config, "FEED_PUSH_SECONDS", 0.0)))}
 
     def _write(self, saved: dict):
-        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = settings_file().with_suffix(".tmp")
-        tmp.write_text(json.dumps(saved, indent=2))
-        tmp.replace(settings_file())
+        with self._saving:
+            try:
+                config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = settings_file().with_suffix(".tmp")
+                tmp.write_text(json.dumps(saved, indent=2))
+                tmp.replace(settings_file())
+            finally:
+                # The camera check's trims are read again after any save. Forgotten AFTER the
+                # file is in place: forgotten before, a pusher move in between read the old
+                # file back in and kept its trim after the switch was turned off.
+                self._trims = None
 
+    @saves
     def save_position(self, part: str, position: str, angle: float):
         """Keep an angle as a part's named position, e.g. save_position("pins", "down", 58)."""
         saved = load_saved()
@@ -285,6 +323,7 @@ class Machine:
         saved.setdefault(self._servos_key(model), {}).setdefault(part, {})[position] = angle
         self._write(saved)
 
+    @saves
     def save_feeder(self, seconds: float, speed: float, backoff=None, push=None):
         """The timed push's seconds and speed (the speed is Feed one card's too), and, when
         given, Feed one card's forward push after landing and its back-off, in seconds."""
@@ -308,6 +347,7 @@ class Machine:
             out[key] = float(v) if isinstance(v, (int, float)) else float(getattr(config, name))
         return out
 
+    @saves
     def save_sort(self, **timings):
         """Keep drop timings (pins_seconds, doors_seconds, tilt_seconds) from the tuning run."""
         saved = load_saved()
@@ -317,12 +357,14 @@ class Machine:
                 sort[key] = round(min(10.0, max(0.1, float(timings[key]))), 2)
         self._write(saved)
 
+    @saves
     def set_feeder_reverse(self, on: bool):
         """For a motor fitted the other way round: "forward" then turns it backwards."""
         saved = load_saved()
         saved.setdefault("feeder", {})["reverse"] = bool(on)
         self._write(saved)
 
+    @saves
     def reset_saved(self):
         """Back to the angles and feeder settings in config.py. The old file is kept as
         machine_settings.json.bak, so a reset pressed by mistake can be undone by hand.
@@ -333,6 +375,12 @@ class Machine:
             f.replace(f.with_name(f.name + ".bak"))
             if model != "mk1":
                 self._write({"model": model})
+        # the camera check's reference and trims went with the file
+        self._trims = None
+        self._nudges.clear()
+        self._camera_proposal.clear()
+        self.camera_last.clear()
+        self._unseen_row.clear()
 
     def wide_travel(self) -> bool:
         return bool(load_saved().get("wide_travel", config.SERVO_WIDE_TRAVEL))
@@ -344,6 +392,7 @@ class Machine:
             return bool(saved.get("home_at_startup_" + model, per_model(model, "HOME_AT_STARTUP", False)))
         return bool(saved.get("home_at_startup", config.HOME_AT_STARTUP))
 
+    @saves
     def set_home_at_startup(self, on: bool):
         saved = load_saved()
         model = model_of(saved)
@@ -356,10 +405,124 @@ class Machine:
         full 180. 90 is 1500 either way, so a horn fitted at 90 stays put."""
         return config.SERVO_PULSE_WIDE if self.wide_travel() else config.SERVO_PULSE
 
+    @saves
     def set_wide_travel(self, on: bool):
         saved = load_saved()
         saved["wide_travel"] = bool(on)
         self._write(saved)
+
+    # --- the Mault pusher's camera check: its settings (pusher_check.py) ------
+
+    def camera_check(self) -> dict:
+        """The camera check as saved: {"on", "ref": {part: reference}, "trim": {part: degrees}}.
+        On means the switch isn't off AND Camera calibrate has been saved, so it comes on by
+        itself the first time and never runs without a reference. A reference or trim that was
+        mangled in the file counts as not there. Not the Mault sorter: off, nothing."""
+        saved = load_saved()
+        if model_of(saved) != "mault":
+            return {"on": False, "ref": {}, "trim": {}}
+        raw = saved.get("pusher_camera")
+        raw = raw if isinstance(raw, dict) else {}
+        refs = raw.get("ref") if isinstance(raw.get("ref"), dict) else {}
+        trims = raw.get("trim") if isinstance(raw.get("trim"), dict) else {}
+        most = float(config.PUSHCAM_MAX_TRIM)
+        ref, trim = {}, {}
+        for part in config.MAULT_PUSHERS:
+            clean = pusher_check.clean_ref(refs.get(part))
+            if clean is None:
+                continue
+            ref[part] = clean
+            t = trims.get(part)
+            ok = isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)
+            trim[part] = min(most, max(-most, float(t))) if ok else 0.0
+        return {"on": raw.get("on", True) is not False and bool(ref), "ref": ref, "trim": trim}
+
+    def _camera_saved(self) -> tuple[dict, dict]:
+        """The settings file and its "pusher_camera" part, ready to change and _write."""
+        saved = load_saved()
+        if not isinstance(saved.get("pusher_camera"), dict):
+            saved["pusher_camera"] = {}
+        cam = saved["pusher_camera"]
+        for key in ("ref", "trim"):
+            if not isinstance(cam.get(key), dict):
+                cam[key] = {}
+        return saved, cam
+
+    @saves
+    def set_camera_check(self, on: bool):
+        """The Calibrate page's switch: check the pusher with the camera on every card."""
+        if on and not self.camera_check()["ref"]:
+            raise ValueError("Press Camera calibrate first: the camera has to learn where the dots are.")
+        saved, cam = self._camera_saved()
+        cam["on"] = bool(on)
+        self._write(saved)
+        self._nudges.clear()
+
+    @saves
+    def _save_trim(self, part: str, trim: float):
+        saved, cam = self._camera_saved()
+        cam["trim"][part] = round(float(trim), 1)
+        self._write(saved)
+
+    @saves
+    def camera_reference_save(self, keep: bool, part: str = "m1_push"):
+        """Save (or with keep=False throw away) what the last Camera calibrate found. It only
+        waits 15 minutes: a browser tab left open must not save a sweep from before the camera
+        was moved. The trim that was under the pusher during the sweep is kept with it: the
+        reference is where the dots are with THAT trim under the saved angles, so the pusher
+        stays exactly where the owner just looked at it. (The first version swept bare and
+        put the trim back to 0 here: doing Camera calibrate again after a trim had been
+        learned threw the correction away and called the off-centre place the new centre.)"""
+        if not keep:
+            self._camera_proposal.pop(part, None)
+            return
+        if part not in self._camera_proposal:
+            raise ValueError("Press Camera calibrate first.")
+        at, ref, under = self._camera_proposal[part]
+        if time.monotonic() - at > 900:
+            self._camera_proposal.pop(part, None)
+            raise ValueError("That Camera calibrate is too old: press it again.")
+        saved, cam = self._camera_saved()
+        cam["ref"][part] = ref | {"saved_at": time.time()}
+        cam["trim"][part] = round(float(under), 1)
+        self._write(saved)
+        self._camera_proposal.pop(part, None)
+        if part in config.SERVOS_MAULT:
+            self._nudges.pop(config.SERVOS_MAULT[part][0], None)
+        # checks made against the old reference say nothing about this one ("the camera
+        # moved" would otherwise stay on the page after it has just been put right)
+        self.camera_last.pop(part, None)
+        self._unseen_row.pop(part, None)
+        health.event("pusher", f"Camera calibrate saved for module {part[1]}'s pusher ({len(ref['dots'])} dots)",
+                     part=part)
+
+    def _offset(self, channel: int) -> float:
+        """Degrees the camera check keeps under this channel's asked angle: the saved trim plus
+        this stay's nudge. 0 for anything but a Mault pusher with a saved reference and the
+        check on. Camera calibrate's sweep, the slider and Go to all get the same trim, so
+        they all stand the pusher in the same place."""
+        trims = self._trims
+        if trims is None:
+            with self._saving:      # not half way through a save: the file and what is kept here agree
+                cc = self.camera_check()
+                trims = self._trims = {config.SERVOS_MAULT[part][0]: cc["trim"].get(part, 0.0)
+                                       for part in cc["ref"]} if cc["on"] else {}
+        if channel not in trims:
+            return 0.0
+        return trims[channel] + self._nudges.get(channel, 0.0)
+
+    def _set_nudge(self, channel: int, asked: float, nudge: float):
+        """Glide this stay's nudge to `nudge` degrees, a degree at a time at the homing speed
+        (a jump is what threw the pusher off in the first place). The asked angle stays the
+        same, so the page and the log keep showing the angle that was saved."""
+        old = self._nudges.get(channel, 0.0)
+        steps = max(1, int(math.ceil(abs(nudge - old))))
+        speed = float(config.SERVO_HOME_SPEED)
+        for i in range(1, steps + 1):
+            self._nudges[channel] = nudge if i == steps else old + (nudge - old) * i / steps
+            self.set_angle(channel, asked)
+            if speed > 0:
+                time.sleep(abs(nudge - old) / steps / speed)
 
     # --- servos -------------------------------------------------------------
 
@@ -375,6 +538,18 @@ class Machine:
         held = (config.SERVO_KEEP_HOLDING_MAULT if parts is config.SERVOS_MAULT else
                 getattr(config, "SERVO_KEEP_HOLDING_MK2" if parts is config.SERVOS_MK2 else "SERVO_KEEP_HOLDING", ()))
         keep = {parts[p][0] for p in held if p in parts}
+        # The camera check's trim and nudge go UNDER a Mault pusher's angle, here and nowhere
+        # else: self.angles, the health log and servo_last.json keep the angle that was asked
+        # for. The Calibrate page fills its slider from that and saves what the slider shows,
+        # so a trim on top would creep into the saved positions (Nic, 2026-11-30).
+        sent = angle
+        if parts is config.SERVOS_MAULT:
+            if angle is None or angle != self.angles.get(channel):
+                self._nudges.pop(channel, None)      # a nudge belongs to one stay at one angle
+            if angle is not None:
+                off = self._offset(channel)
+                if off:
+                    sent = pusher_check.offset_angle(angle, off)
         with self.lock:
             kit = self._fresh_servos()
             if kit is None:
@@ -383,7 +558,7 @@ class Machine:
                 servo = kit.servo[channel]
                 if hasattr(servo, "set_pulse_width_range"):   # cheap: no I2C, just the scale
                     servo.set_pulse_width_range(*self.pulse_range())
-                servo.angle = angle
+                servo.angle = sent
             except OSError:
                 self._kit = None   # board unplugged or lost: find it again next time
                 health.event("servo", f"Lost the servo board moving channel {channel}", "bad", channel=channel)
@@ -720,6 +895,10 @@ class Machine:
                 started = time.monotonic()
                 self.move(f"m{module}_push", "centre")
                 time.sleep(max(0.0, float(config.MAULT_PUSH_SECONDS) - (time.monotonic() - started)))
+                # The card is gone and the paddle is still open, as in Camera calibrate: the
+                # camera looks at the pusher's green dots and nudges it back if it came back
+                # off centre (pusher_check.py). Does nothing unless the check is switched on.
+                self.check_pusher(f"m{module}_push", side)
         finally:
             for m in modules:
                 for part, position in ((f"m{m}_push", "centre"), (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
@@ -759,6 +938,200 @@ class Machine:
                 health.event("sort", f"No card seen in module {module}'s gate: pushing anyway", "warn")
                 return False
             time.sleep(0.05)
+
+    # --- the Mault pusher's camera check: looking and nudging (pusher_check.py) ---
+
+    def _look(self, settle: float, timeout: float):
+        """One fresh picture of the module through self.look, or None: no camera here, no
+        picture in time, or the camera code tripping over something. Never raises, so a
+        camera fault can only ever skip a check."""
+        if self.look is None:
+            return None
+        try:
+            return self.look(settle, timeout)
+        except Exception:
+            return None
+
+    def check_pusher(self, part: str, side: str | None = None) -> dict:
+        """Look at a Mault pusher that should be standing at its centre and nudge it back if
+        the camera sees it off (Nic, 2026-11-30: "calibrate it each time you sort a card").
+        Called by every drop right after the pusher comes back; `side` is the push it just
+        made, for the log. About 0.15 s when nothing is wrong.
+
+        It never moves anything it can't see: no picture, a card in the gate, the dots hidden
+        or the camera moved all skip the check (counted, shown on the Calibrate page and in
+        the health log) and the sort carries on. Only the offset under the angle changes,
+        within config.PUSHCAM_MAX_TRIM and the servo's safe range; the saved positions are
+        never touched. Still off after config.PUSHCAM_TRIES nudges: the pusher is put back as
+        it was and PusherOff is raised, which stops a drop and a sort run. A reference with no
+        dot on the plate only watches: off centre is said ("unsure"), nothing is nudged.
+        Returns the check as the page shows it, or {"status": "off"} when the check is
+        switched off or this pusher has no reference."""
+        cc = self.camera_check()
+        servos = self.servos() if cc["on"] and part in cc["ref"] else {}
+        if part not in servos:
+            return {"status": "off"}
+        channel, centre = servos[part][0], float(servos[part][1]["centre"])
+        trim = cc["trim"].get(part, 0.0)
+        offset = trim + self._nudges.get(channel, 0.0)
+        t0 = time.monotonic()
+        why = None
+        if self.angles.get(channel) != centre:
+            why = "the pusher isn't standing at its centre"
+        elif self.gates().get(int(part[1])):
+            why = f"a card is in module {part[1]}'s gate"
+        elif self.look is None:
+            why = "no camera on this computer"
+        if why:
+            out = {"status": "unseen", "why": why, "error": None, "error_after": None, "offset": offset, "tries": 0}
+        else:
+            def look(after_move):
+                return self._look(float(config.PUSHCAM_NUDGE_SETTLE if after_move else config.PUSHCAM_SETTLE),
+                                  float(config.PUSHCAM_FRAME_SECONDS))
+
+            def goto(total):
+                if self.angles.get(channel) != centre:
+                    return False      # a slider or a button moved it meanwhile: leave it alone
+                self._set_nudge(channel, centre, total - trim)
+                return True
+            out = pusher_check.correct(look, goto, cc["ref"][part], centre, offset, pusher_check.room(centre))
+        row = self._record_check(part, channel, out, side, trim, t0)
+        if out["status"] == "stuck":
+            raise PusherOff(row["text"])
+        return row
+
+    def _record_check(self, part, channel, out, side, trim, t0) -> dict:
+        """Keep one check for the page (camera_last, camera_counts) and the health log, and
+        after a nudge that worked move part of it into the saved trim."""
+        status = out["status"]
+        text, level = pusher_check.describe(part, out, side)
+        if status == "fixed":
+            new = pusher_check.learned(trim, out["offset"])
+            try:
+                self._save_trim(part, new)
+            except OSError:
+                pass          # couldn't save (disk full): the nudge still stands for this stay
+            else:
+                # the same total stays under the pusher: nothing moves, the split just changes
+                self._nudges[channel] = out["offset"] - new
+                text += f" Trim is now {new:+.1f}."
+                trim = new
+        self.camera_counts[status] = self.camera_counts.get(status, 0) + 1
+        before = (self.camera_last.get(part) or {}).get("status")
+        skipped = status in ("unseen", "moved")
+        streak = self._unseen_row.get(part, 0) + 1 if skipped else 0
+        self._unseen_row[part] = streak
+        # "ok" is counted, not listed: a long run would push the problems out of the list.
+        # A skipped check, or one that only watched, is listed when it starts happening, not
+        # for every card after that.
+        listed = (status in ("fixed", "stuck") or (status == "unsure" and before != "unsure")
+                  or (skipped and (streak == 1 or (status == "moved" and before != "moved"))))
+        if skipped and streak == int(config.PUSHCAM_SKIPS_WARN):
+            text = (f"The camera hasn't been able to check {pusher_check.who(part)} for {streak} cards in a row "
+                    f"({out.get('why')}). Lights on? Something lying on module {part[1]}? "
+                    "If the camera moved, press Camera calibrate.")
+            listed = True
+        row = {"at": time.time(), "status": status, "side": side, "why": out.get("why") or "",
+               "error": out.get("error"), "error_after": out.get("error_after"),
+               "offset": round(float(out.get("offset") or 0.0), 1), "trim": trim, "tries": out.get("tries", 0),
+               "ms": round(1000 * (time.monotonic() - t0)), "text": text}
+        self.camera_last[part] = row
+        if listed:
+            health.event("pusher", text, level, part=part, error=out.get("error"), trim=trim, tries=out.get("tries", 0))
+        return row
+
+    def camera_calibrate(self, part: str = "m1_push") -> dict:
+        """Camera calibrate (Calibrate page): with the module empty, sweep a Mault pusher slowly
+        from its saved left to its saved right and back, a few degrees at a time, taking a
+        picture at each stop, and let pusher_check.learn work out where the green dots go.
+        The saved trim (if the check is on and has learned one) stays under the angles, as it
+        is under the slider and Go to in step 2; only this stay's nudge is dropped. So the
+        pusher is left standing exactly where Go to centre puts it, to be looked at before
+        Save, and "not straight: set its centre in step 2, calibrate again" gets somewhere.
+        It is never asked past the saved left and right. Nothing is saved here: the answer (a
+        table, a small picture with the dots marked, a plain message) goes to the page and
+        the reference waits for camera_reference_save. About 15 s."""
+        if self.model() != "mault":
+            raise ValueError("Camera calibrate is for the Mault sorter.")
+        servos = self.servos()
+        if part not in config.MAULT_PUSHERS or part not in servos:
+            raise ValueError(f"No such pusher: {part}")
+        n = int(part[1])
+        channel, positions = servos[part]
+        centre, left, right = (float(positions[k]) for k in ("centre", "left", "right"))
+        lo, hi = sorted((left, right))
+        if hi - lo < 10 or not lo + 2 <= centre <= hi - 2:
+            raise ValueError("Save the pusher's centre, left and right first (step 2): centre has to sit "
+                             "between left and right, at least 10 degrees apart.")
+        if self.gates().get(n):
+            raise ValueError(f"Take the card out of module {n} first.")
+        if self.look is None:
+            raise RuntimeError("This computer has no camera on the machine: open the Pi's own page.")
+        if self._look(0.0, 2.0) is None:      # before anything moves
+            raise RuntimeError("No camera picture: is the camera on and picked on the Scan page?")
+        angles = pusher_check.sweep_angles(lo, centre, hi, config.PUSHCAM_SWEEP_STEP)
+        order = angles + angles[-2::-1]       # up, then back down: the difference is the linkage's play
+        paddle = f"m{n}_paddle"
+        speed = float(config.SERVO_HOME_SPEED)
+        started = time.monotonic()
+        shots, at = [], centre
+        self._nudges.pop(channel, None)
+        under = self._offset(channel)      # the trim the whole sweep has under it
+        health.event("pusher", f"Camera calibrate: sweeping module {n}'s pusher from {lo:g} to {hi:g} degrees", part=part)
+        try:
+            if paddle in servos:
+                self.move(paddle, "open")          # out of the pusher's way, as in a sort
+                time.sleep(float(config.MAULT_PADDLE_SECONDS))
+            self.move(part, "centre")
+            for a in order:
+                self._sweep(channel, at, a, speed)
+                at = a
+                shots.append((a, self._look(float(config.PUSHCAM_SWEEP_SETTLE), 2.0)))
+        finally:
+            try:
+                self._sweep(channel, at, centre, speed)
+            finally:
+                if paddle in servos:
+                    self.move(paddle, "closed")
+        out = pusher_check.learn(shots, centre)
+        if out["ok"] and self._offset(channel) != under:
+            # the switch was flipped (or a trim saved) half way: the pictures don't belong together
+            out = out | {"ok": False, "table": [], "message": "The camera check was switched or its trim changed "
+                                                              "during the sweep: press Camera calibrate again."}
+            out.pop("ref", None)
+        ref, seen = out.pop("ref", None), out.pop("seen", None)
+        pictures = [pic for a, pic in shots if pic is not None and a == centre] + [pic for _, pic in shots if pic is not None]
+        out["preview"] = pusher_check.preview(pictures[0] if pictures else None, ref, centre, seen)
+        out.update(part=part, centre=centre, seconds=round(time.monotonic() - started, 1))
+        if out["ok"]:
+            self._camera_proposal[part] = (time.monotonic(), ref, under)
+        else:
+            self._camera_proposal.pop(part, None)
+        health.event("pusher", "Camera calibrate: " + out["message"], "info" if out["ok"] else "warn", part=part)
+        return out
+
+    def _camera_state(self, servos: dict) -> dict:
+        """The camera check for the Calibrate page and Machine health: on or off, and per built
+        pusher its reference (in short; "fixed" 0 means it only watches), trim, and the last check."""
+        cc = self.camera_check()
+        parts = {}
+        for part in servos:
+            if part not in config.MAULT_PUSHERS:
+                continue
+            ref = cc["ref"].get(part)
+            parts[part] = {
+                "reference": None if ref is None else {"saved_at": ref.get("saved_at"), "dots": len(ref["dots"]),
+                                                       "fixed": len(ref["fixed"]), "slack": ref["slack"],
+                                                       "swept": ref["swept"]},
+                "pending": part in self._camera_proposal,
+                "trim": cc["trim"].get(part, 0.0),
+                "nudge": round(self._nudges.get(servos[part][0], 0.0), 1),
+                "unseen_row": self._unseen_row.get(part, 0),
+                "last": self.camera_last.get(part)}
+        return {"on": cc["on"], "camera": self.look is not None,
+                "tolerance": float(config.PUSHCAM_TOLERANCE), "max_trim": float(config.PUSHCAM_MAX_TRIM),
+                "skips_warn": int(config.PUSHCAM_SKIPS_WARN),
+                "counts": dict(self.camera_counts), "parts": parts}
 
     def gates_watch(self, ms: float = 0) -> dict:
         """The Mault sensors for the Calibrate page: {"fitted", "pins", "now": {where: True/False/None},
@@ -1017,6 +1390,7 @@ class Machine:
         servos, defaults = self.servos(), self.feeder_defaults()
         model = self.model()
         factory = parts_for(model)
+        cam = self._camera_state(servos) if model == "mault" else None
         with self.lock:
             self._servos()
             if model != "mault":
@@ -1041,6 +1415,7 @@ class Machine:
                 "models": MODELS,
                 "gates": {str(k): v for k, v in self.gates().items()} if model == "mault" else None,
                 "modules": self.mault_modules() if model == "mault" else None,
+                "camera_check": cam,
                 "pulse": list(self.pulse_range()),
                 "percent_ticks": list(getattr(config, "MAULT_PERCENT_TICKS", (120, 490))),
                 "bins": list(self.bins()),
@@ -1080,6 +1455,8 @@ def add_machine_routes(app, machine: Machine, web_dir):
             return jsonify(error=str(e)), 409
         except (ValueError, TypeError) as e:
             return jsonify(error=str(e)), 400
+        except PusherOff as e:   # check_pusher has put it in the health log already
+            return jsonify(error=str(e)), 503
         except RuntimeError as e:
             health.event("error", f"{request.path}: {e}", "bad")
             return jsonify(error=str(e)), 503
@@ -1151,10 +1528,29 @@ def add_machine_routes(app, machine: Machine, web_dir):
             return got
         return jsonify(got.get_json() | {"feed": out})
 
+    @app.post("/api/machine/camera_calibrate")
+    def machine_camera_calibrate():
+        """Mault: sweep a pusher and learn where its green dots go (Calibrate page, Camera
+        check). Nothing is saved until /api/machine/save {"camera_reference": true}."""
+        body = request.get_json(silent=True) or {}
+        out = {}
+        def run():
+            out.update(machine.camera_calibrate(str(body.get("part") or "m1_push")))
+        got = answer(run, guard="claim")
+        if isinstance(got, tuple):
+            return got
+        return jsonify(got.get_json() | {"calibrate": out})
+
     @app.post("/api/machine/save")
     def machine_save():
         """Keep an angle as a named position, or the feeder's seconds and speed."""
         body = request.get_json(silent=True) or {}
+        # the camera check's two saves come first: they name their pusher with "pusher", never "part"
+        if "camera_reference" in body:
+            return answer(lambda: machine.camera_reference_save(bool(body["camera_reference"]),
+                                                                str(body.get("pusher") or "m1_push")), SAVING)
+        if "camera_check" in body:
+            return answer(lambda: machine.set_camera_check(bool(body["camera_check"])), SAVING)
         if "part" in body:
             return answer(lambda: machine.save_position(str(body["part"]), str(body.get("position")),
                                                         body.get("angle")), SAVING)
