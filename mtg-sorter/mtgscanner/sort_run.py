@@ -265,7 +265,10 @@ class SortRun:
                     except Exception:
                         pass
                 try:
-                    out = self.watcher.sort_one(None, speed=speed, choose=lambda fed, c=card: self._choose(c))
+                    if self._mault():
+                        out = self._mault_card(card, speed)
+                    else:
+                        out = self.watcher.sort_one(None, speed=speed, choose=lambda fed, c=card: self._choose(c))
                 except (DoubleFeed, StopHere) as e:
                     with self.lock:
                         self.state["cards"].append(card | {"seconds": round(time.monotonic() - t0, 1)})
@@ -291,6 +294,11 @@ class SortRun:
                     reason = "the camera saw more than one flat card (a hand, two cards or a card standing up): clear the bed"
                     return
                 nothing_in_a_row = nothing_in_a_row + 1 if out["result"] == "none" else 0
+                if out.get("dropped") is False and self._mault():
+                    reason = ("a card is still on the module after the push: take it off. If it only moved part "
+                              "way, give the pusher a wider left and right on the Calibrate page; if two cards "
+                              "came out together, turn the hopper's spring screw 1/8 turn")
+                    return
                 if out.get("dropped") is False:
                     reason = "a card is still on the bed after the retries: take it out and look at what it caught on"
                     return
@@ -312,6 +320,66 @@ class SortRun:
                 self.state["waiting"] = None
                 self.state["done"] = reason
             health.run_ended(reason)
+
+    # --- the Mault sorter's card (2026-11-30) -------------------------------------
+
+    def _mault(self) -> bool:
+        return getattr(self.machine, "model", lambda: "mk1")() == "mault"
+
+    def _mault_card(self, card: dict, speed) -> dict:
+        """One card on the Mault sorter, where the gate sensor (not the camera) says a card
+        has arrived and that it has gone: put the module back, feed in pulses until gate 1
+        sees the card and pull the next one back (Machine.feed_pulsed), let the camera read
+        it for a moment, push it into its bin, and check the gate is clear again. A card the
+        camera can't read goes to the unread bin without waiting for anyone: the run is
+        meant to carry on by itself. Returns what sort_one returns for the other machines."""
+        m = self.machine
+        m.recentre_mault()
+        gate = m.gates().get(1)
+        if gate is None:
+            raise StopHere("module 1's gate sensor isn't ticked as wired (Machine health, \"Sensors are "
+                           "fitted\"): the run can't tell when a card has arrived")
+        if gate:
+            # a card is lying there already (put on by hand, or it came out late): sort that one
+            fed = {"result": "landed", "pulses": 0, "seconds": 0.0, "already": True}
+        else:
+            fed = m.feed_pulsed(speed=speed, should_stop=lambda: self.stop_asked)
+        out = fed | {"bin": None, "dropped": None, "drop_tries": 0}
+        if fed["result"] != "landed":
+            if fed["result"] == "none" and m.gates().get("hopper") is False:
+                raise StopHere("the hopper is empty: load more cards and press Start again")
+            out["result"] = "none"          # stopped mid-feed, or nothing came: no card to sort
+            return out
+        bin_no = self._choose(card)
+        bins = m.bins()
+        if bin_no not in bins:
+            # the rules name a bin on a module that isn't built (one module: bins 1, 2 and the end bin)
+            bin_no = self.real_bin(bin_no, bins)
+            card["bin"] = bin_no
+        tries = 0
+        limit = max(1, int(getattr(config, "MAULT_DROP_TRIES", 2)))
+        while True:
+            tries += 1
+            m.drop(bin_no)
+            if self._mault_clear():
+                dropped = True
+                break
+            if tries >= limit:
+                dropped = False
+                break
+            health.event("sort", f"Card {card['n']} is still in module 1's gate after the push: pushing again", "warn")
+        out.update({"bin": bin_no, "dropped": dropped, "drop_tries": tries})
+        return out
+
+    def _mault_clear(self) -> bool:
+        """Has the card left module 1? Gate 1 gets config.MAULT_CLEAR_SECONDS to read empty."""
+        end = time.monotonic() + float(getattr(config, "MAULT_CLEAR_SECONDS", 1.0))
+        while True:
+            if not self.machine.gates().get(1):
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.05)
 
     @staticmethod
     def _apart(tracks) -> bool:
@@ -418,10 +486,13 @@ class SortRun:
         # (cards come in at the top and stop at the teeth at the bottom): the scanner keeps
         # a dropped card's track, and the next card hanging out of the slot shows at the
         # top, and either would end the wait at once.
+        # (The Mault sorter's card lies in its module, wherever the camera has that in the
+        # picture, and nothing hangs out of a slot above it: any card seen since the feed counts.)
+        low = 0.0 if self._mault() else LANDED_FROM
         tracks = [t for t in self.scanner.tracks
                   if t.status in ("locked", "unsure", "unknown") and t.checked_time >= fed_at
                   and t.streak_key == (t.card.id if t.card else "unknown")   # latest look agrees
-                  and float(t.center[1]) / height >= LANDED_FROM]
+                  and float(t.center[1]) / height >= low]
         if len(tracks) >= 2 and self._apart(tracks):
             # Two cards on the bed at once: the feeder let a pair through. Sorting the pair
             # as one card puts an unsaved card in the wrong bin, so stop with the pins up
@@ -475,7 +546,7 @@ class SortRun:
                 shown = track.card if track is not None else None
             card.update({"status": "unsure" if shown is not None else "unknown",
                          "name": shown.name if shown is not None else None})
-            if getattr(config, "SORT_DROP_UNREAD", False):
+            if getattr(config, "SORT_DROP_UNREAD", False) or self._mault():
                 break
             held = self._hold_for_decision(card, card.get("fed_at", 0.0))
             if held == "retry":
@@ -490,13 +561,17 @@ class SortRun:
                 card["by_hand"] = "unread bin"
             break
         tray = self._finish(card, track, rules, fallback)
+        if self._mault():
+            # No bin-full sensors on this machine: its sensor pins are the hopper and the gates.
+            return tray
         return self._room_in(card, tray, fallback, rules)
 
     def _look(self, card: dict):
         """Wait up to SORT_RECOGNIZE_SECONDS for the card to be read (dimming the bars for
         a second look); the track found (locked or unsure), or None."""
         started = time.monotonic()
-        deadline = started + float(getattr(config, "SORT_RECOGNIZE_SECONDS", 8.0))
+        wait = getattr(config, "MAULT_READ_SECONDS", 3.0) if self._mault() else getattr(config, "SORT_RECOGNIZE_SECONDS", 8.0)
+        deadline = started + float(wait)
         foil_after = float(getattr(config, "SORT_FOIL_AFTER", 3.0))
         track = None
         dimmed = None

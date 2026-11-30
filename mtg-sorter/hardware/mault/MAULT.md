@@ -90,3 +90,32 @@ Use the **Calibrate** page (Machine menu, or `/machine/calibrate`). It works on 
 
 Not in yet: full sort runs on this machine (feeding to the first gate, scanning there and sorting
 on their own). They need the built machine to place the camera and test the gate sensors.
+
+## Sorting on its own (Start sorting)
+
+Start sorting drives the Mault sorter the way that worked by hand (2026-11-29/30). For every card:
+
+1. **Put the module back**, one part at a time: pusher to the centre, paddles shut, trapdoor shut, then half a
+   second to settle. Nothing feeds until all three are back (the 5 V supply sags when two servos start together).
+2. **Pulsed feed**: the feeder turns for a twentieth of a second, stops, and gate 1 is read; again and again until
+   gate 1 sees the card (usually 7-9 pulses, about a second). One long push overshot and dragged a second card out.
+3. **Pull-back**: the moment the card arrives the feeder runs backwards for about half a second, pulling the next
+   card back into the hopper.
+4. **Read**: the camera gets 3 seconds to read the card. A card it can't read goes to the rules' unread bin without
+   waiting for anyone (the run carries on by itself).
+5. **Push**: the paddle opens and the pusher jumps out to the bin's side (a jump throws the card clear; a glide was
+   too soft), then glides back to the centre (so the centre stays where it was saved).
+6. **Check**: gate 1 must read empty within a second. If not, it pushes once more, then stops.
+
+It stops by itself, with the machine put back and the feeder still, when:
+
+| Message | What to do |
+|---|---|
+| the hopper is empty | Load more cards and press Start again. |
+| a card is still on the module after the push | Take it off. If it only moved part way, give the pusher a wider left and right on the Calibrate page; if two cards came out together, turn the hopper's spring screw 1/8 turn. |
+| nothing came out twice in a row | The hopper is empty, or the bottom card isn't on the roller. |
+| module 1's gate sensor isn't ticked as wired | Tick "Sensors are fitted" on Machine health: the run needs gate 1 to know when a card has arrived. |
+
+The timings are in `config.py` (`MAULT_FEED_PULSE`, `MAULT_FEED_PAUSE`, `MAULT_PULLBACK_SECONDS`,
+`MAULT_PULLBACK_SPEED`, `MAULT_RECENTRE_*`, `MAULT_READ_SECONDS`, `MAULT_DROP_TRIES`). With one module built the bins
+are 1 (left), 2 (right) and 5 (the end bin); a rule naming bin 3 or 4 sends its cards to the fallback bin.
