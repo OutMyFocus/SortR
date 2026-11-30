@@ -104,6 +104,7 @@ class SortRun:
             self.rules, self.taken = rules, {}
             # copies of each card before the run, and saved during it ("copies beyond N")
             self.owned, self.seen = owned, {}
+            self._model_seen = None          # which machine: asked afresh for each run
             self.state = {"running": True, "cards": [], "done": None, "speed": speed,
                           "max_cards": max_cards, "started_at": time.time(), "waiting": None}
             self.thread = threading.Thread(target=self._run, args=(speed, max_cards), daemon=True)
@@ -327,7 +328,14 @@ class SortRun:
     # --- the Mault sorter's card (2026-11-30) -------------------------------------
 
     def _mault(self) -> bool:
-        return getattr(self.machine, "model", lambda: "mk1")() == "mault"
+        """Is this run driving the Mault sorter? Asked once per run (the model is read from the
+        settings file, and _read asks with the scanner's lock held, ten times a second)."""
+        cached = getattr(self, "_model_seen", None)
+        if cached is None or not self.state.get("running"):
+            cached = getattr(self.machine, "model", lambda: "mk1")()
+            if self.state.get("running"):
+                self._model_seen = cached
+        return cached == "mault"
 
     def _mault_card(self, card: dict, speed) -> dict:
         """One card on the Mault sorter, where the gate sensor (not the camera) says a card
