@@ -1524,6 +1524,19 @@ def test_mault_end_bin_opens_every_trapdoor_and_moves_no_pusher(client, logged, 
     assert not [x for x in m if x[1] == "open" and x[0].endswith("_paddle")]
 
 
+def test_mault_pushers_keep_holding_after_a_move(client, machine, mault, monkeypatch):
+    # A limp pusher gets dragged off its angle, so it holds like the doors and paddles,
+    # and still lets go after the hold limit.
+    monkeypatch.setattr(config, "SERVO_HOLD_SECONDS", 0.05)
+    monkeypatch.setattr(config, "SERVO_HOLD_LIMIT", 0.4)
+    push = mault["parts"]["m1_push"]["channel"]
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "left"}).status_code == 200
+    time.sleep(0.2)
+    assert machine._kit.servo[push].angle is not None
+    time.sleep(0.4)
+    assert machine._kit.servo[push].angle is None
+
+
 def test_mault_feeder_is_the_servo_on_channel_15_and_stops_with_no_pulse(client, machine, mault):
     r = client.post("/api/machine/feed", json={"seconds": 0.05, "speed": 0.5})
     assert r.status_code == 200, r.get_json()
