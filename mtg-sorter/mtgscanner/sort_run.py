@@ -47,7 +47,7 @@ import time
 from flask import jsonify, request
 
 from . import accounts, config, health, machine_account, sort_rules
-from .machine import claim, release
+from .machine import SENSORS_OFF, claim, release
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +104,7 @@ class SortRun:
             self.rules, self.taken = rules, {}
             # copies of each card before the run, and saved during it ("copies beyond N")
             self.owned, self.seen = owned, {}
+            self._model_seen = None          # which machine: asked afresh for each run
             self.state = {"running": True, "cards": [], "done": None, "speed": speed,
                           "max_cards": max_cards, "started_at": time.time(), "waiting": None}
             self.thread = threading.Thread(target=self._run, args=(speed, max_cards), daemon=True)
@@ -148,7 +149,10 @@ class SortRun:
                        "found": sum(min(self.taken.get(k, 0), q) for k, q in want.items()),
                        "pulled": [c["name"] for c in cards if c.get("wanted")]} if want else None
         s["value"] = round(sum(c.get("price") or 0 for c in cards if c.get("status") == "saved"), 2)
-        sensed = self._sensed_full()
+        # The Mault sorter's sensor pins are its hopper and gates, not bin-full sensors: read
+        # as bins they said "Bin 1, 2 is full" whenever a card sat in the hopper or the gate
+        # (2026-11-30).
+        sensed = None if self._mault() else self._sensed_full()
         if sensed is not None:          # the bins' own sensors say which are full
             s["full"] = sensed
             s["warning"] = (f"Bin {', '.join(map(str, sensed))} is full (its sensor sees cards): empty it"
@@ -324,7 +328,14 @@ class SortRun:
     # --- the Mault sorter's card (2026-11-30) -------------------------------------
 
     def _mault(self) -> bool:
-        return getattr(self.machine, "model", lambda: "mk1")() == "mault"
+        """Is this run driving the Mault sorter? Asked once per run (the model is read from the
+        settings file, and _read asks with the scanner's lock held, ten times a second)."""
+        cached = getattr(self, "_model_seen", None)
+        if cached is None or not self.state.get("running"):
+            cached = getattr(self.machine, "model", lambda: "mk1")()
+            if self.state.get("running"):
+                self._model_seen = cached
+        return cached == "mault"
 
     def _mault_card(self, card: dict, speed) -> dict:
         """One card on the Mault sorter, where the gate sensor (not the camera) says a card
@@ -337,8 +348,7 @@ class SortRun:
         m.recentre_mault()
         gate = m.gates().get(1)
         if gate is None:
-            raise StopHere("module 1's gate sensor isn't ticked as wired (Machine health, \"Sensors are "
-                           "fitted\"): the run can't tell when a card has arrived")
+            raise StopHere(SENSORS_OFF)
         if gate:
             # a card is lying there already (put on by hand, or it came out late): sort that one
             fed = {"result": "landed", "pulses": 0, "seconds": 0.0, "already": True}

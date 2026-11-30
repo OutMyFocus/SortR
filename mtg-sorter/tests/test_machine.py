@@ -578,8 +578,9 @@ class FakeRecognizer:
     the pictures through (tap.watching == 0, the "choose" step), it puts one recognized
     card on the scanner's table; while the feed watch is watching, the table is empty."""
 
-    def __init__(self, scanner, card, status="locked"):
+    def __init__(self, scanner, card, status="locked", also=None):
         self.scanner, self.card, self.status = scanner, card, status
+        self.also = also        # a second card put down at the same moment (a stacked pair)
         self.running = True
         self.ids = itertools.count(100)
         threading.Thread(target=self.loop, daemon=True).start()
@@ -592,6 +593,8 @@ class FakeRecognizer:
                     t.card, t.status, t.checked_time = self.card, self.status, time.monotonic()
                     t.streak_key = self.card.id
                     self.scanner.tracks.append(t)
+                    if self.also is not None:
+                        self.scanner.tracks.append(self.also())
                 elif self.scanner.tap.watching > 0:
                     self.scanner.tracks.clear()
             time.sleep(0.02)
@@ -882,23 +885,14 @@ def test_sort_run_stops_when_a_card_is_held_in_the_slot(watched, quick_sort):
 def test_sort_run_stops_when_two_cards_come_out_together(watched, quick_sort, db):
     client, scanner, machine, cams = watched
     cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
-    pair = FakeRecognizer(scanner, db.get_card("id1"))
-    cams.append(pair)
 
-    class Second:   # a second card next to the first, as a stacked pair looks to the scanner
-        def __init__(self):
-            self.running = True
-            threading.Thread(target=self.loop, daemon=True).start()
-
-        def loop(self):
-            while self.running:
-                with scanner.lock:
-                    if len(scanner.tracks) == 1 and scanner.tap.watching == 0:
-                        t = Track(999, 2, np.array([[40, 185], [260, 185], [260, 235], [40, 235]], float))
-                        t.card, t.status, t.checked_time, t.streak_key = db.get_card("id2"), "locked", time.monotonic(), "id2"
-                        scanner.tracks.append(t)
-                time.sleep(0.01)
-    cams.append(Second())
+    def second():   # a second card next to the first, as a stacked pair looks to the scanner
+        t = Track(999, 2, np.array([[40, 185], [260, 185], [260, 235], [40, 235]], float))
+        t.card, t.status, t.checked_time, t.streak_key = db.get_card("id2"), "locked", time.monotonic(), "id2"
+        return t
+    # Both cards appear in one go: added a moment apart, the run could read the first one
+    # alone in between and save it (seen once on CI, 2026-11-30).
+    cams.append(FakeRecognizer(scanner, db.get_card("id1"), also=second))
     client.post("/api/machine/sort", json={"max_cards": 3, "speed": 0.8})
     d = wait_sort(client)
     assert "two cards came out together" in d["done"], d
@@ -1691,7 +1685,7 @@ def test_mault_pulsed_feed_needs_an_empty_gate_and_a_wired_sensor(machine, mault
     with pytest.raises(RuntimeError, match="already sees a card"):
         machine.feed_pulsed()
     module.fitted = False
-    with pytest.raises(RuntimeError, match="isn't ticked as wired"):
+    with pytest.raises(RuntimeError, match="Bin-full sensors"):
         machine.feed_pulsed()
     assert module.feeds == []
 
@@ -1777,7 +1771,18 @@ def test_mault_sort_run_needs_the_gate_sensor(mault_one, machine, monkeypatch):
     module = FakeModule(machine, monkeypatch, fitted=False)
     client.post("/api/machine/sort", json={})
     d = sort_done(client)
-    assert "gate sensor" in d["done"] and module.feeds == [] and module.drops == []
+    assert "gate sensor" in d["done"] and "Bin-full sensors (TCRT5000) are wired" in d["done"]
+    assert module.feeds == [] and module.drops == []
+
+
+def test_mault_sort_run_never_calls_its_hopper_or_gate_a_full_bin(mault_one, machine, monkeypatch):
+    # The Mault sorter's sensor pins are the hopper and the gates: read as bin-full sensors
+    # they said "Bin 1, 2 is full" all through a run (2026-11-30).
+    from mtgscanner.sort_run import SortRun
+    run = SortRun(None, None, machine)
+    monkeypatch.setattr(run, "_sensed_full", lambda: [1, 2])
+    s = run.status()
+    assert s["warning"] is None and s["full"] == []
 
 
 def test_mault_sort_run_stops_mid_feed_when_stop_is_pressed(mault_one, machine, monkeypatch):

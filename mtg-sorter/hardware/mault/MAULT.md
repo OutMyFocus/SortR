@@ -51,7 +51,7 @@ pins 1, 6, 3 and 5.
 | Sensor VCC (3.3 V, never 5 V) | | 17 |
 | Light strip data | 10 | 19 |
 
-The sensors pull their output low when they see a card. They are read once **Sensors are fitted**
+The sensors pull their output low when they see a card. They are read once **Bin-full sensors (TCRT5000) are wired**
 is ticked on the Machine health page.
 
 ## Bins
@@ -114,7 +114,7 @@ It stops by itself, with the machine put back and the feeder still, when:
 | the hopper is empty | Load more cards and press Start again. |
 | a card is still on the module after the push | Take it off. If it only moved part way, give the pusher a wider left and right on the Calibrate page; if two cards came out together, turn the hopper's spring screw 1/8 turn. |
 | nothing came out twice in a row | The hopper is empty, or the bottom card isn't on the roller. |
-| module 1's gate sensor isn't ticked as wired | Tick "Sensors are fitted" on Machine health: the run needs gate 1 to know when a card has arrived. |
+| module 1's gate sensor is switched off | On Machine health turn on "Bin-full sensors (TCRT5000) are wired": on the Mault sorter that switch also turns on the hopper and gate sensors, and the run needs gate 1 to know when a card has arrived. |
 
 The timings are in `config.py` (`MAULT_FEED_PULSE`, `MAULT_FEED_PAUSE`, `MAULT_PULLBACK_SECONDS`,
 `MAULT_PULLBACK_SPEED`, `MAULT_RECENTRE_*`, `MAULT_READ_SECONDS`, `MAULT_DROP_TRIES`). With one module built the bins
