@@ -1543,8 +1543,9 @@ def test_the_mault_tests_pass_unchanged_with_the_check_on(test, looks, camera_on
         assert camera_on.looks == looks and machine.camera_counts["ok"] == looks
     else:
         # the runs' fake module keeps its card in the gate until the whole drop is over, so
-        # the check finds a card there and steps aside; the run goes on as it did
-        assert camera_on.looks == 0 and machine.camera_counts["ok"] == machine.camera_counts["fixed"] == 0
+        # the check finds a card there and steps aside; the run goes on as it did. (The run may
+        # still look at the empty module before a feed, to tell later that the card has gone.)
+        assert machine.camera_counts["ok"] == machine.camera_counts["fixed"] == 0
 
 
 # --- the camera hook, the page, the run, the server -------------------------------------------
@@ -1649,6 +1650,67 @@ def test_start_sorting_checks_the_pusher_after_every_card(camera_on, mault_one, 
     assert part["last"]["status"] == "ok" and part["last"]["side"] == "left" and -7.5 <= part["trim"] <= -4
     assert abs(camera_on.angle() - 90) <= config.PUSHCAM_TOLERANCE + 0.5
     assert machine.run is None and machine.feeding is False
+
+
+class Lingering(Module):
+    """A card that slides off the gate sensor on a push but stays lying on module 1 for the
+    first `lingers` pushes, and the camera over it drawing the card while it is there."""
+
+    def __init__(self, machine, monkeypatch, eye, lingers=1, **kw):
+        super().__init__(machine, monkeypatch, **kw)
+        self.on, self.lingers, self.left = False, lingers, lingers
+        feed, move = machine.feed, machine.move
+
+        def fed(*a, **k):
+            feed(*a, **k)
+            if self.in_gate and not self.on:
+                self.on, self.left = True, self.lingers
+
+        def pushing(part, position, **how):
+            move(part, position, **how)
+            if part.endswith("_push") and position in ("left", "right") and self.on:
+                if self.left:
+                    self.left -= 1
+                else:
+                    self.on = False
+        monkeypatch.setattr(machine, "feed", fed)
+        monkeypatch.setattr(machine, "move", pushing)
+        machine.look = lambda settle=0.0, timeout=0.5: (eye.__call__(settle, timeout) if not self.on
+                                                        else scene(eye.angle(), fixed=True, card=True))
+
+
+def test_a_card_pushed_off_the_sensor_but_still_on_the_module_is_pushed_again(camera_on, mault_one, machine,
+                                                                               monkeypatch):
+    """The gate sensor sees one spot: 7 cards in a row slid just off it, stayed on the module
+    and were counted as sorted (2026-11-30). The camera now checks the module looks empty."""
+    client = mault_one
+    module = Lingering(machine, monkeypatch, camera_on, lingers=1, cards=2)
+    client.post("/api/machine/sort", json={"max_cards": 2, "rules": to_bin_1()})
+    d = tm.sort_done(client)
+    assert d["done"] == "did the 2 cards asked for", d
+    assert module.drops == [1, 1, 1, 1] and not module.on          # each card took a second push
+    again = [e["text"] for e in health.EVENTS if e["kind"] == "sort" and "camera still sees it" in e["text"]]
+    assert len(again) == 2
+
+
+def test_a_card_that_stays_on_the_module_stops_the_run(camera_on, mault_one, machine, monkeypatch):
+    client = mault_one
+    module = Lingering(machine, monkeypatch, camera_on, lingers=5, cards=3)
+    client.post("/api/machine/sort", json={"rules": to_bin_1()})
+    d = tm.sort_done(client)
+    assert d["done"].startswith("a card is still on the module after the push"), d
+    assert module.drops == [1, 1] and module.on                     # no second card fed on top of it
+    assert machine.run is None and machine.feeding is False
+
+
+def test_without_camera_calibrate_the_gate_sensor_alone_says(mault_one, machine, monkeypatch, eye):
+    """No reference yet: nothing says where the module is in the picture, so the camera keeps out of it."""
+    client = mault_one
+    module = Lingering(machine, monkeypatch, eye, lingers=5, cards=2)
+    client.post("/api/machine/sort", json={"max_cards": 2, "rules": to_bin_1()})
+    d = tm.sort_done(client)
+    assert d["done"] == "did the 2 cards asked for" and module.drops == [1, 1]
+    assert machine.module_picture() is None
 
 
 def test_start_sorting_stops_on_a_pusher_it_cannot_bring_back(camera_on, mault_one, machine, monkeypatch):

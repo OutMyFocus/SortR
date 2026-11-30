@@ -276,6 +276,8 @@ MAULT_RECENTRE_PAUSE = 0.3     # between two parts
 MAULT_RECENTRE_SETTLE = 0.5    # after the last one, before the feeder turns
 MAULT_READ_SECONDS = 3.0       # the camera gets this long to read a card; then the unread bin
 MAULT_CLEAR_SECONDS = 1.0      # after a push, gate 1 has this long to see the card gone
+MAULT_EMPTY_SHARE = 0.25       # after a push, this much of module 1 looking different from before the card = it's still there
+MAULT_EMPTY_SETTLE = 0.4       # s standing still before that picture
 MAULT_DROP_TRIES = 2           # pushes at one card before the run stops with it still there
 # The pusher's camera check (pusher_check.py; Nic, 2026-11-30). The pusher is a cheap servo on a
 # printed linkage and weak 5 V power: even gliding it can come back a few degrees off centre, and

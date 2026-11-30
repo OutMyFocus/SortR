@@ -339,6 +339,20 @@ def learn(shots, centre) -> dict:
                   "pixels_per_degree": round(per_degree, 2)}
 
 
+def module_box(ref) -> list | None:
+    """Module 1's top plate in the picture, as [x0, y0, x1, y1] shares of it: the box around
+    the pusher dots' tracks (and the dot on the plate), grown by half its longer side. A card
+    still lying on the module covers most of it. None without a reference."""
+    if not ref or not ref.get("dots"):
+        return None
+    marks = [p for d in ref["dots"] for p in d["xy"]] + [d["xy"] for d in ref.get("fixed", [])]
+    x0, y0, x1, y1 = _box(marks, 0)
+    x0, y0, x1, y1 = _box(marks, max(0.5 * max(x1 - x0, y1 - y0), 4 * dot_width(ref["dots"][0]["area"])))
+    w, h = ref["size"]
+    box = [max(0.0, x0 / w), max(0.0, y0 / h), min(1.0, x1 / w), min(1.0, y1 / h)]
+    return box if box[0] < box[2] and box[1] < box[3] else None
+
+
 # --- from a dot's place in the picture to the pusher's angle ------------------------------
 
 def on_track(points, angles, xy) -> tuple[float, float]:

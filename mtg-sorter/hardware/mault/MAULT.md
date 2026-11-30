@@ -197,7 +197,9 @@ Start sorting drives the Mault sorter the way that worked by hand (2026-11-29/30
    waiting for anyone (the run carries on by itself).
 5. **Push**: the paddle opens and the pusher jumps out to the bin's side (a jump throws the card clear; a glide was
    too soft), then glides back to the centre (so the centre stays where it was saved).
-6. **Check**: gate 1 must read empty within a second. If not, it pushes once more, then stops.
+6. **Check**: gate 1 must read empty within a second, and once Camera calibrate is saved, the camera must see
+   module 1 looking as it did before the card came (the gate sensor only sees one spot: cards pushed just off
+   it but still lying on the module were counted as sorted). If not, it pushes once more, then stops.
 
 It stops by itself, with the machine put back and the feeder still, when:
 

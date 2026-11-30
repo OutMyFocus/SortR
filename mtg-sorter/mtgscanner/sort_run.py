@@ -350,10 +350,12 @@ class SortRun:
         gate = m.gates().get(1)
         if gate is None:
             raise StopHere(SENSORS_OFF)
+        empty = None
         if gate:
             # a card is lying there already (put on by hand, or it came out late): sort that one
             fed = {"result": "landed", "pulses": 0, "seconds": 0.0, "already": True}
         else:
+            empty = self._module_picture()       # the empty module, to tell later that the card has gone
             fed = m.feed_pulsed(speed=speed, should_stop=lambda: self.stop_asked)
         out = fed | {"bin": None, "dropped": None, "drop_tries": 0}
         if fed["result"] != "landed":
@@ -372,15 +374,36 @@ class SortRun:
         while True:
             tries += 1
             m.drop(bin_no)
-            if self._mault_clear():
+            where = "in module 1's gate" if not self._mault_clear() else None
+            if where is None and self._module_empty(empty) is False:
+                where = "on module 1 (the camera still sees it)"
+            if where is None:
                 dropped = True
                 break
             if tries >= limit:
                 dropped = False
                 break
-            health.event("sort", f"Card {card['n']} is still in module 1's gate after the push: pushing again", "warn")
+            health.event("sort", f"Card {card['n']} is still {where} after the push: pushing again", "warn")
         out.update({"bin": bin_no, "dropped": dropped, "drop_tries": tries})
         return out
+
+    def _module_picture(self):
+        look = getattr(self.machine, "module_picture", None)
+        try:
+            return None if look is None else look()
+        except Exception:
+            return None
+
+    def _module_empty(self, before):
+        """The camera's word on whether the card has left module 1 (Machine.module_empty), or
+        None when it can't say."""
+        check = getattr(self.machine, "module_empty", None)
+        if check is None or before is None:
+            return None
+        try:
+            return check(before)
+        except Exception:
+            return None
 
     def _mault_clear(self) -> bool:
         """Has the card left module 1? Gate 1 gets config.MAULT_CLEAR_SECONDS to read empty."""
