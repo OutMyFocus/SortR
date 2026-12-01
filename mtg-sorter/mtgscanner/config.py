@@ -276,6 +276,8 @@ MAULT_RECENTRE_PAUSE = 0.3     # between two parts
 MAULT_RECENTRE_SETTLE = 0.5    # after the last one, before the feeder turns
 MAULT_READ_SECONDS = 3.0       # the camera gets this long to read a card; then the unread bin
 MAULT_CLEAR_SECONDS = 1.0      # after a push, gate 1 has this long to see the card gone
+MAULT_EMPTY_SHARE = 0.25       # after a push, this much of module 1 looking different from before the card = it's still there
+MAULT_EMPTY_SETTLE = 0.4       # s standing still before that picture
 MAULT_DROP_TRIES = 2           # pushes at one card before the run stops with it still there
 # The pusher's camera check (pusher_check.py; Nic, 2026-11-30). The pusher is a cheap servo on a
 # printed linkage and weak 5 V power: even gliding it can come back a few degrees off centre, and
@@ -302,6 +304,8 @@ PUSHCAM_STEADY = 1.0              # two looks must agree within this many degree
 PUSHCAM_OFF_TRACK = 1.0           # a dot this many dot-widths off its learned line = the camera moved
 PUSHCAM_FAR = 30.0                # a dot is still looked for this many degrees past the ends of the sweep (a pusher jammed far out)
 PUSHCAM_SKIPS_WARN = 5            # this many checks in a row not done: say so
+PUSHCAM_MIN_ANGLES = 4            # Camera calibrate: a dot has to show at this many stops of the sweep to be learned
+PUSHCAM_EDGE_SHARE = 0.6          # Camera calibrate: a dot smaller than this share of its usual size is half under the plate
 PUSHCAM_SWEEP_STEP = 4            # Camera calibrate: degrees between pictures
 PUSHCAM_SWEEP_SETTLE = 0.4        # Camera calibrate: s standing still before each picture
 MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo

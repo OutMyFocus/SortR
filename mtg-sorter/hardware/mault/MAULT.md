@@ -113,6 +113,13 @@ it, a camera knocked along the slots looks exactly the same as a pusher that tur
 **only watches**: it says how far off the pusher reads, and nudges nothing and keeps no trim. Draw the
 third dot, press Camera calibrate again, and it nudges.
 
+A finger's dot does not have to show the whole swing. On Nic's module each one only shows through its
+slot for about half of it (the bottom one at the low angles, the top one at the high ones), and
+Camera calibrate learns each dot where it shows and reads the pusher from whichever one is in view.
+Where neither shows, that check is skipped. For the check to work best, one dot should show well
+inside its slot with the pusher at centre: Camera calibrate says so when the centre is right at the
+end of where a dot shows.
+
 **Camera calibrate.** The app does not know where the dots are in the picture until it has watched
 them move. Do it the first time, and again whenever the camera is moved or swapped (the Camera Module
 3 going in), a dot is redrawn, the horn is taken off and refitted, or Rotate is changed on the Scan
@@ -190,7 +197,9 @@ Start sorting drives the Mault sorter the way that worked by hand (2026-11-29/30
    waiting for anyone (the run carries on by itself).
 5. **Push**: the paddle opens and the pusher jumps out to the bin's side (a jump throws the card clear; a glide was
    too soft), then glides back to the centre (so the centre stays where it was saved).
-6. **Check**: gate 1 must read empty within a second. If not, it pushes once more, then stops.
+6. **Check**: gate 1 must read empty within a second, and once Camera calibrate is saved, the camera must see
+   module 1 looking as it did before the card came (the gate sensor only sees one spot: cards pushed just off
+   it but still lying on the module were counted as sorted). If not, it pushes once more, then stops.
 
 It stops by itself, with the machine put back and the feeder still, when:
 

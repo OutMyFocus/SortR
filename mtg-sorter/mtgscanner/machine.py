@@ -952,6 +952,32 @@ class Machine:
         except Exception:
             return None
 
+    def module_picture(self):
+        """A picture of module 1 for module_empty, or None when that can't be checked: not the
+        Mault sorter, no camera here, or Camera calibrate not saved (it is what says where the
+        module is in the picture)."""
+        if self.model() != "mault" or "m1_push" not in self.camera_check()["ref"]:
+            return None
+        return self._look(float(config.MAULT_EMPTY_SETTLE), float(config.PUSHCAM_FRAME_SECONDS))
+
+    def module_empty(self, before) -> bool | None:
+        """After a push: does module 1 look as it did before the card came (`before`, from
+        module_picture)? The gate sensor only sees one spot: a card pushed just off it but still
+        lying on the module read as sorted (7 cards in a row, 2026-11-30). None: can't tell
+        (no picture either time), so the gate's word stands."""
+        from .feed_watch import changed_share, small_gray
+        box = pusher_check.module_box(self.camera_check()["ref"].get("m1_push"))
+        if before is None or box is None:
+            return None
+        now = self.module_picture()
+        if now is None or now.shape != before.shape:
+            return None
+        try:
+            share = changed_share(small_gray(before), small_gray(now), box)
+        except Exception:
+            return None
+        return share < float(config.MAULT_EMPTY_SHARE)
+
     def check_pusher(self, part: str, side: str | None = None) -> dict:
         """Look at a Mault pusher that should be standing at its centre and nudge it back if
         the camera sees it off (Nic, 2026-11-30: "calibrate it each time you sort a card").

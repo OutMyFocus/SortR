@@ -74,13 +74,14 @@ BETWEEN = (0.4775, 0.475)      # on the strip of plate between the two slots, wh
 
 
 def scene(angle, size=SIZE, shift=(0, 0), card=False, green_card=False, noise=6, fixed=False, hide=(), turn=0,
-          dark=False, travel=1.0, rub=None):
+          dark=False, travel=1.0, rub=None, shows=None):
     """A picture of module 1 from above with the pusher at `angle`. shift: the camera bumped
     that many pixels; card: a card lying over both slots; green_card: a green card away from
     the slots; fixed: a third dot on the plate that stays put (True, or where as a share of
     the picture); hide: dots (0, 1) rubbed away; turn: the picture turned 90/180/270 degrees;
     dark: the lights off; travel: see dot_xy; rub: {dot: share of its width left} for a dot
-    that is partly rubbed off."""
+    that is partly rubbed off; shows: {dot: (lo, hi)}, the pusher angles a dot shows through
+    its slot at (elsewhere it is under the plate; within 2 degrees of an end, half under)."""
     w, h = size
     sx, sy = shift
     img = np.full((h, w, 3), 150, np.float32)
@@ -97,8 +98,15 @@ def scene(angle, size=SIZE, shift=(0, 0), card=False, green_card=False, noise=6,
     if green_card:
         rect(0.62, 0.55, 0.97, 0.85, (70, 170, 60))
     for which in (0, 1):
+        share = (rub or {}).get(which, 1.0)
+        if shows and which in shows:
+            lo, hi = shows[which]
+            if not lo <= angle <= hi:
+                continue
+            if min(angle - lo, hi - angle) < 2:
+                share *= 0.5
         if which not in hide:
-            dot(*dot_xy(angle, size, which, travel), (rub or {}).get(which, 1.0))
+            dot(*dot_xy(angle, size, which, travel), share)
     if fixed:
         fx, fy = PLATE if fixed is True else fixed
         dot(fx * w, fy * h)
@@ -323,6 +331,61 @@ def test_a_sloppy_linkage_keeps_both_its_dots(lo, centre, hi, play):
             assert math.hypot(x - ex, y - ey) < 2.0, (angle, which)
     for angle in (lo, lo + 1.5, centre, hi - 1.5, hi):
         assert pc.measure(scene(angle), got, centre)["angle"] == pytest.approx(angle, abs=0.8)
+
+
+# Nic's module (2026-11-30): each finger's dot only shows through its slot for about half the
+# swing, the bottom one at the low angles and the top one at the high ones, with a few degrees
+# in between where neither shows.
+HALVES = {1: (50, 82), 0: (88, 110)}
+
+
+def test_dots_that_show_for_part_of_the_swing_are_each_learned_where_they_show():
+    out = pc.learn(sweep(56, 80, 104, shows=HALVES), 80)
+    assert out["ok"] and out["dots"] == 2, out["message"]
+    top, bottom = out["ref"]["dots"]
+    assert top["angles"][0] >= 88 and top["angles"][-1] == 104
+    assert bottom["angles"][0] == 56 and 78 <= bottom["angles"][-1] <= 82
+    for which, dot in ((0, top), (1, bottom)):
+        assert len(dot["xy"]) == len(dot["angles"])
+        for angle, (x, y) in zip(dot["angles"], dot["xy"]):
+            assert math.hypot(x - dot_xy(angle, SIZE, which)[0], y - dot_xy(angle, SIZE, which)[1]) < 2.0, (which, angle)
+    assert "only shows for part of the swing" in out["message"] and "no dot shows" in out["message"]
+    assert "right at the end of where a dot shows" in out["message"]       # centre 80 is the bottom dot's last
+    assert "right at the end" not in pc.learn(sweep(56, 80, 104, shows={1: (50, 92), 0: (88, 110)}), 80)["message"]
+    rows = {row["angle"]: row["dots"] for row in out["table"]}
+    assert rows[56][0] is None and rows[56][1] is not None and rows[104][1] is None and rows[104][0] is not None
+    assert pc.clean_ref(json.loads(json.dumps(out["ref"]))) == out["ref"]
+
+
+@pytest.mark.parametrize("angle", [57, 64, 72, 79, 90, 97, 103])
+def test_a_dot_that_shows_part_way_reads_the_pusher_on_its_own(angle):
+    """With one dot under the plate the other says where the pusher is, and the hidden dot's
+    line carried on (the slots are in line) never claims the dot that shows."""
+    got = learned_ref(lo=56, centre=80, hi=104, shows=HALVES)
+    out = pc.measure(scene(angle, shows=HALVES), got, 80)
+    assert out["status"] == "ok", out["why"]
+    assert out["angle"] == pytest.approx(angle, abs=0.8) and len(out["found"]) == 1
+
+
+def test_where_neither_dot_shows_the_check_is_skipped():
+    got = learned_ref(lo=56, centre=80, hi=104, shows=HALVES)
+    out = pc.measure(scene(85, shows=HALVES), got, 80)
+    assert out["status"] == "unseen" and "no dot shows" in out["why"]
+    # a card over the slots is the same: nothing is read, nothing moves
+    assert pc.measure(scene(70, shows=HALVES, card=True), got, 80)["status"] == "unseen"
+
+
+def test_no_dot_showing_at_centre_says_so():
+    out = pc.learn(sweep(56, 80, 104, shows={1: (50, 70), 0: (88, 110)}), 80)
+    assert not out["ok"] and "at its centre" in out["message"]
+
+
+def test_a_part_way_dot_has_to_lie_inside_the_sweep_in_the_settings_file():
+    got = learned_ref(lo=56, centre=80, hi=104, shows=HALVES)
+    dot = got["dots"][0]
+    for bad in ([], [200.0] * len(dot["xy"]), dot["angles"][::-1], "some"):
+        assert pc.clean_ref(got | {"dots": [dot | {"angles": bad}]}) is None, bad
+    assert pc.clean_ref(got | {"dots": [dot | {"xy": dot["xy"][:-1]}]}) is None
 
 
 def test_a_stroke_too_short_to_measure_says_so():
@@ -996,6 +1059,21 @@ def test_camera_calibrate_copes_with_a_sloppy_linkage(client, mault, machine):
     assert [row["angle"] for row in cal["table"]][:2] == [67, 70] and cal["table"][-1]["angle"] == 113
 
 
+def test_dots_that_show_for_half_the_swing_still_put_the_pusher_right(client, mault, machine):
+    """Nic's module on the real sweep (centre 90, left 70, right 110): Camera calibrate learns
+    each dot where it shows, and a pusher that came back 7 degrees short is nudged back."""
+    machine.look = Linkage(machine, fixed=True, shows={1: (60, 97), 0: (95, 120)})
+    cal = client.post("/api/machine/camera_calibrate", json={"part": "m1_push"}).get_json()["calibrate"]
+    assert cal["ok"] and cal["dots"] == 2 and cal["fixed"] == 1, cal["message"]
+    assert "part of the swing" in cal["message"]
+    client.post("/api/machine/save", json={"camera_reference": True, "pusher": "m1_push"})
+    machine.look.slip = -7
+    r, _ = dry_drop(client, machine, 2)
+    last = r.get_json()["camera_check"]["parts"]["m1_push"]["last"]
+    assert last["status"] == "fixed", last
+    assert last["error"] == pytest.approx(-7, abs=0.8) and abs(last["error_after"]) < 1.5
+
+
 def test_camera_calibrate_says_why_it_will_not_start(client, mault, machine, sensors):
     calibrate = lambda part="m1_push": client.post("/api/machine/camera_calibrate", json={"part": part})
     pusher = machine._kit.servo[2] = Recording()
@@ -1465,8 +1543,9 @@ def test_the_mault_tests_pass_unchanged_with_the_check_on(test, looks, camera_on
         assert camera_on.looks == looks and machine.camera_counts["ok"] == looks
     else:
         # the runs' fake module keeps its card in the gate until the whole drop is over, so
-        # the check finds a card there and steps aside; the run goes on as it did
-        assert camera_on.looks == 0 and machine.camera_counts["ok"] == machine.camera_counts["fixed"] == 0
+        # the check finds a card there and steps aside; the run goes on as it did. (The run may
+        # still look at the empty module before a feed, to tell later that the card has gone.)
+        assert machine.camera_counts["ok"] == machine.camera_counts["fixed"] == 0
 
 
 # --- the camera hook, the page, the run, the server -------------------------------------------
@@ -1571,6 +1650,67 @@ def test_start_sorting_checks_the_pusher_after_every_card(camera_on, mault_one, 
     assert part["last"]["status"] == "ok" and part["last"]["side"] == "left" and -7.5 <= part["trim"] <= -4
     assert abs(camera_on.angle() - 90) <= config.PUSHCAM_TOLERANCE + 0.5
     assert machine.run is None and machine.feeding is False
+
+
+class Lingering(Module):
+    """A card that slides off the gate sensor on a push but stays lying on module 1 for the
+    first `lingers` pushes, and the camera over it drawing the card while it is there."""
+
+    def __init__(self, machine, monkeypatch, eye, lingers=1, **kw):
+        super().__init__(machine, monkeypatch, **kw)
+        self.on, self.lingers, self.left = False, lingers, lingers
+        feed, move = machine.feed, machine.move
+
+        def fed(*a, **k):
+            feed(*a, **k)
+            if self.in_gate and not self.on:
+                self.on, self.left = True, self.lingers
+
+        def pushing(part, position, **how):
+            move(part, position, **how)
+            if part.endswith("_push") and position in ("left", "right") and self.on:
+                if self.left:
+                    self.left -= 1
+                else:
+                    self.on = False
+        monkeypatch.setattr(machine, "feed", fed)
+        monkeypatch.setattr(machine, "move", pushing)
+        machine.look = lambda settle=0.0, timeout=0.5: (eye.__call__(settle, timeout) if not self.on
+                                                        else scene(eye.angle(), fixed=True, card=True))
+
+
+def test_a_card_pushed_off_the_sensor_but_still_on_the_module_is_pushed_again(camera_on, mault_one, machine,
+                                                                               monkeypatch):
+    """The gate sensor sees one spot: 7 cards in a row slid just off it, stayed on the module
+    and were counted as sorted (2026-11-30). The camera now checks the module looks empty."""
+    client = mault_one
+    module = Lingering(machine, monkeypatch, camera_on, lingers=1, cards=2)
+    client.post("/api/machine/sort", json={"max_cards": 2, "rules": to_bin_1()})
+    d = tm.sort_done(client)
+    assert d["done"] == "did the 2 cards asked for", d
+    assert module.drops == [1, 1, 1, 1] and not module.on          # each card took a second push
+    again = [e["text"] for e in health.EVENTS if e["kind"] == "sort" and "camera still sees it" in e["text"]]
+    assert len(again) == 2
+
+
+def test_a_card_that_stays_on_the_module_stops_the_run(camera_on, mault_one, machine, monkeypatch):
+    client = mault_one
+    module = Lingering(machine, monkeypatch, camera_on, lingers=5, cards=3)
+    client.post("/api/machine/sort", json={"rules": to_bin_1()})
+    d = tm.sort_done(client)
+    assert d["done"].startswith("a card is still on the module after the push"), d
+    assert module.drops == [1, 1] and module.on                     # no second card fed on top of it
+    assert machine.run is None and machine.feeding is False
+
+
+def test_without_camera_calibrate_the_gate_sensor_alone_says(mault_one, machine, monkeypatch, eye):
+    """No reference yet: nothing says where the module is in the picture, so the camera keeps out of it."""
+    client = mault_one
+    module = Lingering(machine, monkeypatch, eye, lingers=5, cards=2)
+    client.post("/api/machine/sort", json={"max_cards": 2, "rules": to_bin_1()})
+    d = tm.sort_done(client)
+    assert d["done"] == "did the 2 cards asked for" and module.drops == [1, 1]
+    assert machine.module_picture() is None
 
 
 def test_start_sorting_stops_on_a_pusher_it_cannot_bring_back(camera_on, mault_one, machine, monkeypatch):

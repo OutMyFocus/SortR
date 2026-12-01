@@ -137,6 +137,34 @@ def _track(seen, angles) -> tuple[list, list]:
     return [points[a] for a in angles], list(lag.values())
 
 
+def _run(angles, seen) -> list:
+    """The longest unbroken stretch of the sweep's angles that a dot was seen at (a dot
+    missed in one picture in the middle of its stretch splits it: the longer piece is kept)."""
+    best, now = [], []
+    for a in angles:
+        now = now + [a] if a in seen else []
+        if len(now) > len(best):
+            best = now
+    return best
+
+
+def dot_angles(ref, dot) -> list:
+    """The angles this dot was learned at: the whole sweep, or the part of it where the dot
+    shows through its slot."""
+    return dot.get("angles") or ref["angles"]
+
+
+def _point(ref, dot, angle):
+    """Where this dot was learned at that angle, or None where it didn't show."""
+    mine = dot_angles(ref, dot)
+    return dot["xy"][mine.index(angle)] if angle in mine else None
+
+
+def part_way(ref, dot) -> bool:
+    """Does this dot only show for part of the sweep (so it is no surprise when it's missing)?"""
+    return dot_angles(ref, dot) != ref["angles"]
+
+
 def learn(shots, centre) -> dict:
     """Work out the reference from Camera calibrate's pictures. `shots` is [(angle sent,
     picture or None)] in the order taken, starting from the centre: down to the low end, the
@@ -193,16 +221,25 @@ def learn(shots, centre) -> dict:
             took.add(c)
             taken.add(b)
             chains[c].append((i, *found[i][b]))
+        # A spot no chain took starts one of its own: a finger's dot comes into its slot only
+        # part way through the sweep (on Nic's module each one shows for about half of it).
+        chains += [[(i, *spot)] for b, spot in enumerate(found[i]) if b not in taken]
 
     angles = sorted({a for a, _ in shots})
-    moving, still, short = [], [], []
+    moving, still, short, part_way = [], [], [], False
     for chain in chains:
-        if len(chain) < 0.8 * len(shots):
+        area = _median(p[3] for p in chain)
+        # Half under the plate at the end of its slot a dot is smaller and its middle is off:
+        # those pictures are left out of the dot's track.
+        chain = [p for p in chain if p[3] >= config.PUSHCAM_EDGE_SHARE * area]
+        if len({shots[p[0]][0] for p in chain}) < config.PUSHCAM_MIN_ANGLES:
             continue
         xs, ys = [p[1] for p in chain], [p[2] for p in chain]
         area = _median(p[3] for p in chain)
         travel, width = math.hypot(max(xs) - min(xs), max(ys) - min(ys)), dot_width(area)
         if travel <= 0.5 * width:
+            if len(chain) < 0.8 * len(shots):
+                continue
             still.append({"area": area, "xy": [_median(xs), _median(ys)], "seen": len(chain)})
             continue
         if travel < 4 * width:
@@ -215,16 +252,24 @@ def learn(shots, centre) -> dict:
         seen = {}
         for i, x, y, _ in chain:
             seen.setdefault(shots[i][0], {}).setdefault(going[i], []).append((x, y))
-        if len(angles) < 5 or any(a not in seen for a in angles):
+        if len(angles) < 5:
             continue
-        points, lag = _track(seen, angles)
+        mine = _run(angles, seen)      # the angles it was seen at, one unbroken stretch of the sweep
+        if len(mine) < config.PUSHCAM_MIN_ANGLES:
+            continue
+        points, lag = _track(seen, mine)
         whole = (points[-1][0] - points[0][0], points[-1][1] - points[0][1])
         if any((b[0] - a[0]) * whole[0] + (b[1] - a[1]) * whole[1] <= 0 for a, b in zip(points, points[1:])):
             continue       # it went back on itself: not a dot riding on the pusher
         length = _length(points)
-        per_degree = length / (angles[-1] - angles[0])
+        per_degree = length / (mine[-1] - mine[0])
+        if length < 4 * width:
+            short.append(length)
+            continue
         slack = float(np.mean([math.hypot(*v) for v in lag])) / per_degree if lag else 0.0
-        moving.append({"area": area, "points": points, "length": length, "per_degree": per_degree, "slack": slack})
+        part_way |= mine != angles
+        moving.append({"area": area, "points": points, "angles": mine, "length": length,
+                       "per_degree": per_degree, "slack": slack})
     if not moving and short:
         return out | {"message": f"The green dots only moved about {max(short):.0f} pixels over the sweep: too little "
                                  "for the camera to measure with. Save the pusher's left and right further apart "
@@ -233,7 +278,11 @@ def learn(shots, centre) -> dict:
         return out | {"message": "No green dot moved with the pusher. Is module 1 empty, the light on, "
                                  "and a green dot on each pusher finger?"}
     moving = sorted(moving, key=lambda m: -m["length"])[:4]
-    moving.sort(key=lambda m: track_at(m["points"], angles, centre)[::-1])     # top to bottom, then left to right
+    moving.sort(key=lambda m: track_at(m["points"], m["angles"], centre)[::-1])     # top to bottom, then left to right
+    if not any(m["angles"][0] <= centre <= m["angles"][-1] for m in moving):
+        return out | {"message": "No green dot shows through its slot with the pusher at its centre, so the camera "
+                                 "can't check it there. Draw each finger's dot where you can see it with the pusher "
+                                 "at centre, then press Camera calibrate again."}
 
     # Dots that stay put: dot-sized, in nearly every picture, and near the module (a green
     # sticker at the far edge of the picture isn't part of it). Near means inside the box
@@ -259,7 +308,7 @@ def learn(shots, centre) -> dict:
     per_degree = float(np.mean([m["per_degree"] for m in moving]))
     ref = {"size": [w, h], "swept": [angles[0], angles[-1]], "angles": angles,
            "dots": [{"area": round(m["area"], 1), "xy": [[round(x, 1), round(y, 1)] for x, y in m["points"]]}
-                    for m in moving],
+                    | ({"angles": m["angles"]} if m["angles"] != angles else {}) for m in moving],
            "fixed": [{"area": round(s["area"], 1), "xy": [round(s["xy"][0], 1), round(s["xy"][1], 1)]} for s in fixed],
            "slack": round(slack, 2)}
     message = (f"Found {len(moving)} dot(s) that move with the pusher and {len(fixed)} that stay put. "
@@ -268,12 +317,40 @@ def learn(shots, centre) -> dict:
         message += (" No dot that stays put: add a green dot on the plate between the slots, so the check "
                     "can tell a bumped camera from a slipped pusher. Until then it only watches: it says how "
                     "far off the pusher is, and nudges nothing.")
+    if part_way:
+        shown = ", ".join(f"dot {j} from {m['angles'][0]:g} to {m['angles'][-1]:g}" for j, m in enumerate(moving, 1))
+        message += f" Each dot only shows for part of the swing ({shown} degrees): it is read where it shows."
+        hidden = [a for a in angles if not any(m["angles"][0] <= a <= m["angles"][-1] for m in moving)]
+        if hidden:
+            where = f"At {hidden[0]:g}" if len(hidden) == 1 else f"Between {hidden[0]:g} and {hidden[-1]:g}"
+            message += f" {where} degrees no dot shows: a pusher that stops there can't be read."
+        step = float(config.PUSHCAM_SWEEP_STEP)
+        if not any(m["angles"][0] + step <= centre <= m["angles"][-1] - step
+                   or (m["angles"][0] == angles[0] and centre <= m["angles"][-1] - step)
+                   or (m["angles"][-1] == angles[-1] and centre >= m["angles"][0] + step) for m in moving):
+            message += (" The centre is right at the end of where a dot shows, so a pusher that comes back a "
+                        "few degrees off there goes unread. Drawing the dots so one shows well inside its slot "
+                        "with the pusher at centre makes the check work more often.")
     if len(moving) == 1:
         message += " Only one moving dot found: two are safer (is the other finger's dot rubbed off or hidden?)."
     return out | {"ok": True, "message": message, "ref": ref,
-                  "table": [{"angle": a, "dots": [d["xy"][k] for d in ref["dots"]]} for k, a in enumerate(angles)],
+                  "table": [{"angle": a, "dots": [_point(ref, d, a) for d in ref["dots"]]} for a in angles],
                   "dots": len(moving), "fixed": len(fixed), "slack": ref["slack"],
                   "pixels_per_degree": round(per_degree, 2)}
+
+
+def module_box(ref) -> list | None:
+    """Module 1's top plate in the picture, as [x0, y0, x1, y1] shares of it: the box around
+    the pusher dots' tracks (and the dot on the plate), grown by half its longer side. A card
+    still lying on the module covers most of it. None without a reference."""
+    if not ref or not ref.get("dots"):
+        return None
+    marks = [p for d in ref["dots"] for p in d["xy"]] + [d["xy"] for d in ref.get("fixed", [])]
+    x0, y0, x1, y1 = _box(marks, 0)
+    x0, y0, x1, y1 = _box(marks, max(0.5 * max(x1 - x0, y1 - y0), 4 * dot_width(ref["dots"][0]["area"])))
+    w, h = ref["size"]
+    box = [max(0.0, x0 / w), max(0.0, y0 / h), min(1.0, x1 / w), min(1.0, y1 / h)]
+    return box if box[0] < box[2] and box[1] < box[3] else None
 
 
 # --- from a dot's place in the picture to the pusher's angle ------------------------------
@@ -339,11 +416,11 @@ def _elsewhere(spots, ref, centre) -> bool:
     """True when two green spots, each the size of its dot, stand as far apart, and the same
     way, as the two pusher dots do: the dots are in the picture, just not where they were
     learned, so it is the camera that moved. A card lying over the slots shows no such pair."""
-    dots = ref["dots"]
+    dots = [d for d in ref["dots"] if dot_angles(ref, d)[0] <= centre <= dot_angles(ref, d)[-1]]
     if len(dots) < 2:
         return False
-    a = track_at(dots[0]["xy"], ref["angles"], centre)
-    b = track_at(dots[1]["xy"], ref["angles"], centre)
+    a = track_at(dots[0]["xy"], dot_angles(ref, dots[0]), centre)
+    b = track_at(dots[1]["xy"], dot_angles(ref, dots[1]), centre)
     apart = (b[0] - a[0], b[1] - a[1])
     (lo0, hi0), (lo1, hi1) = _sizes(dots[0]), _sizes(dots[1])
     reach = 1.5 * dot_width((dots[0]["area"] + dots[1]["area"]) / 2)
@@ -379,7 +456,9 @@ def measure(frame, ref, centre) -> dict:
                                                     f"{ref['size'][0]}x{ref['size'][1]} at Camera calibrate"}
         if not ref["swept"][0] <= centre <= ref["swept"][1]:
             return out | {"status": "moved", "why": "the pusher's centre was saved outside what Camera calibrate swept"}
-        angles, dots, fixed = ref["angles"], ref["dots"], ref.get("fixed", [])
+        dots, fixed = ref["dots"], ref.get("fixed", [])
+        angles = [dot_angles(ref, d) for d in dots]
+        partial = [part_way(ref, d) for d in dots]
         widths = [dot_width(d["area"]) for d in dots]
         off_most = [config.PUSHCAM_OFF_TRACK * width for width in widths]
         near = [blobs(frame, _box(d["xy"], 3 * width), *_sizes(d)) for d, width in zip(dots, widths)]
@@ -387,7 +466,7 @@ def measure(frame, ref, centre) -> dict:
         # The dot on the plate. It is looked for a whole track's length around where it was (a
         # camera knocked along the slots carries it that far and still leaves the pusher dots
         # in their slots), leaving out the spots that ride a pusher track.
-        riders = [b for j, d in enumerate(dots) for b in near[j] if on_track(d["xy"], angles, b[:2])[1] <= off_most[j]]
+        riders = [b for j, d in enumerate(dots) for b in near[j] if on_track(d["xy"], angles[j], b[:2])[1] <= off_most[j]]
         reach = max(_length(d["xy"]) for d in dots)
         shifts, plate, missing = [], [], False
         for dot in fixed:
@@ -408,50 +487,68 @@ def measure(frame, ref, centre) -> dict:
         sx, sy = _middle(shifts) if shifts else (0.0, 0.0)
 
         def reading(j, spot):
-            return on_track(dots[j]["xy"], angles, (spot[0] - sx, spot[1] - sy))
+            return on_track(dots[j]["xy"], angles[j], (spot[0] - sx, spot[1] - sy))
+
+        # Where each dot may be read. A dot that shows the whole sweep: on past its ends too
+        # (a pusher jammed far out). One that only shows for part of it is hidden under the
+        # plate past its ends, so only a little past them: a green spot further along its line
+        # is the other finger's dot, the two slots being in line.
+        margin = max(float(config.PUSHCAM_SWEEP_STEP), float(ref.get("slack") or 0.0)) + 2.0
+        far = [(a[0] - margin, a[-1] + margin) if p else (ref["swept"][0] - config.PUSHCAM_FAR,
+                                                          ref["swept"][1] + config.PUSHCAM_FAR)
+               for a, p in zip(angles, partial)]
+
+        def fits(j, spot):
+            angle, off = reading(j, spot)
+            return off <= off_most[j] and far[j][0] <= angle <= far[j][1]
+
+        near = [[b for b in got if not partial[j] or fits(j, b)] for j, got in enumerate(near)]
 
         if not all(near):
             sizes = [_sizes(d) for d in dots]
             spots = blobs(frame, None, min(lo for lo, _ in sizes), max(hi for _, hi in sizes))
             if len(spots) > 200:
                 return out | {"why": "too much green in the picture"}
-            low, high = ref["swept"][0] - config.PUSHCAM_FAR, ref["swept"][1] + config.PUSHCAM_FAR
             for j, (lo, hi) in enumerate(sizes):
                 if not near[j]:
-                    near[j] = [b for b in spots if lo <= b[2] <= hi and not _among(b, plate)
-                               and reading(j, b)[1] <= off_most[j] and low <= reading(j, b)[0] <= high]
-            for j, got in enumerate(near, 1):
-                if not got:
-                    # With the plate dot where it was, the camera hasn't moved, whatever else is green
-                    if not shifts and _elsewhere(spots, ref, centre):
-                        return out | {"status": "moved",
-                                      "why": "the camera has moved: the dots are somewhere else in the picture"}
-                    return out | {"why": f"dot {j} of {len(dots)} not found"}
+                    near[j] = [b for b in spots if lo <= b[2] <= hi and not _among(b, plate) and fits(j, b)]
+            lost = [j for j, got in enumerate(near, 1) if not got and not partial[j - 1]]
+            if lost or not any(near):
+                # With the plate dot where it was, the camera hasn't moved, whatever else is green
+                if not shifts and _elsewhere(spots, ref, centre):
+                    return out | {"status": "moved",
+                                  "why": "the camera has moved: the dots are somewhere else in the picture"}
+                if lost:
+                    return out | {"why": f"dot {lost[0]} of {len(dots)} not found"}
+                return out | {"why": "no dot shows through its slot (the pusher is where neither can be seen)"}
         if missing:
             return out | {"why": "the dot on the plate wasn't found"}
         # Which spot is which dot. Nearly always there is one by each track and that is that.
         # With more (the other finger's dot can lie on this track's line carried on, the two
         # slots being in line), take the set where no spot is two dots, the dots are on their
         # lines, and they agree best: the fingers are one part and turn together.
+        # A dot that only shows for part of the sweep may be missing (None): then the others say.
         best = None
-        for combo in itertools.product(*(sorted(got, key=lambda b, j=j: reading(j, b)[1])[:6]
+        for combo in itertools.product(*(sorted(got, key=lambda b, j=j: reading(j, b)[1])[:6] + [None] * partial[j]
                                          for j, got in enumerate(near))):
-            if any(_among(b, combo[:k]) for k, b in enumerate(combo)):
+            if any(b is not None and _among(b, [c for c in combo[:k] if c is not None]) for k, b in enumerate(combo)):
                 continue
-            got = [reading(j, b) for j, b in enumerate(combo)]
-            at = [angle for angle, _ in got]
-            key = (sum(off > off_most[j] for j, (_, off) in enumerate(got)), max(at) - min(at), sum(off for _, off in got))
+            if all(b is None for b in combo):
+                continue
+            got = [(j, reading(j, b)) for j, b in enumerate(combo) if b is not None]
+            at = [angle for _, (angle, _) in got]
+            key = (sum(off > off_most[j] for j, (_, off) in got), -len(got), max(at) - min(at), sum(off for _, (_, off) in got))
             if best is None or key < best[0]:
                 best = (key, combo, got)
         if best is None:
             return out | {"why": f"dot {len(dots)} of {len(dots)} not found"}
-        _, spots, read = best       # read, per dot: (angle, pixels off its track)
-        out["found"] = [[round(b[0], 1), round(b[1], 1)] for b in spots]
-        for j, (_, off) in enumerate(read):
+        _, combo, read = best       # read: (dot, (angle, pixels off its track)) for each dot found
+        out["found"] = [[round(b[0], 1), round(b[1], 1)] for b in combo if b is not None]
+        for j, (_, off) in read:
             if off > off_most[j]:
                 return out | {"status": "moved",
                               "why": f"the camera has moved: dot {j + 1} is {off:.0f} px off the line it slid along"}
-        errors = [angle - centre for angle, _ in read]
+        errors = [angle - centre for _, (angle, _) in read]
         spread = max(errors) - min(errors)
         if spread > 2 * config.PUSHCAM_TOLERANCE:
             return out | {"why": f"the dots don't agree ({spread:.1f} degrees apart)"}
@@ -635,8 +732,9 @@ def preview(frame, ref=None, centre=None, seen=None) -> str:
             cv2.polylines(img, [np.array([at(p) for p in dot["xy"]], np.int32)], False, (0, 255, 255), 1, cv2.LINE_AA)
             for p in dot["xy"]:
                 cv2.circle(img, at(p), 2, (0, 255, 255), -1, cv2.LINE_AA)
-            if centre is not None:
-                c = at(track_at(dot["xy"], ref["angles"], centre))
+            mine = dot_angles(ref, dot)
+            if centre is not None and mine[0] <= centre <= mine[-1]:
+                c = at(track_at(dot["xy"], mine, centre))
                 cv2.circle(img, c, ring, (0, 255, 0), 2, cv2.LINE_AA)
                 cv2.putText(img, str(j), (c[0] + ring + 4, c[1] + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2,
                             cv2.LINE_AA)
@@ -681,8 +779,14 @@ def clean_ref(raw) -> dict | None:
     if not (isinstance(dots, list) and 1 <= len(dots) <= 4 and isinstance(fixed, list) and len(fixed) <= 2):
         return None
     for d in dots:
-        if not (isinstance(d, dict) and _number(d.get("area")) and d["area"] > 0 and isinstance(d.get("xy"), list)
-                and len(d["xy"]) == len(angles) and all(_pair(p) for p in d["xy"])):
+        if not isinstance(d, dict):
+            return None
+        mine = d.get("angles", angles)
+        if not (isinstance(mine, list) and len(mine) >= 2 and all(_number(a) and a in angles for a in mine)
+                and all(a < b for a, b in zip(mine, mine[1:]))):
+            return None
+        if not (_number(d.get("area")) and d["area"] > 0 and isinstance(d.get("xy"), list)
+                and len(d["xy"]) == len(mine) and all(_pair(p) for p in d["xy"])):
             return None
     for d in fixed:
         if not (isinstance(d, dict) and _number(d.get("area")) and d["area"] > 0 and _pair(d.get("xy"))):
@@ -691,7 +795,8 @@ def clean_ref(raw) -> dict | None:
         return None
     out = {"size": [int(size[0]), int(size[1])], "swept": [float(swept[0]), float(swept[1])],
            "angles": [float(a) for a in angles],
-           "dots": [{"area": float(d["area"]), "xy": [[float(x), float(y)] for x, y in d["xy"]]} for d in dots],
+           "dots": [{"area": float(d["area"]), "xy": [[float(x), float(y)] for x, y in d["xy"]]}
+                    | ({"angles": [float(a) for a in d["angles"]]} if "angles" in d else {}) for d in dots],
            "fixed": [{"area": float(d["area"]), "xy": [float(d["xy"][0]), float(d["xy"][1])]} for d in fixed],
            "slack": float(slack)}
     if _number(raw.get("saved_at")):
