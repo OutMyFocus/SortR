@@ -277,6 +277,54 @@ def refine_outline(matcher: Matcher, frame, corners: np.ndarray, card_id: str,
     return at if best < first else None
 
 
+EDGE_STEPS = (0.06, 0.03, 0.015)   # how far search_edges moves a side, as a share of the card
+EDGE_GIVE_UP = 85      # still this far after the first, coarsest round: it isn't a card
+EDGE_MOST_LOOKS = 40   # at most this many outlines tried (each about 10 ms on the server)
+
+
+def search_edges(matcher: Matcher, frame, corners: np.ndarray) -> tuple[np.ndarray, Hit] | None:
+    """Move each side of an outline in or out, one at a time, keeping every move that
+    makes the picture read closer to any card, from big moves to small ones. Returns
+    (outline, hit) only when that ends sure.
+
+    Unlike refine_outline it isn't steered toward one card: a card on a pile shows no
+    edge of its own against the cards under it, so the outline found is often the whole
+    pile and no card is close enough yet to steer by. Measured on 872 of Nic's phone
+    pictures: 120 more pictures read sure, none of them wrong. Outlines around things
+    that aren't cards (a playmat's pattern, the box) stay far and are given up on after
+    the first round, so they cost only a few looks."""
+    at = np.asarray(corners, np.float32)
+    plain = warp_card(frame, at)
+    # Which way up the card is doesn't change while its sides move: decided once, so each
+    # look after is one comparison with the database instead of two.
+    turned = cv2.rotate(plain, cv2.ROTATE_180)
+    up, down = matcher.rank(fingerprint(plain)), matcher.rank(fingerprint(turned))
+    flip = down.distance < up.distance
+    best = down if flip else up
+
+    def look(outline):
+        img = warp_card(frame, outline)
+        return matcher.rank(fingerprint(cv2.rotate(img, cv2.ROTATE_180) if flip else img))
+
+    looks = 2
+    for n, step in enumerate(EDGE_STEPS):
+        better = True
+        while better and looks < EDGE_MOST_LOOKS:
+            better = False
+            for side in range(4):
+                for sign in (-1, 1):
+                    tried = _nudge(at, side, sign * step)
+                    hit = look(tried)
+                    looks += 1
+                    if hit.distance < best.distance:
+                        best, at, better = hit, tried, True
+            if n == 0 and best.distance > EDGE_GIVE_UP:
+                return None     # one round of big moves came nowhere near a card
+    if confidence_of(best.distance, best.margin) != "sure":
+        return None
+    return at, best
+
+
 def identify_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refine: bool = True,
                       wait: float = printings.LIVE_WAIT, printing: bool | None = None) -> Match:
     """Recognize one card from its outlines.
@@ -320,6 +368,14 @@ def identify_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refin
             # toward a plain card), so the nudged outline only counts when it's sure.
             if again.distance < hit.distance and confidence_of(again.distance, again.margin) == "sure":
                 corners, hit = better, again
+    if refine and confidence_of(hit.distance, hit.margin) != "sure":
+        # Still not sure: the outline may hug a stack of cards, a shadow or the box the
+        # card lies in rather than the card itself (Nic's real phone scans, 2026-12-01:
+        # a card on top of a pile in a box often read only after a few seconds, or never).
+        # Look for the card's real edge by how well the picture reads.
+        found = search_edges(matcher, frame, outlines[0])
+        if found is not None and found[1].distance < hit.distance:
+            corners, hit = found
     closest = corners
     if hit.distance > config.MAX_MATCH_DISTANCE:
         corners = outlines[0]       # nothing matched, so the "best" outline means little: keep the card's main one
