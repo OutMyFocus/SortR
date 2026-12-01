@@ -13,6 +13,8 @@
   const device = { on: false, want: false, stream: null, token: null, facing: "environment", torch: false, who: "",
     name: /Mobi|Android|iPhone|iPad/.test(navigator.userAgent) ? "Phone camera" : "Computer camera" };
   try { device.token = sessionStorage.getItem("mtg-cam-token"); device.who = localStorage.getItem("mtg-scanner-who") || ""; } catch (e) {}
+  // The camera picked in the camera menu (a phone used as a laptop's webcam, say), kept for next time.
+  try { device.camId = localStorage.getItem("mtg-cam-id") || ""; } catch (e) { device.camId = ""; }
   if (!device.token) {
     device.token = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
     try { sessionStorage.setItem("mtg-cam-token", device.token); } catch (e) {}
@@ -379,9 +381,23 @@
   let sendT = null;
 
   // Open the camera (the back one on a phone, by default) and show it in the picture box.
-  async function openDeviceStream() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: { ideal: device.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  // camId: a camera picked by its id (the camera menu, or the iPhone's all-lens camera).
+  const isIOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  async function openDeviceStream(camId = device.camId || device.autoCam) {
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    // A phone or laptop holds the camera while it's open: let it go before asking for another one.
+    if (camId && device.stream) { device.stream.getTracks().forEach(t => t.stop()); }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: camId ? { deviceId: { exact: camId }, ...size } : { facingMode: { ideal: device.facing }, ...size } });
+    } catch (e) {
+      if (!camId || e.name === "NotAllowedError") throw e;
+      // That camera is gone (the phone app closed, unplugged): the usual one instead.
+      device.autoCam = "";
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: { facingMode: { ideal: device.facing }, ...size } });
+    }
     device.stream?.getTracks().forEach(t => t.stop());
     device.stream = stream;
     const v = $("localCam"); v.srcObject = stream;
@@ -398,11 +414,51 @@
     const caps = track.getCapabilities?.() || {};
     $("torchBtn").hidden = !caps.torch;
     $("torchBtn").setAttribute("aria-pressed", "false"); device.torch = false;
-    try {
-      const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
-      $("flipCamBtn").hidden = cams.length < 2;
-    } catch (e) { $("flipCamBtn").hidden = true; }
+    keepFocusing(track, caps);
+    $("focusBtn").hidden = false;
+    let cams = [];
+    try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput"); } catch (e) {}
+    const now = track.getSettings?.().deviceId || "";
+    // An iPhone with two or three back lenses opens only its main one, which blurs a card
+    // held closer than about 15 cm. Its "Back Dual Wide" or "Back Triple" camera switches to
+    // the close-up lens by itself, so that one is used (unless a camera was picked by hand).
+    if (isIOS && !device.camId && !device.autoCam && device.facing === "environment" && !device.triedAuto) {
+      device.triedAuto = true;
+      const all = [/back triple/i, /back dual wide/i, /back dual/i]
+        .map(re => cams.find(c => re.test(c.label))).find(Boolean);
+      if (all && all.deviceId !== now) {
+        device.autoCam = all.deviceId;
+        try { await openDeviceStream(all.deviceId); return; } catch (e) { device.autoCam = ""; }
+      }
+    }
+    device.cams = cams.filter(c => c.deviceId);
+    device.camNow = device.cams.some(c => c.deviceId === now) ? now : (device.camId || device.autoCam || now);
+    $("flipCamBtn").hidden = cams.length < 2;
   }
+  // Keep the camera focusing by itself, where the browser lets the page ask (Chrome on
+  // Android does; an iPhone always focuses by itself and doesn't let the page ask).
+  function keepFocusing(track, caps) {
+    const modes = caps.focusMode || [];
+    if (modes.includes("continuous")) track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+  }
+  // The Focus button: focus on the middle of the picture again. Where the page can't steer
+  // the focus (an iPhone), opening the camera again makes it focus afresh.
+  $("focusBtn").onclick = async () => {
+    const track = device.stream?.getVideoTracks()[0]; if (!track) return;
+    const caps = track.getCapabilities?.() || {}, modes = caps.focusMode || [];
+    toast("Focusing…");
+    try {
+      if (modes.includes("single-shot") || caps.pointsOfInterest) {
+        const ask = {};
+        if (caps.pointsOfInterest) ask.pointsOfInterest = [{ x: 0.5, y: 0.5 }];
+        if (modes.includes("single-shot")) ask.focusMode = "single-shot";
+        await track.applyConstraints({ advanced: [ask] });
+        setTimeout(() => keepFocusing(track, caps), 1500);
+      } else {
+        await openDeviceStream();
+      }
+    } catch (e) { toast("This camera can't be focused from here"); }
+  };
   function fitDeviceBox() {
     const v = $("localCam"), box = document.querySelector(".camera");
     if (device.on && v.videoWidth && v.videoHeight) box.style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
@@ -433,9 +489,24 @@
     return true;
   }
 
+  // Switch camera: the next one this phone or computer has (a phone has its back and
+  // front ones, and an iPhone a few back ones; a laptop its own and a phone used as a
+  // webcam). The one picked is kept for next time.
   $("flipCamBtn").onclick = async () => {
-    device.facing = device.facing === "environment" ? "user" : "environment";
-    try { await openDeviceStream(); } catch (e) { toast("Couldn't switch camera"); }
+    const cams = device.cams || [];
+    if (cams.length < 2) {
+      device.facing = device.facing === "environment" ? "user" : "environment";
+      try { await openDeviceStream(""); } catch (e) { toast("Couldn't switch camera"); }
+      return;
+    }
+    const at = cams.findIndex(c => c.deviceId === device.camNow);
+    const next = cams[(at + 1) % cams.length];
+    device.camId = next.deviceId; device.autoCam = "";
+    if (/front|user|facetime/i.test(next.label)) device.facing = "user";
+    else if (/back|rear|environment/i.test(next.label)) device.facing = "environment";
+    try { localStorage.setItem("mtg-cam-id", device.camId); } catch (e) {}
+    try { await openDeviceStream(device.camId); toast(next.label ? `Camera: ${next.label}` : "Camera switched"); }
+    catch (e) { toast("Couldn't switch camera"); }
   };
   $("torchBtn").onclick = async () => {
     const track = device.stream?.getVideoTracks()[0]; if (!track) return;

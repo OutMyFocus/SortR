@@ -45,6 +45,10 @@
           stroke="currentColor"
           stroke-width="1.7" />
       </symbol>
+      <symbol id="i-focus" viewBox="0 0 24 24">
+        <path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        <circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+      </symbol>
       <symbol id="i-flip" viewBox="0 0 24 24">
         <path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
         <path d="M9.5 12.5a2.5 2.5 0 0 1 4.6-1.4M14.5 12.5a2.5 2.5 0 0 1-4.6 1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -415,7 +419,10 @@
               <button class="cam-btn" id="torchBtn" aria-pressed="false" title="Light" hidden>
                 <svg><use href="#i-torch" /></svg>
               </button>
-              <button class="cam-btn" id="flipCamBtn" title="Switch camera" hidden>
+              <button class="cam-btn" id="focusBtn" title="Focus again" hidden>
+                <svg><use href="#i-focus" /></svg><span>Focus</span>
+              </button>
+              <button class="cam-btn" id="flipCamBtn" title="Next camera" hidden>
                 <svg><use href="#i-flip" /></svg>
               </button>
               <button class="cam-btn stop" id="stopDeviceBtn" title="Stop scanning with this device">

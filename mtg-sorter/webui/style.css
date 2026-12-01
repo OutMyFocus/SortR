@@ -839,7 +839,7 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
 .camera.no-cam #stream, .camera.no-cam #localCam, .camera.no-cam .finder, .camera.no-cam .cam-tools, .camera.no-cam .cam-device, .camera.no-cam .camera-status { display: none; }
 
 /* This phone or computer as the camera */
-.cam-device { position: absolute; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; }
+.cam-device { position: absolute; right: 14px; bottom: 14px; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; max-width: calc(100% - 28px); }
 .cam-device .cam-btn { padding: 0 10px; }
 .cam-device .cam-btn.stop { padding: 0 12px 0 9px; }
 .cam-device .cam-btn.stop svg { color: var(--bad); opacity: 1; }

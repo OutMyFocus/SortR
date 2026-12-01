@@ -10,7 +10,7 @@ import pytest
 from mtgscanner import printings, recognize
 from mtgscanner.database import Hit, Matcher, connect
 from mtgscanner.printings import StockPictures
-from mtgscanner.recognize import identify_outlines, refine_outline
+from mtgscanner.recognize import identify_outlines, refine_outline, search_edges
 from mtgscanner.tracking import Track
 from mtgscanner.vision import fingerprint
 from tests.test_scanner import fake_card, photograph
@@ -232,6 +232,7 @@ def test_a_nudged_outline_only_counts_when_it_is_sure(db, monkeypatch):
     hits = iter([Hit("other", 70, 6), Hit("other", 62, 6)])       # the closest one looked at again, then the nudged one
     monkeypatch.setattr(recognize, "_rank", lambda matcher, img, plain=None: next(hits))
     monkeypatch.setattr(recognize, "refine_outline", lambda *a: PHOTO_CORNERS + 3)
+    monkeypatch.setattr(recognize, "search_edges", lambda *a: None)
     m = identify_outlines(db, photo, [PHOTO_CORNERS])
     assert m.distance == 70 and m.confidence == "likely"
     hits = iter([Hit("other", 70, 6), Hit("other", 30, 40)])
@@ -314,3 +315,52 @@ def test_a_stock_picture_cut_short_is_fetched_again(tmp_path):
     assert list((tmp_path / "stock").glob("*.tmp")) == []
     again = stock_pictures(tmp_path, fetched)          # after a restart: the kept one is whole
     assert again.get("first") is not None and fetched == ["first"]
+
+
+def _pile_outline() -> np.ndarray:
+    """The outline of a pile: the card's own, with its top and left sides 7% further
+    out, where the cards under it stick out (Nic's phone scans of cards in a box)."""
+    out = PHOTO_CORNERS.copy()
+    out = recognize._nudge(out, 0, 0.07)
+    return recognize._nudge(out, 3, 0.07)
+
+
+def test_the_edge_search_finds_the_card_on_a_pile(db):
+    """An outline around the whole pile reads too far from any card; moving its sides
+    by how well it reads finds the card's own edge, and it reads sure there."""
+    photo = photograph(STOCK["other"])
+    pile = _pile_outline()
+    assert db.rank(fingerprint(recognize.warp_card(photo, pile))).distance > recognize.config.SURE_DISTANCE
+    found = search_edges(db, photo, pile)
+    assert found is not None
+    corners, hit = found
+    assert hit.id == "other" and recognize.confidence_of(hit.distance, hit.margin) == "sure"
+    assert np.abs(corners - PHOTO_CORNERS).max() < np.abs(pile - PHOTO_CORNERS).max()
+
+
+def test_the_edge_search_reads_a_pile_upside_down_too(db):
+    photo = photograph(STOCK["other"], rotate180=True)
+    found = search_edges(db, photo, _pile_outline())
+    assert found is not None and found[1].id == "other"
+
+
+def test_the_edge_search_gives_up_on_what_isnt_a_card(db, monkeypatch):
+    """A patterned playmat never comes near a card: one round of big moves, then it stops."""
+    looks = []
+    far = Hit("other", 120, 0)
+    monkeypatch.setattr(db, "rank", lambda fp, candidates=3: looks.append(1) or far)
+    photo = np.random.default_rng(3).integers(0, 255, (700, 800, 3), dtype=np.uint8)
+    assert search_edges(db, photo, PHOTO_CORNERS) is None
+    assert len(looks) == 2 + 8          # both ways up, then each side in and out once
+
+
+def test_identify_outlines_uses_the_edge_search_on_the_phone_only(db, monkeypatch):
+    """The phone path (refine) gets the edge search; the sorter's bed path doesn't."""
+    photo = photograph(STOCK["other"])
+    called = []
+    real = recognize.search_edges
+    monkeypatch.setattr(recognize, "search_edges", lambda *a: called.append(1) or real(*a))
+    m = identify_outlines(db, photo, [_pile_outline()], refine=False, printing=False)
+    assert not called
+    m = identify_outlines(db, photo, [_pile_outline()])
+    assert m.card.id == "other" and m.confidence == "sure"
