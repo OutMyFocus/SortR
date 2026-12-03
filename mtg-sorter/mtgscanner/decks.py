@@ -20,7 +20,7 @@ from flask import jsonify, request, send_from_directory
 from . import accounts, config
 from .ca_prices import BASICS
 from .database import Card
-from .library import holdings, read_rows
+from .library import holdings, qty, read_rows
 from .live import card_from_scryfall
 from .sorting import card_price
 
@@ -229,6 +229,53 @@ def delete_deck(deck_id: str) -> bool:
             return False
         _write(keep)
         return True
+
+
+# --- Cards your decks still need (the Scan page marks them) ----------------------------
+
+def _mtime(path: Path):
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+_needs_cache: dict = {}
+_needs_lock = threading.Lock()
+
+
+def deck_needs() -> dict[str, list[str]]:
+    """{name key: [deck names]}: the cards your saved decks are still short of (fewer copies
+    in your collection than the deck asks for), for whoever is acting. Basic lands,
+    Maybeboard and Tokens never count. Re-worked only when the decks or the collection
+    change: the Scan page asks several times a second."""
+    dpath, cpath = decks_file(), accounts.collection_csv()
+    sign = (str(dpath), _mtime(dpath), str(cpath), _mtime(cpath))
+    with _needs_lock:
+        hit = _needs_cache.get(str(dpath))
+        if hit and hit[0] == sign:
+            return hit[1]
+    out: dict[str, list[str]] = {}
+    decks = load_decks()
+    if decks:
+        owned: dict[str, int] = {}
+        for r in read_rows(cpath):
+            key = name_key(r.get("Name") or "")
+            owned[key] = owned.get(key, 0) + qty(r)
+        for d in decks:
+            need: dict[str, int] = {}
+            for w in parse(d.get("text", "")):
+                key = name_key(w["name"])
+                if w["section"] in EXTRA_SECTIONS or key in BASICS:
+                    continue
+                need[key] = need.get(key, 0) + w["qty"]
+            name = str(d.get("name") or "Untitled deck")
+            for key, n in need.items():
+                if owned.get(key, 0) < n:
+                    out.setdefault(key, []).append(name)
+    with _needs_lock:
+        _needs_cache[str(dpath)] = (sign, out)
+    return out
 
 
 # --- Web routes ------------------------------------------------------------------------------

@@ -263,9 +263,12 @@
       window.Montreal?.show($("cardMontreal"), c);  // today's prices at Face to Face Games and other Montreal stores
       const b = $("cardBin"); b.textContent = `Bin ${c.bin} · ${c.bin_label}`; b.className = "bin bin-" + c.bin;
       const m = $("cardMatch"); m.className = "match opt-match " + (c.match || "good");
-      $("cardWanted").hidden = !c.wanted;
+      const why = lookingFor(c);
+      $("cardWanted").hidden = !why; $("cardWanted").textContent = why;
+      $("cardWanted").title = c.needed?.length ? `Still missing from: ${c.needed.join(", ")}` : "";
+      $("cardView").classList.toggle("looked-for", !!why);
       m.textContent = c.match == null ? "You picked this" : c.match === "good" ? "Good match" : "Fair match: check the set";
-    } else { shownId = null; window.Montreal?.show($("cardMontreal"), null); }
+    } else { shownId = null; window.Montreal?.show($("cardMontreal"), null); $("cardView").classList.remove("looked-for"); }
 
     const value = s.cards.reduce((v, x) => v + (x.card?.price || 0), 0);
     $("tableCount").textContent = s.cards.length ? s.cards.length : "";
@@ -277,7 +280,7 @@
       const thumb = x.card ? `<img src="${esc(x.card.image.replace("version=normal", "version=small"))}" alt="" loading="lazy">` : "<i></i>";
       const end = x.saved ? '<span class="done" title="Saved"><svg><use href="#i-check"/></svg></span>'
         : x.card ? `<span class="pill bin-${x.card.bin}">${x.card.bin}</span><button class="mini" data-save="${x.track}" title="Save this card"><svg><use href="#i-check"/></svg></button>` : "";
-      return `<div class="tcard s-${x.status}${x.saved ? " saved" : ""}${x.track === selected ? " sel" : ""}" data-track="${x.track}">
+      return `<div class="tcard s-${x.status}${x.saved ? " saved" : ""}${x.track === selected ? " sel" : ""}${lookingFor(x.card) ? " wanted" : ""}" data-track="${x.track}"${lookingFor(x.card) ? ` title="${esc(lookingFor(x.card))}"` : ""}>
         <span class="num">${x.number}</span><span class="thumb">${thumb}</span>
         <span class="info"><b>${name}</b><small>${sub}</small></span>${end}</div>`;
     }).join(""));
@@ -311,8 +314,8 @@
 
     announce(s);
     const more = (s.session_count || s.session.length) - s.session.length;
-    setHTML($("sessionRows"), (s.session.length ? s.session.map(r => `<tr${r.wanted ? ' class="wanted"' : ""}>
-        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}</td>
+    setHTML($("sessionRows"), (s.session.length ? s.session.map(r => `<tr${lookingFor(r) ? ' class="wanted"' : ""}>
+        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}${lookingFor(r) ? `<span class="wanted-tag small">${esc(lookingFor(r))}</span>` : ""}</td>
         <td>${esc(r.set)} #${esc(r.number)}</td>
         <td class="num">${money(r.price)}</td>
         <td><span class="pill bin-${r.bin}">${r.bin} · ${esc(r.bin_label || BIN_NAMES[r.bin])}</span></td>
@@ -320,6 +323,15 @@
       : '<tr class="empty-row"><td colspan="5">No cards saved yet</td></tr>')
       + (more > 0 ? `<tr class="empty-row"><td colspan="5">and ${more.toLocaleString()} earlier this session, on the <a href="/history">History</a> page</td></tr>` : ""));
     $("undoBtn").disabled = !s.session.length;
+  }
+
+  // What you're looking for a card for: a deck still missing it, the Bins page's wanted
+  // list, or your wishlist. "" when nothing is.
+  function lookingFor(c) {
+    if (!c) return "";
+    const n = c.needed || [];
+    if (n.length) return `Needed for ${n[0]}${n.length > 1 ? ` +${n.length - 1} more` : ""}`;
+    return c.wanted ? "On your wishlist" : "";
   }
 
   // ---------- alerts: a valuable card or a wishlist card was just saved (Settings page) ----------
@@ -334,15 +346,16 @@
     lastSeq = newest;
     const a = s.alerts || {};
     const big = a.big_card != null ? fresh.filter(r => (r.price || 0) >= a.big_card).sort((x, y) => y.price - x.price)[0] : null;
-    const wish = a.wishlist ? fresh.find(r => r.wanted) : null;
+    const wish = a.wishlist ? fresh.find(r => lookingFor(r)) : null;
     const hit = wish || big;
     if (!hit) return;
     const b = $("alertBanner");
+    const what = hit === wish ? `${lookingFor(hit)}!` : "Valuable card!";
     b.className = "alert-banner" + (hit === wish ? " wish" : "");
-    b.innerHTML = `<img src="${esc(hit.image.replace("version=normal", "version=small"))}" alt=""><span>${hit === wish ? "On your wishlist!" : "Valuable card!"} ${esc(hit.name)}<small>${money(hit.price)} · ${esc(hit.set)} · bin ${hit.bin}</small></span>`;
+    b.innerHTML = `<img src="${esc(hit.image.replace("version=normal", "version=small"))}" alt=""><span>${esc(what)} ${esc(hit.name)}<small>${money(hit.price)} · ${esc(hit.set)} · bin ${hit.bin}</small></span>`;
     b.hidden = true; void b.offsetWidth; b.hidden = false;
     clearTimeout(bannerT); bannerT = setTimeout(() => b.hidden = true, 5000);
-    speak(`${hit === wish ? "On your wishlist!" : "Valuable card!"} ${hit.name}, ${money(hit.price)}, bin ${hit.bin}`);
+    speak(`${what} ${hit.name}, ${money(hit.price)}, bin ${hit.bin}`);
     if (a.sound) window.mtgChime?.(hit === wish ? "wish" : "big");
   }
   $("alertBanner").onclick = () => $("alertBanner").hidden = true;

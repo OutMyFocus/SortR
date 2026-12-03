@@ -17,6 +17,7 @@ from your laptop or phone.
 """
 
 import argparse
+import contextlib
 import gzip
 import itertools
 import json
@@ -43,7 +44,7 @@ from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
 from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
 from mtgscanner import accounts, assets, logins, machine_account, pi_sync, security, sort_rules, wishlist
-from mtgscanner.decks import name_key
+from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.home import add_home_routes
 from mtgscanner.sets import add_sets_routes
@@ -143,6 +144,25 @@ class WaitingForCamera:
 # --- The scanner, running in the background ----------------------------------------
 
 SESSION_SHOWN = 100  # cards of this session listed on the scanner page
+def needed_for(name: str) -> list[str]:
+    """What you're looking for this card for, for whoever is acting: each saved deck still
+    short of it, and the Bins page's wanted list while it's on. Empty when nothing needs it."""
+    key = name_key(name)
+    try:
+        out = list(deck_needs().get(key, []))
+    except Exception:
+        out = []
+    try:
+        if key in sort_rules.wanted_counts(sort_rules.load()):
+            w = sort_rules.load().get("wanted") or {}
+            label = w.get("source") or "your wanted cards"
+            if label not in out:
+                out.append(label)
+    except Exception:
+        pass
+    return out
+
+
 FRAME_MAX_BYTES = 10 * 1024 * 1024   # the biggest picture a phone may send to /api/frame
 STREAM_RESEND_SECONDS = 2.0    # a still picture is sent again this often (see stream())
 STREAM_GIVE_UP_SECONDS = 10.0  # a stream with no picture at all ends after this long
@@ -880,9 +900,11 @@ class Scanner:
         path = self.collection()
         bin_no, bin_label = choose_bin(card, foil, self.vault, self.live, path)
         price = card_price(card, foil, self.vault, self.live)
+        with accounts.acting_as(self.account):   # before it's saved: then it isn't missing any more
+            needed = needed_for(card.name)
         scanned_at = add_card(path, card, foil, bin_label, price, self.owner, proxy=self.proxy)
         with accounts.acting_as(self.account):   # their own alerts and wishlist
-            special = not self.proxy and self._special(card, price[0])
+            special = not self.proxy and self._special(card, price[0], needed)
         self._light("valuable" if special else "saved")
         self.session.append(
             card_info(card, foil, self.vault, live=self.live)
@@ -894,6 +916,8 @@ class Scanner:
                 # goes up with every card saved: the page's alerts never miss one saved
                 # in the same second as the one before
                 "seq": next(_SAVE_NUMBERS),
+                # the decks (or wanted list) that were short of it when it was saved
+                "needed": needed,
                 # the collection it went into, for Undo (the machine's scanner saves into
                 # whoever pressed last); never sent to the page
                 "_csv": path,
@@ -920,14 +944,14 @@ class Scanner:
             self.lights.event(event)
 
     @staticmethod
-    def _special(card: Card, price: float | None) -> bool:
-        """Worth the alert price on the Settings page, or on the wishlist."""
+    def _special(card: Card, price: float | None, needed: list | None = None) -> bool:
+        """Worth the alert price on the Settings page, on the wishlist, or needed by a deck."""
         try:
             alerts = wishlist.load_alerts()
             big = alerts.get("big_card")
             if big is not None and price is not None and price >= big:
                 return True
-            return bool(alerts.get("wishlist")) and name_key(card.name) in wishlist.wanted_names()
+            return bool(alerts.get("wishlist")) and (bool(needed) or name_key(card.name) in wishlist.wanted_names())
         except Exception:
             return False
 
@@ -1309,11 +1333,21 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         s["live"] = bool(live)
         s["bin_names"] = sort_rules.names()
         s["alerts"] = wishlist.load_alerts()
-        wanted = wishlist.wanted_names()
-        for c in s["cards"]:
-            if c["card"]:
-                c["card"]["wanted"] = name_key(c["card"]["name"]) in wanted
-        s["session"] = [c | {"wanted": name_key(c["name"]) in wanted} for c in s["session"]]
+        # Cards you're looking for, marked on the page: on your wishlist ("wanted"), or still
+        # missing from a saved deck or on the Bins page's wanted list ("needed"). Whoever the
+        # scanner saves for, like the alerts when a card is saved.
+        with accounts.acting_as(sc.account) if sc.account else contextlib.nullcontext():
+            wanted = wishlist.wanted_names()
+            saved_needs = {e.get("track"): e.get("needed") for e in s["session"] if e.get("track") is not None}
+            for c in s["cards"]:
+                if c["card"]:
+                    c["card"]["wanted"] = name_key(c["card"]["name"]) in wanted
+                    # a saved card isn't missing any more: keep what it was needed for
+                    c["card"]["needed"] = needed_for(c["card"]["name"]) or (
+                        (saved_needs.get(c["track"]) or []) if c["saved"] else [])
+            s["session"] = [c | {"wanted": name_key(c["name"]) in wanted,
+                                 "needed": c.get("needed") if "needed" in c else needed_for(c["name"])}
+                            for c in s["session"]]
         s["locked"] = security.enabled()
         if accounts.enabled():   # whose cards this scanner saves into
             whose = accounts.public(sc.account or accounts.owner())
