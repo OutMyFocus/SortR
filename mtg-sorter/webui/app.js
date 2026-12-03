@@ -13,6 +13,9 @@
   const device = { on: false, want: false, stream: null, token: null, facing: "environment", torch: false, who: "",
     name: /Mobi|Android|iPhone|iPad/.test(navigator.userAgent) ? "Phone camera" : "Computer camera" };
   try { device.token = sessionStorage.getItem("mtg-cam-token"); device.who = localStorage.getItem("mtg-scanner-who") || ""; } catch (e) {}
+  // "Cards go into" for this device's scans (an admin's pick, kept on this device; "" = your own).
+  try { device.scanFor = localStorage.getItem("mtg-scan-for") || ""; } catch (e) { device.scanFor = ""; }
+  let deviceFor = null;
   // The camera picked in the camera menu (a phone used as a laptop's webcam, say), kept for next time.
   try { device.camId = localStorage.getItem("mtg-cam-id") || ""; } catch (e) { device.camId = ""; }
   if (!device.token) {
@@ -548,11 +551,13 @@
   // up) drops the odd request, so a failed ask is tried again a few times before giving up.
   async function claimScanner() {
     const ask = { index: "browser", name: device.name, token: device.token, who: device.who };
+    if (device.scanFor) ask.for = device.scanFor;   // whose account an admin picked for this device's scans
     let wait = 600;
     for (let tries = 0; ; tries++) {
       try {
         const s = await api("/api/camera", ask);
         device.viewFor = null; setTimeout(restoreView, 0);   // the scanner may be a new one: give it this camera's view
+        if (deviceFor) deviceFor.load();   // and show whose account its cards go into
         return s;
       }
       catch (e) {
@@ -826,6 +831,7 @@
     // or computer's (that one's view is kept on this device, for each camera: keepView).
     const machineCam = !!s.camera && !s.camera.browser, anyCam = !!s.camera, v = s.view || {};
     $("scanForWrap").hidden = !machineCam;   // whose account the machine scans into
+    $("deviceForWrap").hidden = !s.camera?.browser;   // ...or this device's scans
     if (!anyCam) cropping = false;
     $("rotateBtn").hidden = $("cropBtn").hidden = !anyCam;
     $("uncropBtn").hidden = !anyCam || !v.crop || cropping;
@@ -1287,6 +1293,11 @@
   buildControls();
   applyLook();
   if (window.scanFor) scanFor($("scanForRow"), $("scanFor"), { toast });
+  if (window.scanFor) deviceFor = scanFor($("deviceForRow"), $("deviceFor"), { toast, device: true, headers: scannerHeaders,
+    changed: (d) => {
+      device.scanFor = d.user === d.me ? "" : d.user;
+      try { localStorage.setItem("mtg-scan-for", device.scanFor); } catch (e) {}
+    } });
   // Other pages link straight to a tab (/scan#photos) or to the look (/scan?customize).
   if (/^#(photos|train)$/.test(location.hash)) showTab(location.hash.slice(1));
   if (new URLSearchParams(location.search).has("customize")) setDrawer(true);

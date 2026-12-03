@@ -273,6 +273,10 @@ class Scanner:
         # person a phone's scanner belongs to, or whoever used the machine last. None is
         # the owner's (and the only) collection.
         self.account = None
+        # Whose scanner it is (a phone's or computer's, or a desk one): the person who
+        # opened it. An admin can point it at someone else's collection ("Cards go
+        # into" on the Scan page), so `account` and `by` can differ. None for the machine.
+        self.by = None
         # A scanner fed by a phone's or computer's own camera (BrowserSource) lives in its
         # own thread next to the machine's. When its pictures stop it pauses, and after
         # `expire` seconds without any it stops and on_stop() drops it from the app.
@@ -1256,7 +1260,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         sc = desks.get(me)
         if sc is None:
             sc = Scanner(scanner.matcher, scanner.vault, None, scanner.live)
-            sc.captures, sc.account = scanner.captures, me
+            sc.captures, sc.account, sc.by = scanner.captures, me, me
             desks[me] = sc
         return sc
 
@@ -1275,9 +1279,22 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             if not accounts.can("machine"):
                 refuse("The machine is for people with the machine permission: pick This device's camera")
             sc.account = machine_account.for_machine(me)   # the account picked for the machine
-        elif sc.account != me and not accounts.can("admin"):
+        elif mine(sc) != me and not accounts.can("admin"):
             refuse("That's someone else's scanner")
         return sc
+
+    def mine(sc: Scanner) -> str | None:
+        """Whose scanner a phone's (or desk) scanner is: who opened it, whatever
+        collection it saves into."""
+        return sc.by or sc.account
+
+    def save_for(wanted, me: str | None) -> str | None:
+        """The account a phone's scanner saves into: `wanted` when an admin picked
+        an existing account on the Scan page ("Cards go into"), else its person."""
+        wanted = str(wanted or "").strip()[:40]
+        if wanted and accounts.can("admin") and accounts.get(wanted):
+            return wanted
+        return me
 
     @app.get("/stream.mjpg")
     def stream():
@@ -1520,20 +1537,68 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             return jsonify({"error": "Missing camera token"}), 400
         who = str(body.get("who") or "").strip()[:40]
         sc = scanners.get(token)
-        if sc is not None and not sc.stopped and accounts.enabled() and sc.account != accounts.current():
+        if sc is not None and not sc.stopped and accounts.enabled() and mine(sc) != accounts.current():
             refuse("That's someone else's scanner")
         if sc is None or sc.stopped:
             source = BrowserSource(token, str(body.get("name") or "")[:40] or None)
             sc = Scanner(scanner.matcher, scanner.vault, source, scanner.live)
             sc.captures = scanner.captures    # one log of collected scans for everyone
             sc.learn = scanner.learn
-            sc.account = accounts.current()   # cards go into the phone's person's collection
+            sc.by = sc.account = accounts.current()   # cards go into the phone's person's collection
             sc.on_stop = lambda gone: scanners.pop(token, None) if scanners.get(token) is gone else None
             scanners[token] = sc
             threading.Thread(target=sc.run, name=f"scanner-{token[:8]}", daemon=True).start()
         if "who" in body:
             sc.owner = who
+        if "for" in body and accounts.enabled():   # ...or the one an admin picked on the page
+            sc.account = save_for(body.get("for"), sc.by)
         return state_for(sc)
+
+    # "Cards go into" on the Scan page while it scans with this device's camera: whose
+    # collection a phone's or computer's scanner saves into. Nic (2026-12-03): "on the
+    # manual scans I can't select whose account I'm scanning for." Admins pick any
+    # account (like the machine's, machine_account.py); everyone else sees their own.
+    # The page keeps the choice and hands it back each time its scanner starts.
+    def scanner_account_state(sc: Scanner):
+        on = accounts.enabled()
+        me = accounts.current()
+        admin = on and accounts.can("admin")
+        people = accounts.everyone() if on else []
+        return {
+            "accounts": on,
+            "user": (sc.account or accounts.owner()) if on else None,
+            "owner": accounts.owner() if on else None,
+            "me": me,
+            "can_pick": admin,
+            "choices": [{"username": a["username"], "name": a["name"], "owner": a["owner"]}
+                        for a in people if admin or a["username"] in (me, sc.account)],
+        }
+
+    def own_scanner() -> Scanner:
+        sc = current()
+        if sc is scanner:
+            abort(make_response(jsonify({"error": "That's the machine's camera: pick its account on the Machine page"}), 409))
+        if accounts.enabled() and mine(sc) != accounts.current() and not accounts.can("admin"):
+            refuse("That's someone else's scanner")
+        return sc
+
+    @app.get("/api/scanner/account")
+    def scanner_account():
+        return jsonify(scanner_account_state(own_scanner()))
+
+    @app.post("/api/scanner/account")
+    def scanner_account_pick():
+        if not accounts.enabled():
+            return jsonify({"error": "Turn on accounts first (Settings, Accounts)."}), 400
+        if not accounts.can("admin"):
+            refuse("Only an admin can scan cards into someone else's account")
+        sc = own_scanner()
+        user = str((request.get_json(silent=True) or {}).get("user") or "").strip()[:40]
+        if user and not accounts.get(user):
+            return jsonify({"error": "There's no account with that username."}), 400
+        with sc.lock:
+            sc.account = user or mine(sc) or accounts.current()
+        return jsonify(scanner_account_state(sc))
 
     def browser_scanner():
         token = request.headers.get("X-Scanner") or request.headers.get("X-Camera-Token") or ""
@@ -1544,7 +1609,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     def frame():
         """One picture from the device's camera (a JPEG, sent as the request body)."""
         sc = browser_scanner()
-        if sc is not None and accounts.enabled() and sc.account != accounts.current():
+        if sc is not None and accounts.enabled() and mine(sc) != accounts.current():
             sc = None
         if sc is None:
             return jsonify({"error": "This device isn't scanning anymore: pick its camera again"}), 409
@@ -1587,7 +1652,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         body = request.get_json(force=True, silent=True) or {}
         token = str(body.get("token") or "")
         sc = scanners.get(token)
-        if sc is not None and accounts.enabled() and sc.account != accounts.current() and not accounts.can("admin"):
+        if sc is not None and accounts.enabled() and mine(sc) != accounts.current() and not accounts.can("admin"):
             sc = None
         if sc is not None:
             scanners.pop(token, None)
