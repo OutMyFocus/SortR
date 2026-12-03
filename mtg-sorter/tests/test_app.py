@@ -138,12 +138,12 @@ def test_rotate_and_crop_the_picture(db, tmp_path, monkeypatch):  # noqa: F811
     client.post("/api/settings", json={"slots": [[0.5, 0.5, 1, 1]]})
 
     state = client.post("/api/settings", json={"crop": [0.5, 0.5, 1, 1]}).get_json()
-    assert state["view"] == {"rotate": 0, "crop": [0.5, 0.5, 1, 1], "straight": False, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
+    assert state["view"] == {"rotate": 0, "crop": [0.5, 0.5, 1, 1], "straight": False, "keep": None, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
     assert state["slots"] == [[0, 0, 1, 1]]                      # same spot, now the whole picture
     state = client.post("/api/settings", json={"crop": [0, 0, 0.5, 0.5]}).get_json()
     assert state["view"]["crop"] == [0.5, 0.5, 0.75, 0.75]       # a crop of the crop
     state = client.post("/api/settings", json={"rotate": 90}).get_json()
-    assert state["view"] == {"rotate": 90, "crop": [0.25, 0.5, 0.5, 0.75], "straight": False, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
+    assert state["view"] == {"rotate": 90, "crop": [0.25, 0.5, 0.5, 0.75], "straight": False, "keep": None, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
     saved = json.loads((tmp_path / "settings.json").read_text())
     assert saved["rotate"] == 90 and saved["crop"] == [0.25, 0.5, 0.5, 0.75]
 
@@ -929,3 +929,44 @@ def test_settings_saved_at_the_same_time_all_stay(tmp_path, monkeypatch):
     app.save_settings(rotate=0)
     assert (tmp_path / "settings.bad").read_text() == "{half a fi"
     assert json.loads((tmp_path / "settings.json").read_text()) == {"rotate": 0}
+
+
+def test_a_phone_keeps_its_own_view(db, tmp_path, monkeypatch):  # noqa: F811
+    """A phone's or computer's camera can be turned, cropped and straightened too. Its
+    scanner hands the view to the page to keep ("keep") and takes it back (restore_view),
+    without touching the machine's saved settings."""
+    import app
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path / "captures")
+    monkeypatch.setattr(Scanner, "run", lambda self: None)
+    machine = Scanner(db, None, source=FakeCamera(0))
+    flask_app = create_app(machine)
+    client = flask_app.test_client()
+    phone = {"X-Scanner": "phone-7"}
+    client.post("/api/camera", json={"index": "browser", "token": "phone-7"}, headers=phone)
+
+    state = client.post("/api/settings", json={"rotate": 90, "crop": [0.1, 0.2, 0.9, 0.8]}, headers=phone).get_json()
+    keep = state["view"]["keep"]
+    assert keep["rotate"] == 90 and keep["crop"] == [0.1, 0.2, 0.9, 0.8]
+    assert not (tmp_path / "settings.json").exists()                  # the machine's settings untouched
+    assert machine.rotate == 0 and machine.crop is None
+    assert client.get("/api/state").get_json()["view"]["keep"] is None   # the machine's camera keeps its own
+
+    # The page comes back later with a new scanner: it hands the kept view back.
+    straight = {"m": [1, 0, 0, 0, 1, 0, 0, 0, 1], "size": [640, 480]}
+    again = {"X-Scanner": "phone-8"}
+    client.post("/api/camera", json={"index": "browser", "token": "phone-8"}, headers=again)
+    state = client.post("/api/settings", headers=again, json={"restore_view": {
+        **keep, "straight": straight, "min_card": 0.3, "bed_box": [0.2, 0.2, 0.8, 0.8]}}).get_json()
+    v = state["view"]
+    assert v["rotate"] == 90 and v["crop"] == [0.1, 0.2, 0.9, 0.8] and v["straight"]
+    assert v["min_card"] == 0.3 and v["bed_box"] == [0.2, 0.2, 0.8, 0.8]
+    assert v["keep"]["straight"] == {"m": [1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0], "size": [640, 480]}
+
+    # Nothing kept (or something broken): a plain picture.
+    v = client.post("/api/settings", headers=again, json={"restore_view": {"rotate": 45, "crop": "x"}}).get_json()["view"]
+    assert v["rotate"] == 0 and v["crop"] is None and not v["straight"] and v["min_card"] is None
+
+    # The machine's scanner doesn't take a view from a page.
+    client.post("/api/settings", json={"restore_view": {"rotate": 180}})
+    assert machine.rotate == 0
