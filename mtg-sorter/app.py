@@ -1078,6 +1078,9 @@ class Scanner:
                 "mode": self.mode,
                 "slots": self.slots,
                 "view": {"rotate": self.rotate, "crop": self.crop, "straight": bool(self.straight),
+                         # the warp itself, so a phone or computer can show its own video
+                         # turned, cropped and straightened like this (no round trip)
+                         "warp": self.straight,
                          "keep": self.view_settings() if isinstance(self._next_source or self.source, BrowserSource) else None,
                          "auto_straight": self.auto_straight,
                          "min_card": self.min_card, "bed_box": self.bed_box,

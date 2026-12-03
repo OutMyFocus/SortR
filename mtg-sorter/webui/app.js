@@ -210,6 +210,7 @@
       drawing = `<rect class="drawing" x="${f(Math.min(ax, bx) * w)}" y="${f(Math.min(ay, by) * h)}" width="${f(Math.abs(bx - ax) * w)}" height="${f(Math.abs(by - ay) * h)}" vector-effect="non-scaling-stroke" ${dashes}/>`;
     }
     setHTML(svg, slots + cards + drawing);
+    localView(s);
   }
 
   function render(s) {
@@ -369,27 +370,29 @@
   // With this device's own camera, the page shows its video straight from the camera
   // (no round trip) and the scanner's outlines are drawn over it.
   let camShown = null, streamRetry;
-  // This device's camera shows its own video, which is quickest. Once its picture is
-  // turned, cropped or straightened, the scanner's picture shows instead (its stream for
-  // this page's scanner), so the outlines and a new crop box land where they belong.
-  const streamSrc = want => "/stream.mjpg?" + (want === "mine" ? `scanner=${encodeURIComponent(device.token)}&` : "") + Date.now();
+  // This device's camera always shows its own video, which is smooth and has no delay.
+  // When its picture is turned, cropped or straightened, the page turns, crops and
+  // straightens the video itself the same way (localView), so the outlines and a new crop
+  // box still land where they belong. (It used to show the scanner's picture then, which
+  // went to the server and back and lagged, most of all over the internet.)
+  const streamSrc = () => "/stream.mjpg?" + Date.now();
   const viewChanged = v => !!(v && (v.rotate || v.crop || v.straight));
   function showCamera(on) {
-    const want = !on ? "off" : !device.on ? "stream" : viewChanged(state?.view) ? "mine" : "local";
+    const want = !on ? "off" : !device.on ? "stream" : "local";
     if (want === camShown) return;
     camShown = want;
     document.querySelector(".camera").classList.toggle("no-cam", !on);
     $("noCamera").hidden = on;
     $("localCam").hidden = want !== "local";
-    if (want === "stream" || want === "mine") $("stream").src = streamSrc(want); else $("stream").removeAttribute("src");
+    if (want === "stream") $("stream").src = streamSrc(); else $("stream").removeAttribute("src");
     $("stream").hidden = want === "local";
   }
   $("stream").onerror = () => {   // the stream dropped (the app restarted, Wi-Fi blinked): try again
-    if (camShown !== "stream" && camShown !== "mine") return;
+    if (camShown !== "stream") return;
     $("camStatus").textContent = "Reconnecting to the camera…";
     clearTimeout(streamRetry);
     const was = camShown;
-    streamRetry = setTimeout(() => { if (camShown === was) $("stream").src = streamSrc(was); }, 3000);
+    streamRetry = setTimeout(() => { if (camShown === was) $("stream").src = streamSrc(); }, 3000);
   };
   $("usePhotosBtn").onclick = () => showTab("photos");
 
@@ -407,7 +410,10 @@
   // camId: a camera picked by its id (the camera menu, or the iPhone's all-lens camera).
   const isIOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   async function openDeviceStream(camId = device.camId || device.autoCam) {
-    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    // 1080p at 30 a second is plenty (the scanner gets at most 1280 wide): a 4K camera
+    // (a mirrorless camera used as a webcam) otherwise sends four times the pixels, which
+    // the browser has to unpack every frame and makes the video stutter.
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
     // A phone or laptop holds the camera while it's open: let it go before asking for another one.
     if (camId && device.stream) { device.stream.getTracks().forEach(t => t.stop()); }
     let stream;
@@ -485,10 +491,59 @@
   };
   function fitDeviceBox() {
     const v = $("localCam"), box = document.querySelector(".camera");
-    if (device.on && v.videoWidth && v.videoHeight) box.style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
+    const f = state?.frame, turned = viewChanged(state?.view) && f && f.w > 1 && f.h > 1;
+    // the box takes the shape of the picture the scanner sees (after a crop, say)
+    if (device.on && turned) box.style.aspectRatio = `${f.w} / ${f.h}`;
+    else if (device.on && v.videoWidth && v.videoHeight) box.style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
     else box.style.aspectRatio = "";
     if (state) drawOutlines(state);
   }
+
+  // The video turned, cropped and straightened on this device just as the scanner does it
+  // to the pictures it gets (view.py: turn, then crop, then the straighten warp), as one
+  // CSS perspective transform, so the browser does it on the graphics card every frame.
+  // The matrix takes a point in the video's own pixels to a point in the box on screen.
+  const mul = (a, b) => [0, 1, 2].flatMap(r => [0, 1, 2].map(c => a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]));
+  function viewMatrix(view, vw, vh, fw, fh, bw, bh) {
+    let m = [1, 0, 0, 0, 1, 0, 0, 0, 1], w = vw, h = vh;
+    const r = view.rotate || 0;   // clockwise, as cv2.rotate
+    if (r === 90) { m = [0, -1, vh, 1, 0, 0, 0, 0, 1]; w = vh; h = vw; }
+    else if (r === 180) m = [-1, 0, vw, 0, -1, vh, 0, 0, 1];
+    else if (r === 270) { m = [0, 1, 0, -1, 0, vw, 0, 0, 1]; w = vh; h = vw; }
+    const [x0, y0, x1, y1] = view.crop || [0, 0, 1, 1];
+    const cw = (x1 - x0) * w, ch = (y1 - y0) * h;
+    m = mul([1, 0, -x0 * w, 0, 1, -y0 * h, 0, 0, 1], m);    // crop
+    m = mul([fw / cw, 0, 0, 0, fh / ch, 0, 0, 0, 1], m);     // to the scanner's picture size
+    const warp = view.warp;
+    if (warp && warp.m?.length === 9 && warp.size) {          // straighten, scaled to this size
+      const sx = fw / warp.size[0], sy = fh / warp.size[1];
+      m = mul([sx, 0, 0, 0, sy, 0, 0, 0, 1], mul(warp.m, mul([1 / sx, 0, 0, 0, 1 / sy, 0, 0, 0, 1], m)));
+    }
+    const k = Math.min(bw / fw, bh / fh);                    // fit in the box, as the outlines do
+    return mul([k, 0, (bw - fw * k) / 2, 0, k, (bh - fh * k) / 2, 0, 0, 1], m);
+  }
+  let localViewKey = "";
+  function localView(s) {
+    const v = $("localCam"), box = v.parentElement, f = s?.frame;
+    const on = device.on && viewChanged(s?.view) && f && f.w > 1 && f.h > 1 && v.videoWidth && v.videoHeight;
+    if (!on) {
+      if (!localViewKey) return;
+      localViewKey = ""; v.classList.remove("turned");
+      v.style.width = v.style.height = v.style.transform = "";
+      fitDeviceBox();   // back to the camera's own shape
+      return;
+    }
+    box.style.aspectRatio = `${f.w} / ${f.h}`;   // the shape of the scanner's picture
+    const bw = box.clientWidth, bh = box.clientHeight;
+    const key = JSON.stringify([s.view.rotate, s.view.crop, s.view.warp, f.w, f.h, v.videoWidth, v.videoHeight, bw, bh]);
+    if (key === localViewKey) return;
+    localViewKey = key;
+    v.classList.add("turned");
+    const [a, b, c, d, e, g, p, q, i] = viewMatrix(s.view, v.videoWidth, v.videoHeight, f.w, f.h, bw, bh);
+    v.style.width = v.videoWidth + "px"; v.style.height = v.videoHeight + "px";
+    v.style.transform = `matrix3d(${[a, d, 0, p, b, e, 0, q, 0, 0, 1, 0, c, g, 0, i].map(x => +x.toFixed(9)).join(",")})`;
+  }
+  new ResizeObserver(() => { if (state) localView(state); }).observe(document.querySelector(".camera"));
 
   async function startDeviceCamera() {
     if (device.on) return true;

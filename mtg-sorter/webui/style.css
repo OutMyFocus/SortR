@@ -966,3 +966,5 @@ label.inline > input:not([type="checkbox"], [type="radio"]) { min-width: 0; max-
 .has-shell .wrap .panel { padding: var(--pad); }
 @media (max-width: 900px) { .has-shell .wrap { padding: 16px 16px 48px; } }
 @media (max-width: 700px) { .has-shell .wrap { padding: 16px max(14px, env(safe-area-inset-right)) 32px max(14px, env(safe-area-inset-left)); } }
+/* This device's own video, turned, cropped and straightened in the page (app.js localView) */
+.camera video.turned { position: absolute; left: 0; top: 0; z-index: 0; max-width: none; object-fit: fill; transform-origin: 0 0; }
