@@ -844,6 +844,8 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
 .cam-device .cam-btn.stop { padding: 0 12px 0 9px; }
 .cam-device .cam-btn.stop svg { color: var(--bad); opacity: 1; }
 .cam-device .cam-btn[aria-pressed="true"] { background: color-mix(in oklab, var(--accent) 35%, rgba(10, 12, 15, .7)); }
+/* A phone's or computer's own camera: its buttons (Focus, Stop) take the bottom row, the picture's tools go above */
+.camera.device .cam-tools { bottom: 55px; }
 .camera.device { background: #0b0d10; }
 /* The phone paused its camera and needs a tap to start it again */
 .cam-resume { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 6px; width: 100%;

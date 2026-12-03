@@ -347,6 +347,28 @@ class Scanner:
         self.forget_tracks()
         return value
 
+    def view_settings(self) -> dict:
+        """How the picture is turned, cropped and straightened, and Whole cards only: what a
+        phone or computer page keeps for its camera and hands back next time (restore_view)."""
+        return {"rotate": self.rotate, "crop": self.crop, "straight": self.straight,
+                "auto_straight": self.auto_straight, "min_card": self.min_card, "bed_box": self.bed_box}
+
+    def restore_view(self, saved) -> None:
+        """Put back a view kept by view_settings (anything malformed is left plain). The bare
+        bed isn't part of it. Call with the lock held."""
+        saved = saved if isinstance(saved, dict) else {}
+        self.rotate = view.clean_rotation(saved.get("rotate", 0)) or 0
+        self.crop = view.clean_box(saved["crop"]) if saved.get("crop") else None
+        self.straight = view.clean_straighten(saved.get("straight")) if saved.get("straight") else None
+        self.auto_straight = bool(saved.get("auto_straight", False))
+        self.min_card = clean_min_card(saved.get("min_card"))
+        self.bed_box = view.clean_box(saved["bed_box"]) if saved.get("bed_box") and self.min_card is not None else None
+        self.empty_bed = self.empty_look = None
+        self._auto_straight.reset()
+        self._pending_straight = None
+        self._last_small = None
+        self.forget_tracks()
+
     def bed_settings(self) -> dict:
         """Whole cards only and the bare bed, as save_settings keeps them."""
         return {"min_card": self.min_card, "bed_box": self.bed_box,
@@ -1028,6 +1050,7 @@ class Scanner:
                 "mode": self.mode,
                 "slots": self.slots,
                 "view": {"rotate": self.rotate, "crop": self.crop, "straight": bool(self.straight),
+                         "keep": self.view_settings() if isinstance(self._next_source or self.source, BrowserSource) else None,
                          "auto_straight": self.auto_straight,
                          "min_card": self.min_card, "bed_box": self.bed_box,
                          "empty_bed": self.empty_bed is not None,
@@ -1334,6 +1357,9 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                 sc.forget_tracks()  # the cards on the table get their numbers afresh
                 if remember:
                     save_settings(mode=sc.mode, slots=sc.slots)
+            if "restore_view" in body and not remember:
+                # a phone or computer page putting back the view it kept for its camera
+                sc.restore_view(body["restore_view"])
             if "rotate" in body or "crop" in body:
                 rotate = view.clean_rotation(body["rotate"]) if "rotate" in body else None
                 crop = body.get("crop", False)

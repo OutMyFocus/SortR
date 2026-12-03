@@ -238,6 +238,7 @@
     $("modeText").textContent = slotsOn ? "Slots" : "Auto";
     renderFocus(s.camera?.focus);
     renderView(s);
+    keepView(s);
     $("editSlotsBtn").hidden = !slotsOn;
     $("editSlotsBtn").textContent = editing ? "Done" : "Edit slots";
     $("editSlotsBtn").setAttribute("aria-pressed", editing);
@@ -352,21 +353,27 @@
   // With this device's own camera, the page shows its video straight from the camera
   // (no round trip) and the scanner's outlines are drawn over it.
   let camShown = null, streamRetry;
+  // This device's camera shows its own video, which is quickest. Once its picture is
+  // turned, cropped or straightened, the scanner's picture shows instead (its stream for
+  // this page's scanner), so the outlines and a new crop box land where they belong.
+  const streamSrc = want => "/stream.mjpg?" + (want === "mine" ? `scanner=${encodeURIComponent(device.token)}&` : "") + Date.now();
+  const viewChanged = v => !!(v && (v.rotate || v.crop || v.straight));
   function showCamera(on) {
-    const want = on ? (device.on ? "local" : "stream") : "off";
+    const want = !on ? "off" : !device.on ? "stream" : viewChanged(state?.view) ? "mine" : "local";
     if (want === camShown) return;
     camShown = want;
     document.querySelector(".camera").classList.toggle("no-cam", !on);
     $("noCamera").hidden = on;
     $("localCam").hidden = want !== "local";
-    if (want === "stream") $("stream").src = "/stream.mjpg?" + Date.now(); else $("stream").removeAttribute("src");
+    if (want === "stream" || want === "mine") $("stream").src = streamSrc(want); else $("stream").removeAttribute("src");
     $("stream").hidden = want === "local";
   }
   $("stream").onerror = () => {   // the stream dropped (the app restarted, Wi-Fi blinked): try again
-    if (camShown !== "stream") return;
+    if (camShown !== "stream" && camShown !== "mine") return;
     $("camStatus").textContent = "Reconnecting to the camera…";
     clearTimeout(streamRetry);
-    streamRetry = setTimeout(() => { if (camShown === "stream") $("stream").src = "/stream.mjpg?" + Date.now(); }, 3000);
+    const was = camShown;
+    streamRetry = setTimeout(() => { if (camShown === was) $("stream").src = streamSrc(was); }, 3000);
   };
   $("usePhotosBtn").onclick = () => showTab("photos");
 
@@ -403,6 +410,7 @@
     const v = $("localCam"); v.srcObject = stream;
     try { await v.play(); } catch (e) {}
     const track = stream.getVideoTracks()[0];
+    device.camLabel = track.label || "";
     // The phone took the camera away (screen locked, another app, a call): get it back
     // as soon as the page is in front again, instead of giving up on scanning.
     track.onended = () => { if (device.want) resumeDevice(false); };
@@ -496,7 +504,7 @@
     const cams = device.cams || [];
     if (cams.length < 2) {
       device.facing = device.facing === "environment" ? "user" : "environment";
-      try { await openDeviceStream(""); } catch (e) { toast("Couldn't switch camera"); }
+      try { await openDeviceStream(""); restoreView(); } catch (e) { toast("Couldn't switch camera"); }
       return;
     }
     const at = cams.findIndex(c => c.deviceId === device.camNow);
@@ -505,7 +513,7 @@
     if (/front|user|facetime/i.test(next.label)) device.facing = "user";
     else if (/back|rear|environment/i.test(next.label)) device.facing = "environment";
     try { localStorage.setItem("mtg-cam-id", device.camId); } catch (e) {}
-    try { await openDeviceStream(device.camId); toast(next.label ? `Camera: ${next.label}` : "Camera switched"); }
+    try { await openDeviceStream(device.camId); toast(next.label ? `Camera: ${next.label}` : "Camera switched"); restoreView(); }
     catch (e) { toast("Couldn't switch camera"); }
   };
   $("torchBtn").onclick = async () => {
@@ -529,12 +537,36 @@
     const ask = { index: "browser", name: device.name, token: device.token, who: device.who };
     let wait = 600;
     for (let tries = 0; ; tries++) {
-      try { return await api("/api/camera", ask); }
+      try {
+        const s = await api("/api/camera", ask);
+        device.viewFor = null; setTimeout(restoreView, 0);   // the scanner may be a new one: give it this camera's view
+        return s;
+      }
       catch (e) {
         if (e.message === "Locked" || e.status === 400 || e.status === 403 || tries >= 3 || !device.on) throw e;
         await new Promise(res => setTimeout(res, wait)); wait *= 2;
       }
     }
+  }
+
+  // A phone's or computer's view (turned, cropped, straightened, Whole cards only) is kept
+  // on this device, for each of its cameras, and handed back to its scanner each time it
+  // starts scanning (the scanner itself forgets it once the page is gone).
+  // Kept by the camera's name ("Back Triple Camera", "HD Webcam"): its id can change from
+  // one visit to the next.
+  const viewKey = () => "mtg-cam-view:" + (device.camLabel || device.camNow || device.camId || device.facing);
+  async function restoreView() {
+    const key = viewKey();
+    if (!device.on || device.viewFor === key) return;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(key) || "null"); } catch (e) {}
+    try { render(await api("/api/settings", { restore_view: saved || {} })); device.viewFor = key; } catch (e) {}
+  }
+  function keepView(s) {
+    const keep = s.view?.keep, key = viewKey();
+    if (!device.on || !keep || !s.camera?.browser || device.viewFor !== key) return;
+    const text = JSON.stringify(keep);
+    try { if (localStorage.getItem(key) !== text) localStorage.setItem(key, text); } catch (e) {}
   }
 
   // One picture after another: the next one goes as soon as the scanner took the last,
@@ -777,23 +809,25 @@
 
   // ---------- rotate and crop the machine camera's picture (kept on the scanner) ----------
   function renderView(s) {
-    const machineCam = !!s.camera && !s.camera.browser, v = s.view || {};
+    // Every camera can be turned, cropped and straightened: the machine's, and a phone's
+    // or computer's (that one's view is kept on this device, for each camera: keepView).
+    const machineCam = !!s.camera && !s.camera.browser, anyCam = !!s.camera, v = s.view || {};
     $("scanForWrap").hidden = !machineCam;   // whose account the machine scans into
-    if (!machineCam) cropping = false;
-    $("rotateBtn").hidden = $("cropBtn").hidden = !machineCam;
-    $("uncropBtn").hidden = !machineCam || !v.crop || cropping;
+    if (!anyCam) cropping = false;
+    $("rotateBtn").hidden = $("cropBtn").hidden = !anyCam;
+    $("uncropBtn").hidden = !anyCam || !v.crop || cropping;
     $("cropBtn").setAttribute("aria-pressed", cropping);
     $("cropBtn").querySelector("span").textContent = cropping ? "Cancel" : "Crop";
     $("cropHint").hidden = !cropping;
-    $("straightBtn").hidden = !machineCam || cropping;
+    $("straightBtn").hidden = !anyCam || cropping;
     $("straightBtn").textContent = v.straight ? "Straighten again" : "Straighten";
-    $("unstraightBtn").hidden = !machineCam || !v.straight || cropping;
-    $("autoStraightBtn").hidden = !machineCam || cropping;
+    $("unstraightBtn").hidden = !anyCam || !v.straight || cropping;
+    $("autoStraightBtn").hidden = !anyCam || cropping;
     $("autoStraightBtn").setAttribute("aria-pressed", !!v.auto_straight);
     $("autoStraightBtn").textContent = v.auto_straight
       ? (v.straight ? "Auto straighten: on" : `Auto straighten: learning (${v.straight_samples || 0} cards)`)
       : "Auto straighten: off";
-    $("wholeCardsBtn").hidden = !machineCam || cropping;
+    $("wholeCardsBtn").hidden = !anyCam || cropping;
     $("wholeCardsBtn").setAttribute("aria-pressed", v.min_card != null);
     $("wholeCardsBtn").textContent = v.min_card != null ? "Whole cards only: on" : "Whole cards only: off";
     $("emptyBedBtn").hidden = !machineCam || cropping || v.min_card == null;
