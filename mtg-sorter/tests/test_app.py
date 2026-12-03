@@ -970,3 +970,35 @@ def test_a_phone_keeps_its_own_view(db, tmp_path, monkeypatch):  # noqa: F811
     # The machine's scanner doesn't take a view from a page.
     client.post("/api/settings", json={"restore_view": {"rotate": 180}})
     assert machine.rotate == 0
+
+
+def test_marks_cards_your_decks_still_need(db, tmp_path, monkeypatch):  # noqa: F811
+    """Scanning by hand marks a card a saved deck is still short of, and keeps the mark on
+    it after it's saved (when it isn't missing any more)."""
+    from mtgscanner import decks
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    scanner, client = table_app(db, tmp_path, monkeypatch)
+    decks.save_deck("Goblins", "1 Card 1\n2 Card 2\nMaybeboard\n1 Card 0")
+
+    show(scanner, photograph(fake_card(1)), config.STABLE_FRAMES + 2)
+    (c,) = client.get("/api/state").get_json()["cards"]
+    assert c["card"]["needed"] == ["Goblins"] and c["card"]["wanted"] is False
+    state = client.post("/api/save_all", json={}).get_json()
+    assert state["cards"][0]["saved"] and state["cards"][0]["card"]["needed"] == ["Goblins"]
+    assert state["session"][0]["needed"] == ["Goblins"]
+    assert "card 1" not in decks.deck_needs()            # the deck has its one copy now
+    show(scanner, EMPTY, 10)
+
+    show(scanner, photograph(fake_card(0)), config.STABLE_FRAMES + 2)   # only on the Maybeboard
+    (c,) = client.get("/api/state").get_json()["cards"]
+    assert c["card"]["needed"] == []
+    show(scanner, EMPTY, 10)
+
+    # The Bins page's wanted list counts too, while it's on.
+    from mtgscanner import sort_rules
+    rules = sort_rules.load() | {"wanted": sort_rules.clean_wanted(
+        {"on": True, "source": "Commander pile", "text": "1 Card 0"})}
+    sort_rules.rules_file().write_text(json.dumps(rules))
+    show(scanner, photograph(fake_card(0)), config.STABLE_FRAMES + 2)
+    (c,) = client.get("/api/state").get_json()["cards"]
+    assert c["card"]["needed"] == ["Commander pile"]
