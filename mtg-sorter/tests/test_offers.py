@@ -100,3 +100,18 @@ def test_the_owner_can_change_a_members_cards(app, tmp_path):  # noqa: F811
     assert names(tmp_path / "collection.csv") == ["Card 1"]
     # Anything else pressed with the header is still refused (it isn't about Sam's cards).
     assert nic.post("/api/decks/save", json={"name": "x", "text": "1 Card 1"}, headers=head).status_code == 403
+
+
+def test_what_each_side_wants(app, tmp_path):  # noqa: F811
+    from mtgscanner import decks, wishlist
+    nic, sam = turn_on(app, tmp_path)
+    with accounts.acting_as("nic"):
+        wishlist.add("Card 2")
+        decks.save_deck("Nic's deck", "1 Card 1\n1 Card 3")
+    with accounts.acting_as("sam"):
+        wishlist.add("Card 1")
+    mine = nic.get("/api/offers/wants").get_json()
+    assert mine["user"] == "nic" and mine["wishlist"] == ["card 2"]
+    assert mine["decks"] == {"card 3": ["Nic's deck"]}           # he has Card 1 already
+    theirs = nic.get("/api/offers/wants", headers={VIEW: "sam"}).get_json()
+    assert theirs["user"] == "sam" and theirs["wishlist"] == ["card 1"] and theirs["decks"] == {}

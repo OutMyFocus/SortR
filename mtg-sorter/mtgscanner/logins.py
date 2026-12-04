@@ -44,7 +44,7 @@ POST_NEEDS = {
 # button pressed with it is refused, so nothing of theirs (or yours) changes by mistake.
 VIEW_HEADER = "X-View-Account"
 VIEW_GETS = {"/api/collection", "/api/collection/price-history", "/api/collection/refresh",
-             "/api/trades", "/api/sources"}
+             "/api/trades", "/api/sources", "/api/offers/wants"}
 VIEW_POSTS = {"/api/collection/export"}
 # The owner can do everything: on another member's collection these buttons change theirs.
 OWNER_EDITS = ("/api/collection/", "/api/trades/", "/api/sources/")

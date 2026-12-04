@@ -58,3 +58,5 @@
 .trades .field, .member-bar .field { border: 1px solid var(--line); background: var(--raised); color: var(--text);
   border-radius: calc(var(--radius) * .6); font: inherit; padding: 9px 10px; }
 .off-side .search { flex: 0 0 auto; }
+.wanted { color: var(--good); font-style: normal; font-weight: 600; }
+.off-side select.field { width: 100%; }
