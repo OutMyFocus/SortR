@@ -44,7 +44,8 @@ SKIP = re.compile(r"art series|art card|oversized|token|displayed|proxy|playmat|
                   r"portuguese|misprint", re.I)
 BASICS = {"plains", "island", "swamp", "mountain", "forest", "wastes", "snow-covered plains", "snow-covered island",
           "snow-covered swamp", "snow-covered mountain", "snow-covered forest"}
-MAX_PRINTINGS = 400
+FAILED = object()      # printing_price hit an error (not "no store lists it")
+MAX_PRINTINGS = 2000   # exact printings checked each week (the most valuable first)
 
 
 def norm(s: str) -> str:
@@ -218,38 +219,62 @@ def card_prices(shop: Shop, name: str) -> dict:
     return out
 
 
-def printing_price(shop: Shop, key: str) -> list | None:
+def same_set(a: str, b: str) -> bool:
+    """True when two spellings of a set name are the same set (Scryfall's and a store's):
+    the same words, ignoring case and punctuation ("Foundations: Promos" = "Foundations
+    Promos"). Strict on purpose: "Ravnica" is not "Ravnica Remastered"."""
+    a, b = re.sub(r"[^a-z0-9]+", " ", norm(a)).strip(), re.sub(r"[^a-z0-9]+", " ", norm(b)).strip()
+    return bool(a) and a == b
+
+
+def f2f_title_set(title: str) -> str:
+    """The set name in a Face to Face Games title: Krenko, Mob Boss [335] [Retro Frame]
+    [Ravnica Remastered] [Foil] -> Ravnica Remastered."""
+    parts = [p for p in re.findall(r"\[([^\]]+)\]", title) if not re.fullmatch(r"\d+[a-z★]*", p, re.I)]
+    parts = [p for p in parts if not p.lower().endswith("foil")]
+    return parts[-1] if parts else ""
+
+
+def printing_price(shop: Shop, key: str, set_name: str = "") -> list | None:
     """[price, in stock, store name] for one exact printing, key "name|SET|number|foil".
-    Face to Face Games and Hobbiesville put the set and number in their titles."""
+    Face to Face Games (name, collector number and set name in its titles) is used first,
+    then Hobbiesville (set code and number). Another printing is never used."""
     name, set_code, number, foil = key.split("|")
     foil, front, cn = foil == "1", name.split(" // ")[0], number.lstrip("0") or number
-    got = []
 
     def nm_variant(host, handle):
-        vs = [(not av, price) for title, price, av in shop.variants(host, handle) if _near_mint(title) and price > 0]
+        vs = [(not av, price) for title, price, av in shop.variants(host, handle)
+              if _near_mint(title) and not OTHER_LANGUAGE.search(title) and price > 0]
         return min(vs) if vs else None
 
     host = STORES["f2f"][1]
-    for p in shop.search(host, f"{front} {cn}") or []:
+    f2f, found = [], shop.search(host, f"{front} {cn}")
+    for p in found or []:
         t = p.get("title", "")
-        if norm(t.split(" [")[0].split(" // ")[0]) != norm(front):
+        if norm(t.split(" [")[0].split(" // ")[0]) != norm(front) or SKIP.search(t):
             continue
-        nums = re.findall(r"\[(\d+[a-z★]*)\]", t)
-        if not nums or nums[0].lstrip("0") != cn or _title_foil("f2f", t) != foil:
+        nums = re.findall(r"\[(\d+[a-z★]*)\]", t, re.I)
+        if not nums or nums[0].lower().lstrip("0") != cn.lower() or _title_foil("f2f", t) != foil:
             continue
+        if set_name and not same_set(f2f_title_set(t), set_name):
+            continue   # the same number in another set is another card
         if p.get("handle") and (r := nm_variant(host, p["handle"])):
-            got.append((r[0], r[1], "Face to Face Games"))
+            f2f.append((r[0], r[1], "Face to Face Games"))
+    if f2f:   # Face to Face Games is the main price, as for card names
+        best = min(f2f)
+        return [best[1], 0 if best[0] else 1, best[2]]
     host = STORES["hob"][1]
-    for p in shop.search(host, f"{front} {set_code}-{number}") or []:
+    got, hob = [], shop.search(host, f"{front} {set_code}-{number}")
+    for p in hob or []:
         t = p.get("title", "")
-        if norm(re.split(r" \(", t)[0]) != norm(front):
+        if norm(re.split(r" \(", t)[0]) != norm(front) or SKIP.search(t):
             continue
         if f"({set_code.upper()}-{cn})" not in t.replace(f"-{number}", f"-{cn}") or _title_foil("hob", t) != foil:
             continue
         if p.get("handle") and (r := nm_variant(host, p["handle"])):
             got.append((r[0], r[1], "Hobbiesville"))
-    if not got:
-        return None
+    if not got:   # Face to Face Games didn't answer: keep what the last check found
+        return FAILED if found is None else None
     best = min(got)
     return [best[1], 0 if best[0] else 1, best[2]]
 
@@ -268,19 +293,29 @@ def wanted(rows: list[dict], deck_names: list[str], wish_names: list[str], trade
     """(card names, exact-printing keys) to price this week."""
     names = {r.get("Name", "").strip() for r in rows} | set(deck_names) | set(wish_names) | set(trade_names)
     names = sorted(n for n in names if n and norm(n) not in BASICS)
-    keys = []
+    # Every printing you own is checked, so each card gets the price of its own printing.
+    # Past MAX_PRINTINGS, the most valuable ones (then foils and special numbers) go first.
+    keys = {}
     for r in rows:
         name, set_code, number = r.get("Name", "").strip(), (r.get("Set code") or "").upper(), r.get("Collector number", "")
-        if not (name and set_code and number) or set_code.startswith("T"):
+        if not (name and set_code and number) or set_code.startswith("T") or norm(name) in BASICS:
             continue
         foil = (r.get("Foil") or "").lower() in ("foil", "etched", "yes", "true", "1")
         try:
             paid = float(r.get("Price CAD") or 0)
         except ValueError:
             paid = 0
-        if paid >= 1.5 or foil or re.search(r"[a-z★]", number, re.I):
-            keys.append(f"{name}|{set_code}|{number}|{1 if foil else 0}")
-    return names, sorted(set(keys))[:MAX_PRINTINGS]
+        key = f"{name}|{set_code}|{number}|{1 if foil else 0}"
+        rank = (-paid, not foil, not re.search(r"[a-z★]", number, re.I), key)
+        keys[key] = min(keys.get(key, rank), rank)
+    return names, sorted(keys, key=keys.get)[:MAX_PRINTINGS]
+
+
+def set_names(rows: list[dict]) -> dict[str, str]:
+    """{set code: set name} from the collection, so Face to Face Games' titles can be
+    checked against the right set."""
+    return {(r.get("Set code") or "").upper(): r.get("Set name", "") for r in rows
+            if r.get("Set code") and r.get("Set name")}
 
 
 def load(path: Path | None = None) -> dict:
@@ -298,7 +333,8 @@ def save(data: dict, path: Path | None = None):
     tmp.replace(path)
 
 
-def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=None, workers: int = 4) -> dict:
+def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=None, workers: int = 4,
+          sets: dict[str, str] | None = None) -> dict:
     """Price every name and printing, and save the result over the old prices (cards the
     stores didn't answer for keep last week's price). Returns the new price data, plus
     "failed": how many cards hit an error (those keep last week's price too).
@@ -337,10 +373,10 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
 
     def exact(key):
         try:
-            return key, printing_price(shop, key)
+            return key, printing_price(shop, key, (sets or {}).get(key.split("|")[1], ""))
         except Exception as e:
             fail(e)
-            return key, None
+            return key, FAILED
         finally:
             tick(key)
 
@@ -351,8 +387,12 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
                 prices[name] = found
                 updated.add(name)
         for key, found in pool.map(exact, keys):
+            if found is FAILED:
+                continue          # an error: last week's price of this printing stays
             if found:
                 printings[key] = found
+            else:                 # no store lists this printing now: drop an old price
+                printings.pop(key, None)
     if total and failed[0] == total:
         raise RuntimeError(f"every card hit an error ({errors[0]!r})")
     if total and not shop.answered:

@@ -123,9 +123,11 @@
     $("kSummary").innerHTML = numberHits.error ? esc(numberHits.error) : `<b>${hits.length}</b> ${hits.length === 1 ? "printing matches" : "printings match"} ${esc((nq.set || "").toUpperCase())} ${nq.cn ? "#" + esc(nq.cn) : ""}`;
     $("kResults").innerHTML = hits.length ? hits.slice(0, 200).map(h => {
       const c = V.lookup(h.name);
-      const exact = S.caPr && (S.caPr.get(`${h.name}|${h.set}|${h.number}|0`) || S.caPr.get(`${h.name}|${h.set}|${h.number}|1`));
+      // This printing's own store price only: never the price of another printing of the card.
+      const reg = S.caPr && S.caPr.get(`${h.name}|${h.set}|${h.number}|0`), foil = S.caPr && S.caPr.get(`${h.name}|${h.set}|${h.number}|1`);
+      const exact = reg || foil, foilNote = !reg && foil ? " foil" : "";
       const mine = V.copiesOf(h.name).some(x => x.set === h.set && String(x.number) === String(h.number));
-      const extra = `${esc(h.set)} #${esc(h.number)} · ${esc(h.set_name)}${mine ? ' · <span class="badge good">You own this one</span>' : ""} · ${exact ? cad(exact[0]) + " at " + esc(exact[2]) : V.money(V.priceInfo(h.name))}`;
+      const extra = `${esc(h.set)} #${esc(h.number)} · ${esc(h.set_name)}${mine ? ' · <span class="badge good">You own this one</span>' : ""} · ${exact ? cad(exact[0]) + foilNote + " at " + esc(exact[2]) : '<span class="muted" title="The weekly price check has no store price for this printing">no store price for this printing</span>'}`;
       return c ? row(c, extra) : `<div class="result"><span class="nm">${esc(h.name)}</span><span class="tl">${extra} · not a Commander card</span></div>`;
     }).join("") : '<p class="results-empty">No printing has that number. Try the set code too, like FRA 419.</p>';
     $("kMoreRes").hidden = true;

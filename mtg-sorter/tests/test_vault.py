@@ -131,13 +131,32 @@ def test_main_price_is_face_to_face_first():
     assert ca_prices.main_price({"401": [2.0, 0, None], "hob": [2.5, 1, None]}) == 2.5
 
 
-def test_wanted_names_and_valuable_printings():
+def test_wanted_names_and_every_printing():
     collection = [{"Name": "Sol Ring", "Set code": "C21", "Collector number": "263", "Foil": "normal", "Price CAD": "3.00"},
                   {"Name": "Island", "Set code": "FDN", "Collector number": "1", "Foil": "foil"},
                   {"Name": "Bulk", "Set code": "FDN", "Collector number": "9", "Foil": "normal", "Price CAD": "0.10"}]
     names, keys = ca_prices.wanted(collection, ["Arcane Signet", "Forest"], ["Mana Crypt"], ["Bulk"])
     assert names == ["Arcane Signet", "Bulk", "Mana Crypt", "Sol Ring"]
-    assert keys == ["Island|FDN|1|1", "Sol Ring|C21|263|0"]
+    # Every printing you own (not basic lands), the most valuable first.
+    assert keys == ["Sol Ring|C21|263|0", "Bulk|FDN|9|0"]
+    assert ca_prices.set_names([{"Set code": "sld", "Set name": "Secret Lair Drop"}]) == {"SLD": "Secret Lair Drop"}
+
+
+def test_weekly_printing_price_is_that_exact_printing():
+    shop = shop_for(
+        {F2F: [{"title": "Krenko, Mob Boss [335] [Retro Frame] [Ravnica Remastered] [Foil]", "handle": "rvr"},
+               {"title": "Krenko, Mob Boss [2407] [Borderless] [Goblin Storm] [Secret Lair Drop] [Foil]", "handle": "sld"},
+               {"title": "Sol Ring [263] [Commander Legends] [Non-Foil]", "handle": "cmr"}]},
+        {"rvr": [{"title": "NM", "price": 1499, "available": True}],
+         "sld": [{"title": "NM", "price": 7999, "available": True}],
+         "cmr": [{"title": "NM", "price": 199, "available": True}]})
+    assert ca_prices.printing_price(shop, "Krenko, Mob Boss|SLD|2407|1", "Secret Lair Drop") == [79.99, 1, "Face to Face Games"]
+    assert ca_prices.printing_price(shop, "Krenko, Mob Boss|SLD|2407|0", "Secret Lair Drop") is None   # no non-foil
+    # The same collector number in another set is another card.
+    assert ca_prices.printing_price(shop, "Sol Ring|C21|263|0", "Commander 2021") is None
+    assert ca_prices.f2f_title_set("Krenko, Mob Boss [335] [Retro Frame] [Ravnica Remastered] [Foil]") == "Ravnica Remastered"
+    assert ca_prices.same_set("Foundations: Promos", "Foundations Promos")
+    assert not ca_prices.same_set("Ravnica", "Ravnica Remastered")
 
 
 # --- Sources: ManaBox CSVs ---------------------------------------------------------------------------
@@ -356,8 +375,8 @@ def test_deck_check_leaves_out_the_maybeboard_and_tokens():
 def test_sorter_price_is_the_price_the_pages_show():
     from mtgscanner.database import Card
     from mtgscanner.vault_prices import VaultPrices
-    card = Card(id="x", name="Odd Card", set_code="tst", set_name="", collector_number="1", rarity="", colors="",
-                price_usd=None, price_usd_foil=None)
+    card = Card(id="x", name="Odd Card", set_code="", set_name="", collector_number="", rarity="", colors="",
+                price_usd=None, price_usd_foil=None)   # a card name without a printing
     for stores in ({"401": [2.0, 0, None], "hob": [2.5, 1, None]},     # cheaper but sold out
                    {"f2f": [0, 1, None], "401": [3.0, 1, None]},       # a $0 Face to Face entry
                    {"f2f": [4.0, 0, None], "401": [1.0, 1, None]},
@@ -367,6 +386,23 @@ def test_sorter_price_is_the_price_the_pages_show():
     assert VaultPrices({"prices": {"Odd Card": {"401": [2.0, 0, 9.0], "hob": [2.5, 1, 7.0]}}}).price(card, True) == \
         (7.0, "Hobbiesville")
     assert VaultPrices({"prices": {"Odd Card": {"f2f": [0, 0, None]}}}).price(card, False) is None
+
+
+def test_a_printing_is_never_priced_with_another_printings_price():
+    from mtgscanner.database import Card
+    from mtgscanner.vault_prices import VaultPrices
+    krenko = Card(id="k", name="Krenko, Mob Boss", set_code="sld", set_name="Secret Lair Drop", collector_number="2407",
+                  rarity="rare", colors="R", price_usd=None, price_usd_foil=50.8)
+    vault = VaultPrices({"prices": {"Krenko, Mob Boss": {"f2f": [4.99, 1, 14.99]}},     # the cheapest printings
+                         "printings": {"Krenko, Mob Boss|SLD|2407|1": [79.99, 1, "Face to Face Games"]}})
+    assert vault.price(krenko, True) == (79.99, "Face to Face Games, this printing")
+    assert vault.price(krenko, False) is None                 # not the $4.99 Foundations one
+    assert VaultPrices({"prices": {"Krenko, Mob Boss": {"f2f": [4.99, 1, 14.99]}}}).price(krenko, True) is None
+    from mtgscanner.sorting import card_price
+    price, source = card_price(krenko, True, vault)
+    assert price == 79.99
+    price, source = card_price(krenko, True, VaultPrices({"prices": {"Krenko, Mob Boss": {"f2f": [4.99, 1, 14.99]}}}))
+    assert source.startswith("Scryfall") and price == round(50.8 * config.USD_TO_CAD, 2)   # this printing's own price
 
 
 def test_a_damaged_price_file_falls_back_to_scryfall(capsys):
