@@ -1,0 +1,253 @@
+"""Trades between members: one member picks cards from another member's collection (and
+some of their own to give), and sends an offer. The other member accepts, declines or
+answers with a counter offer; the one who sent it can cancel it while it's open. On
+accept the cards move between the two collections, condition, language and tags and all.
+
+Every offer is in data/trade_offers.json (one file for everyone: an offer belongs to two
+people). The Trades page is /offers.
+"""
+
+import json
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from flask import jsonify, request, send_from_directory
+
+from . import accounts, config
+from .collection import COLLECTION_LOCK
+from .decks import write_json
+from .library import holdings, read_rows, row_key, split_key, take_copies, write_rows
+
+MAX_CARDS = 200        # different printings on one side of an offer
+MAX_OPEN = 50          # open offers one member can have sent at once
+MAX_KEPT = 2000        # offers kept in the file (the oldest finished ones go first)
+OPEN = "open"
+_lock = threading.RLock()
+
+
+def offers_file() -> Path:
+    return config.DATA_DIR / "trade_offers.json"
+
+
+def load() -> list[dict]:
+    try:
+        items = json.loads(offers_file().read_text(encoding="utf-8")).get("offers", [])
+        return [o for o in items if isinstance(o, dict) and o.get("id")]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def _save(items: list[dict]):
+    if len(items) > MAX_KEPT:
+        done = [o for o in items if o.get("status") != OPEN]
+        drop = {o["id"] for o in sorted(done, key=lambda o: o.get("updated", 0))[:len(items) - MAX_KEPT]}
+        items = [o for o in items if o["id"] not in drop]
+    write_json(offers_file(), {"offers": items})
+
+
+def name_of(username: str) -> str:
+    a = accounts.get(username) or {}
+    return a.get("name") or username
+
+
+class OfferError(Exception):
+    """A refusal with words written here for the page (never an exception's own text)."""
+    def __init__(self, msg, status=400):
+        super().__init__(msg)
+        self.message = msg
+        self.status = status
+
+
+def _cards_of(scanner, username: str) -> dict[str, dict]:
+    with scanner.lock:
+        rows = read_rows(accounts.collection_csv(username))
+    return {c["key"]: c for c in holdings(rows, scanner.matcher, scanner.vault, getattr(scanner, "live", None))}
+
+
+def _side(scanner, username: str, picks) -> list[dict]:
+    """The cards one side puts in: {key: qty} checked against what they have now."""
+    if picks in (None, {}, []):
+        return []
+    if not isinstance(picks, dict) or len(picks) > MAX_CARDS:
+        raise OfferError(f"Pick up to {MAX_CARDS} different cards on each side")
+    have = _cards_of(scanner, username)
+    out = []
+    for key, n in picks.items():
+        key = str(key)
+        if isinstance(n, bool) or not isinstance(n, (int, float)) or n != int(n) or n < 1:
+            raise OfferError("Each card needs how many (a whole number, 1 or more)")
+        try:
+            split_key(key)
+        except ValueError:
+            raise OfferError("Unknown card") from None
+        card = have.get(key)
+        if not card:
+            raise OfferError(f"{name_of(username)} doesn't have one of those cards any more", 409)
+        if n > card["qty"]:
+            raise OfferError(f"{name_of(username)} has only {card['qty']} {card['name']}", 409)
+        out.append({"key": key, "qty": int(n), "name": card["name"], "set": card["set"], "number": card["number"],
+                    "foil": card["foil"], "proxy": card["proxy"], "price": card["price"], "image": card.get("image", "")})
+    return out
+
+
+def value(cards: list[dict]) -> float:
+    return round(sum((c.get("price") or 0) * c["qty"] for c in cards if not c.get("proxy")), 2)
+
+
+def public(o: dict, me: str) -> dict:
+    return o | {"from_name": name_of(o["from"]), "to_name": name_of(o["to"]), "mine": o["from"] == me,
+                "give_value": value(o["give"]), "get_value": value(o["get"])}
+
+
+def send(scanner, me: str, to: str, give, get, note="", counter_of="") -> dict:
+    to = str(to or "").strip().lower()
+    if to == me:
+        raise OfferError("Pick someone else to trade with")
+    if to not in accounts.usernames():
+        raise OfferError(f"There's no account called {to}", 404)
+    give_cards, get_cards = _side(scanner, me, give), _side(scanner, to, get)
+    if not give_cards and not get_cards:
+        raise OfferError("Pick at least one card")
+    with _lock:
+        items = load()
+        old = None
+        if counter_of:
+            old = next((o for o in items if o["id"] == counter_of), None)
+            if not old or old["status"] != OPEN or old["to"] != me or old["from"] != to:
+                raise OfferError("That offer can't be answered any more", 409)
+        elif sum(1 for o in items if o["from"] == me and o["status"] == OPEN) >= MAX_OPEN:
+            raise OfferError(f"You have {MAX_OPEN} offers waiting already: cancel some first")
+        now = time.time()
+        offer = {"id": uuid.uuid4().hex[:12], "from": me, "to": to, "give": give_cards, "get": get_cards,
+                 "note": str(note or "").strip()[:500], "status": OPEN, "created": now, "updated": now,
+                 "counter_of": old["id"] if old else ""}
+        if old:
+            old.update(status="countered", updated=now, replaced_by=offer["id"])
+        items.append(offer)
+        _save(items)
+    return offer
+
+
+def _drop_from_binder(username: str, keys_gone: list[str]):
+    """Cards someone no longer has come off their trade binder (the Wishlist page)."""
+    from . import play
+    ids = {split_key(k)[:2] for k in keys_gone}
+    with accounts.acting_as(username):
+        for c in play.load_binder():
+            if (c.get("card_id"), bool(c.get("foil"))) in ids:
+                play.remove_from_binder(c["id"])
+
+
+def accept(scanner, me: str, offer_id: str) -> dict:
+    with _lock:
+        items = load()
+        o = next((x for x in items if x["id"] == offer_id), None)
+        if not o or o["to"] != me:
+            raise OfferError("No such offer", 404)
+        if o["status"] != OPEN:
+            raise OfferError("That offer isn't open any more", 409)
+        a, b = o["from"], o["to"]
+        pa, pb = accounts.collection_csv(a), accounts.collection_csv(b)
+        with scanner.lock, COLLECTION_LOCK:
+            rows_a, rows_b = read_rows(pa), read_rows(pb)
+            rows_a, from_a, short_a = take_copies(rows_a, {c["key"]: c["qty"] for c in o["give"]})
+            rows_b, from_b, short_b = take_copies(rows_b, {c["key"]: c["qty"] for c in o["get"]})
+            if short_a or short_b:
+                who = name_of(a) if short_a else name_of(b)
+                raise OfferError(f"{who} doesn't have all of those cards any more, so nothing was traded. "
+                                 "Send a new offer.", 409)
+            when = time.strftime("%Y-%m-%d %H:%M:%S")
+
+            def arrive(rows, giver):
+                # What the giver paid and where their sorter put it don't come along
+                return [dict(r, **{"Purchase price": "", "Bin": "", "Source": f"Trade with {name_of(giver)}",
+                                   "Scanned at": when}) for r in rows]
+            write_rows(pa, rows_a + arrive(from_b, b))
+            write_rows(pb, rows_b + arrive(from_a, a))
+            left_a = {k for k in (c["key"] for c in o["give"])
+                      if not any(row_key(r) == k for r in rows_a)}
+            left_b = {k for k in (c["key"] for c in o["get"])
+                      if not any(row_key(r) == k for r in rows_b)}
+        o.update(status="accepted", updated=time.time())
+        _save(items)
+    try:
+        _drop_from_binder(a, sorted(left_a))
+        _drop_from_binder(b, sorted(left_b))
+    except Exception:   # the trade itself is done; a stale binder entry is harmless
+        pass
+    return o
+
+
+def close(me: str, offer_id: str, action: str) -> dict:
+    with _lock:
+        items = load()
+        o = next((x for x in items if x["id"] == offer_id), None)
+        if not o or me not in (o["from"], o["to"]):
+            raise OfferError("No such offer", 404)
+        if o["status"] != OPEN:
+            raise OfferError("That offer isn't open any more", 409)
+        if action == "decline" and o["to"] != me:
+            raise OfferError("Only the person it was sent to can decline it", 403)
+        if action == "cancel" and o["from"] != me:
+            raise OfferError("Only the person who sent it can cancel it", 403)
+        o.update(status="declined" if action == "decline" else "cancelled", updated=time.time())
+        _save(items)
+    return o
+
+
+def install(app, scanner, web_dir):
+    def body() -> dict:
+        js = request.get_json(force=True, silent=True)
+        return js if isinstance(js, dict) else {}
+
+    def answer():
+        me = accounts.current()
+        mine = [public(o, me) for o in load() if me in (o["from"], o["to"])]
+        mine.sort(key=lambda o: o.get("updated", 0), reverse=True)
+        members = [{"username": u, "name": name_of(u)} for u in accounts.usernames() if u != me]
+        return jsonify({"accounts": accounts.enabled(), "me": me, "members": members, "offers": mine,
+                        "waiting": sum(1 for o in mine if o["status"] == OPEN and o["to"] == me)})
+
+    def guarded(fn):
+        if not accounts.enabled() or not accounts.current():
+            return jsonify({"error": "Trades between members need accounts (Settings, Accounts)"}), 400
+        try:
+            fn()
+        except OfferError as e:
+            return jsonify({"error": e.message}), e.status
+        return answer()
+
+    @app.get("/api/offers/wants")
+    def offers_wants():
+        """The cards someone is after, by name: their wishlist, and what their decks are still
+        short of. Yours, or a member's with X-View-Account (to offer them what they want)."""
+        from . import decks, wishlist
+        return jsonify({"user": accounts.current(), "wishlist": sorted(wishlist.wanted_names()),
+                        "decks": decks.deck_needs()})
+
+    @app.get("/offers")
+    def offers_page():
+        return send_from_directory(web_dir, "offers.html")
+
+    @app.get("/api/offers")
+    def offers_list():
+        if not accounts.enabled() or not accounts.current():
+            return jsonify({"accounts": False, "me": None, "members": [], "offers": [], "waiting": 0})
+        return answer()
+
+    @app.post("/api/offers/send")
+    def offers_send():
+        js = body()
+        return guarded(lambda: send(scanner, accounts.current(), js.get("to"), js.get("give"), js.get("get"),
+                                    js.get("note", ""), str(js.get("counter_of") or "")))
+
+    @app.post("/api/offers/answer")
+    def offers_answer():
+        js = body()
+        action, oid = str(js.get("action") or ""), str(js.get("id") or "")
+        if action not in ("accept", "decline", "cancel"):
+            return jsonify({"error": "Accept, decline or cancel"}), 400
+        me = accounts.current()
+        return guarded(lambda: accept(scanner, me, oid) if action == "accept" else close(me, oid, action))

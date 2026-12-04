@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "name": "SortR",
+      "priority": 0,
+      "items": [
+        {"name": "Open the sorter panel", "priority": 1, "action": "/bin/sh", "params": "/mnt/us/extensions/sortr/sortr.sh open", "exitmenu": true},
+        {"name": "Keep the screen on", "priority": 2, "action": "/bin/sh", "params": "/mnt/us/extensions/sortr/sortr.sh awake", "exitmenu": false},
+        {"name": "Let the Kindle sleep again", "priority": 3, "action": "/bin/sh", "params": "/mnt/us/extensions/sortr/sortr.sh sleep", "exitmenu": false}
+      ]
+    }
+  ]
+}

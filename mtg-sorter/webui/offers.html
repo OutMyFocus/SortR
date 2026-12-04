@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="icon" href="/static/app-icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <meta name="theme-color" content="#0e1013">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="SortR">
+  <meta name="color-scheme" content="dark light">
+  <title>SortR · Trades</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/collection.css">
+  <link rel="stylesheet" href="/static/offers.css">
+  <script src="/static/look.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-logo" viewBox="0 0 24 24">
+      <rect x="3.6" y="4.2" width="9" height="13" rx="1.9" transform="rotate(-14 8.1 10.7)" fill="currentColor" opacity=".38" />
+      <rect x="6.2" y="4.6" width="9" height="13" rx="1.9" transform="rotate(-4 10.7 11.1)" fill="currentColor" opacity=".62" />
+      <rect x="9.2" y="5.4" width="9.4" height="13.6" rx="1.9" transform="rotate(8 13.9 12.2)" fill="currentColor" />
+      <path d="M13.9 8.6c.4 2 1.1 2.8 3.1 3.2-2 .4-2.7 1.2-3.1 3.2-.4-2-1.1-2.8-3.1-3.2 2-.4 2.7-1.2 3.1-3.2Z" transform="rotate(8 13.9 12.2)" fill="var(--logo-spark, var(--bg))" />
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M5 9h13l-3.5-3.5M19 15H6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></symbol>
+  </svg>
+
+    <header class="top">
+    <div class="brand"><svg class="logo"><use href="#i-logo" /></svg><span>SortR</span></div>
+  </header>
+  <script src="/static/shell.js"></script>
+
+  <main class="coll trades">
+    <p class="panel off-note" id="noAccounts" hidden>Trading between members needs accounts. Turn them on in Settings, Accounts, and invite the people you trade with.</p>
+
+    <section class="panel off-list" id="offersPanel">
+      <div class="panel-head"><h3>Offers</h3><span class="sub" id="offersSub"></span></div>
+      <div class="seg small" id="offerSeg"><button data-v="open" aria-pressed="true">Waiting</button><button data-v="done" aria-pressed="false">Finished</button></div>
+      <div id="offers"></div>
+    </section>
+
+    <section class="panel off-new" id="newPanel">
+      <div class="panel-head"><h3 id="newTitle">New trade</h3><span class="sub">Pick their cards you want and your cards you'd give. They get to accept, decline or counter.</span></div>
+      <label class="member-pick"><span class="label">Trade with</span><select class="field" id="withPick" aria-label="Who to trade with"></select></label>
+      <div class="off-sides">
+        <div class="off-side">
+          <div class="side-head"><b id="theirTitle">Their cards</b><a class="sub" id="theirLink" href="#">See their whole collection</a></div>
+          <label class="search"><svg><use href="#i-search" /></svg><input id="theirQ" type="search" placeholder="Search their cards" autocomplete="off" spellcheck="false"></label>
+          <select class="field" id="theirShow" aria-label="Which of their cards to show">
+            <option value="">All their cards</option><option value="binder">Their trade binder</option>
+            <option value="wish">On my wishlist</option><option value="decks">Missing from my decks</option><option value="want">On my wishlist or missing from my decks</option>
+          </select>
+          <div class="pick-list" id="theirCards"></div>
+        </div>
+        <div class="off-side">
+          <div class="side-head"><b>Your cards</b></div>
+          <label class="search"><svg><use href="#i-search" /></svg><input id="myQ" type="search" placeholder="Search your cards" autocomplete="off" spellcheck="false"></label>
+          <select class="field" id="myShow" aria-label="Which of your cards to show">
+            <option value="">All your cards</option><option value="binder">My trade binder</option>
+            <option value="wish">On their wishlist</option><option value="decks">Missing from their decks</option><option value="want">On their wishlist or missing from their decks</option>
+          </select>
+          <div class="pick-list" id="myCards"></div>
+        </div>
+      </div>
+      <div class="off-cart" id="cart">
+        <div class="cart-side"><span class="label">You get</span><div id="cartGet" class="cart-cards"></div><small class="sub" id="cartGetV"></small></div>
+        <svg class="cart-swap"><use href="#i-swap" /></svg>
+        <div class="cart-side"><span class="label">You give</span><div id="cartGive" class="cart-cards"></div><small class="sub" id="cartGiveV"></small></div>
+      </div>
+      <div class="toolbar">
+        <input class="field grow" id="note" maxlength="500" placeholder="A note for them (optional)" aria-label="A note">
+        <button class="btn ghost" id="clearBtn">Clear</button>
+        <button class="btn primary" id="sendBtn" disabled><svg><use href="#i-swap" /></svg><span id="sendText">Send offer</span></button>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
+  <script src="/static/common.js"></script>
+  <script src="/static/offers.js"></script>
+</body>
+</html>
