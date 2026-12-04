@@ -76,9 +76,29 @@ def test_offline_keeps_database_prices(db, monkeypatch):  # noqa: F811
     assert lv.fetch_many(["id1", "id2"]) == 0
 
 
-def test_foil_without_a_foil_price_uses_the_normal_one(db):  # noqa: F811
-    price, source = card_price(db.get_card("id1"), True)
-    assert price is not None and "non-foil price" in source
+def test_foil_is_never_priced_with_the_non_foil_price(db):  # noqa: F811
+    assert card_price(db.get_card("id1"), True) == (None, "")
+
+
+def test_a_finish_the_printing_never_came_in_uses_its_real_one(db):  # noqa: F811
+    class Only:
+        def __init__(self, finishes, prices):
+            self.f, self.p = finishes, prices
+
+        def finishes(self, card_id):
+            return self.f
+
+        def prices(self, card_id):
+            return self.p
+    card = db.get_card("id1")
+    # A foil-only promo scanned with Foil off: its foil price is the price of that card.
+    price, source = card_price(card, False, None, Only(["foil"], {"usd": None, "usd_foil": "10.00"}))
+    assert price == round(10 * config.USD_TO_CAD, 2) and "only finish" in source
+    # An etched-only card marked Foil: the etched price.
+    price, source = card_price(card, True, None, Only(["etched"], {"usd_etched": "3.00"}))
+    assert price == round(3 * config.USD_TO_CAD, 2) and "etched" in source
+    # Made in both finishes, but no foil price today: no price, not the non-foil one.
+    assert card_price(card, True, None, Only(["nonfoil", "foil"], {"usd": "1.00"}))[0] is None
 
 
 def test_fetch_many_batches_and_skips_fresh_cards(live):

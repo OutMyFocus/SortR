@@ -4,7 +4,8 @@ Two places use this:
 
 * The scanner. When a card is recognized the page asks /api/montreal for it, and this
   module checks the Montreal stores right then (a few seconds, saved for 12 hours), so
-  you see what the card costs in Montreal today, for that printing when the store has it.
+  you see what that exact printing (set, collector number, foil) costs in Montreal today.
+  A store that doesn't list that printing shows nothing: never another printing's price.
 * The collection. Its Montreal column comes from the weekly Canadian price check
   (ca_prices.py), which already asks these stores about every card you own.
 
@@ -27,7 +28,8 @@ from urllib.parse import quote_plus
 
 from flask import jsonify, request
 
-from .ca_prices import OTHER_LANGUAGE, SKIP, STORES, VARIANT_FOIL, Shop, _base, _near_mint, _title_foil, norm
+from .ca_prices import OTHER_LANGUAGE, SKIP, STORES, VARIANT_FOIL, Shop, _base, _near_mint, _title_foil, norm, same_set
+from .vault_prices import printing_key
 
 MONTREAL = ("f2f", "cb", "udc")          # in the order they're shown: Face to Face first
 WHERE = {"f2f": "Montreal", "cb": "Montreal", "udc": "Montreal area"}
@@ -67,34 +69,35 @@ def printing_of(store: str, title: str) -> dict:
 
 
 def same_printing(info: dict, set_code: str, set_name: str, number: str) -> bool:
-    """True when the title's printing is the scanned card's printing."""
-    if info.get("set") and set_code and info["set"].upper() != set_code.upper():
+    """True only when the title is the scanned card's printing: the collector number
+    matches, and so does the set (its code or its name). A title without a number, or
+    without a set, is never taken for this printing."""
+    if not (info.get("number") and number) or _num(info["number"]) != _num(number):
         return False
-    if info.get("number") and number and _num(info["number"]) != _num(number):
-        return False
-    if info.get("set_name") and set_name and norm(info["set_name"]) != norm(set_name):
-        return False
-    # At least one real clue has to match: a number, or a set (code or name).
-    return bool((info.get("number") and number) or (info.get("set") and set_code) or (info.get("set_name") and set_name))
+    if info.get("set") and set_code:
+        return info["set"].upper() == set_code.upper()
+    if info.get("set_name") and set_name:
+        return same_set(info["set_name"], set_name)
+    return False
 
 
 def store_lookup(shop: Shop, store: str, name: str, set_code: str = "", set_name: str = "",
                  number: str = "", foil: bool = False) -> dict | None:
-    """The Near Mint price of a card at one store: that printing if the store has it,
-    otherwise its cheapest printing (in stock first). None if the store doesn't list it,
-    FAILED if the store didn't answer."""
+    """The Near Mint price of this exact printing (set, collector number, foil) at one
+    store. None if the store doesn't list that printing: another printing of the card is
+    never shown in its place. FAILED if the store didn't answer."""
+    if not number or not (set_code or set_name):
+        return None   # without a printing there's nothing exact to look for
     label, host = STORES[store]
     front = name.split(" // ")[0]
     products = shop.search(host, front)
     if products is None:
         return FAILED
     # A store's search only gives its top 10, so also search for this exact printing.
-    extra = {"f2f": _num(number), "udc": set_code.upper(), "cb": set_name}.get(store) if (number or set_code) else ""
+    extra = {"f2f": _num(number), "udc": set_code.upper(), "cb": set_code.upper() or set_name}.get(store)
     if extra:
         seen = {p.get("handle") for p in products}
         products += [p for p in shop.search(host, f"{front} {extra}") or [] if p.get("handle") not in seen]
-    if not products:
-        return None
     want = {norm(name), norm(front)}
     cands = []
     for p in products:
@@ -104,54 +107,50 @@ def store_lookup(shop: Shop, store: str, name: str, set_code: str = "", set_name
             continue
         if store not in VARIANT_FOIL and _title_foil(store, title) != foil:
             continue
-        try:
-            low = float(p.get("price_min") or p.get("price"))
-        except (TypeError, ValueError):
-            low = 1e9
-        if not p.get("handle"):
-            continue
-        exact = same_printing(printing_of(store, title), set_code, set_name, number)
-        cands.append((not exact, low, p["handle"], title, exact))
-    if not cands:
-        return None
-    cands.sort()
-    best = None
-    for _, _, handle, title, exact in cands[:MAX_PRODUCTS]:
-        for vtitle, price, available in shop.variants(host, handle):
+        if store in VARIANT_FOIL and re.search(r"foil", title, re.I) and not foil:
+            continue   # a foil-only product (Foil Etched) is not a non-foil copy
+        if p.get("handle") and same_printing(printing_of(store, title), set_code, set_name, number):
+            cands.append((p["handle"], title))
+    best, unread = None, False
+    for handle, title in cands[:MAX_PRODUCTS]:
+        variants = shop.variants(host, handle)
+        if not variants:
+            unread = True   # its page didn't load: don't guess from another printing
+        for vtitle, price, available in variants:
             if not _near_mint(vtitle) or OTHER_LANGUAGE.search(vtitle) or price <= 0:
                 continue
-            if store in VARIANT_FOIL and ("foil" in vtitle.lower()) != foil:
+            if store in VARIANT_FOIL and ("foil" in vtitle.lower() or "foil" in title.lower()) != foil:
                 continue
-            rank = (not exact, not available, price)
+            rank = (not available, price)
             if best is None or rank < best[0]:
                 best = (rank, {"key": store, "store": label, "where": WHERE.get(store, ""), "price": round(price, 2),
-                               "in_stock": bool(available), "exact": exact, "title": title,
+                               "in_stock": bool(available), "exact": True, "title": title,
                                "url": f"{host}/products/{handle}"})
-    return best[1] if best else None
+    if best:
+        return best[1]
+    return FAILED if unread else None
 
 
-def weekly(vault, name: str, foil: bool = False) -> list[dict]:
-    """The Montreal stores' prices for a card name from the weekly price check, in order."""
-    if not vault:
+def weekly(vault, name: str, foil: bool = False, set_code: str = "", number: str = "") -> list[dict]:
+    """The Montreal store price of this exact printing from the weekly price check (only
+    Face to Face Games is checked per printing). Without a printing (set and number),
+    the per-name prices are not used either: they can be any printing's."""
+    if not vault or not set_code or not number:
         return []
-    stores = vault.by_name.get(name) or vault.by_name.get(name.split(" // ")[0]) or {}
-    out = []
-    for key in MONTREAL:
-        row = stores.get(key)
-        try:
-            price = row[2 if foil else 0] if row else None
-            price = None if price is None else round(float(price), 2)
-        except (IndexError, TypeError, ValueError):
-            price = None
-        if price is not None:
-            out.append({"key": key, "store": STORES[key][0], "where": WHERE[key], "price": price,
-                        "in_stock": bool(row[1]) if len(row) > 1 and not foil else None, "exact": False})
-    return out
+    row = vault.by_printing.get(printing_key(name, set_code, number, foil)) if hasattr(vault, "by_printing") else None
+    try:
+        price = None if not row or row[2] != STORES["f2f"][0] else round(float(row[0]), 2)
+    except (IndexError, TypeError, ValueError):
+        price = None
+    if price is None or price <= 0:
+        return []
+    return [{"key": "f2f", "store": STORES["f2f"][0], "where": WHERE["f2f"], "price": price,
+             "in_stock": bool(row[1]), "exact": True}]
 
 
-def first(vault, name: str, foil: bool = False) -> dict | None:
-    """The Montreal price the collection shows: Face to Face Games, else the next store."""
-    found = weekly(vault, name, foil)
+def first(vault, name: str, foil: bool = False, set_code: str = "", number: str = "") -> dict | None:
+    """The Montreal price the collection shows: Face to Face Games' price for this printing."""
+    found = weekly(vault, name, foil, set_code, number)
     return {"price": found[0]["price"], "store": found[0]["store"]} if found else None
 
 
@@ -226,15 +225,16 @@ def add_montreal_routes(app, scanner, montreal: Montreal | None = None):
         foil = a.get("foil") in ("1", "true", "yes")
         vault = getattr(scanner, "vault", None)
         out = {"name": name, "foil": foil, "links": links(name), "date": getattr(vault, "date", "") if vault else ""}
+        set_code, number = a.get("set", ""), a.get("number", "")
+        this_week = weekly(vault, name, foil, set_code, number)
         if montreal.offline:
-            return jsonify(out | {"stores": weekly(vault, name, foil), "checked": "weekly"})
+            return jsonify(out | {"stores": this_week, "checked": "weekly"})
         missed = []
-        stores, _ = montreal.lookup(name, a.get("set", ""), a.get("set_name", ""), a.get("number", ""), foil,
-                                    missed=missed)
-        if not stores:   # the stores didn't answer: fall back to this week's prices
-            return jsonify(out | {"stores": weekly(vault, name, foil), "checked": "weekly"})
+        stores, _ = montreal.lookup(name, set_code, a.get("set_name", ""), number, foil, missed=missed)
+        if not stores and missed:   # the stores didn't answer: fall back to this week's prices
+            return jsonify(out | {"stores": this_week, "checked": "weekly"})
         # A store that didn't answer just now shows its price from the weekly check, marked so.
-        stores += [s | {"checked": "weekly"} for s in weekly(vault, name, foil) if s["key"] in missed]
+        stores += [s | {"checked": "weekly"} for s in this_week if s["key"] in missed]
         # Keep Face to Face first, whatever order the stores answered in.
         stores.sort(key=lambda s: MONTREAL.index(s["key"]))
         return jsonify(out | {"stores": stores, "checked": "today"})

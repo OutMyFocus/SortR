@@ -154,6 +154,11 @@ class Live:
         js = self._cached(card_id)
         return js.get("prices") if js else None
 
+    def finishes(self, card_id: str) -> list | None:
+        """The finishes this printing was made in (nonfoil, foil, etched), when it was fetched."""
+        js = self._cached(card_id)
+        return js.get("finishes") if js else None
+
     def card(self, card_id: str) -> Card | None:
         js = self.card_json(card_id)
         return card_from_scryfall(js) if js else None

@@ -356,7 +356,7 @@ class Weekly:
         def progress(done, total, what):
             self.progress = [done, total]
             self.message = f"Checking Canadian prices: {done} of {total}"
-        data = ca_prices.check(names, keys, progress=progress)
+        data = ca_prices.check(names, keys, progress=progress, sets=ca_prices.set_names(rows))
         self.scanner.vault = VaultPrices.load(config.VAULT_PRICES)
         failed = data.get("failed") or 0
         self._note("prices_checked", f"{len(data['prices'])} cards"
