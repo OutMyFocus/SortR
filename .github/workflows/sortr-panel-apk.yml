@@ -1,0 +1,53 @@
+# Builds the SortR Panel app (sortr-panel/, the Fire tablet control panel) into an
+# Android APK whenever sortr-panel/ changes, and keeps it as the run's "sortr-panel-apk"
+# download. The tests and the type check run first.
+# The APK is signed with the build's own debug key: fine for installing on your own
+# tablet, not for an app store.
+name: sortr-panel apk
+
+on:
+  push:
+    paths: ["sortr-panel/**", ".github/workflows/sortr-panel-apk.yml"]
+  pull_request:
+    paths: ["sortr-panel/**", ".github/workflows/sortr-panel-apk.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sortr-panel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sortr-panel/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+
+      # Makes the android/ folder from app.json, then builds it.
+      - run: npx expo prebuild --platform android --no-install
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the APK
+        working-directory: sortr-panel/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sortr-panel-apk
+          path: sortr-panel/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
