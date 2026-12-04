@@ -33,10 +33,52 @@ POST_NEEDS = {
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
              "/api/decks/save", "/api/decks/delete",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
-             "/api/history/delete", "/api/vault/import"],
+             "/api/history/delete", "/api/vault/import", "/api/offers/"],
     "machine": ["/api/machine/", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
     "admin": ["/api/system/", "/api/accounts", "/api/vault/run", "/api/lock/"],
 }
+
+
+# Looking at someone else's cards (the Collection page's "Whose cards" picker): the page
+# sends this header with the member's username. Only these reads follow it; any other
+# button pressed with it is refused, so nothing of theirs (or yours) changes by mistake.
+VIEW_HEADER = "X-View-Account"
+VIEW_GETS = {"/api/collection", "/api/collection/price-history", "/api/collection/refresh",
+             "/api/trades", "/api/sources"}
+VIEW_POSTS = {"/api/collection/export"}
+# The owner can do everything: on another member's collection these buttons change theirs.
+OWNER_EDITS = ("/api/collection/", "/api/trades/", "/api/sources/")
+
+
+def can_edit_others() -> bool:
+    """Only the owner changes other members' cards (from the Collection page)."""
+    return accounts.enabled() and accounts.current() is not None and accounts.current() == accounts.owner()
+
+
+def can_view_others() -> bool:
+    """Every member can look at every other member's collection (to pick cards to trade)."""
+    return accounts.enabled() and accounts.current() is not None
+
+
+def view_as(username: str, method: str, path: str):
+    """Switch this request to `username`'s cards when it only reads them, else an error
+    answer (or None to leave the request as it is)."""
+    me = accounts.current()
+    if not username or username == me:
+        return None
+    reading = method in ("GET", "HEAD")
+    if reading and path not in VIEW_GETS:
+        return None     # pictures, card lookups and the like: nobody's cards, nothing to switch
+    owner_edit = not reading and path.startswith(OWNER_EDITS) and can_edit_others()
+    if not reading and path not in VIEW_POSTS and not owner_edit:
+        return jsonify({"error": "You're looking at someone else's cards, so nothing can be changed here",
+                        "forbidden": True}), 403
+    if not can_view_others():
+        return jsonify({"error": "Log in to look at other members' cards", "forbidden": True}), 403
+    if username not in accounts.usernames():
+        return jsonify({"error": f"There's no account called {username}"}), 404
+    accounts.set_current(username)
+    return None
 
 
 def _matches(path: str, rule: str) -> bool:
@@ -95,6 +137,8 @@ def install(app, web_dir):
             resp = make_response(send_from_directory(web_dir, "login.html"))
             resp.status_code = 403
             return resp
+        if api and request.headers.get(VIEW_HEADER):
+            return view_as(request.headers[VIEW_HEADER].strip().lower(), request.method, path)
         return None
 
     @app.teardown_request
@@ -130,6 +174,16 @@ def install(app, web_dir):
         return jsonify({"accounts": accounts.enabled(), "me": me_info(username),
                         "perms": {p: accounts.can(p) for p in accounts.PERMS} if (username or not accounts.enabled()) else {},
                         "local": security.is_local()})
+
+    @app.get("/api/collection/members")
+    def collection_members():
+        """Whose collections this person can look at: everyone's, once logged in."""
+        me = accounts.current()
+        ok = can_view_others()
+        choices = [{k: v for k, v in accounts.public(u).items() if k != "perms"}
+                   for u in accounts.usernames()] if ok else []
+        return jsonify({"accounts": accounts.enabled(), "me": me, "can_view": ok, "can_edit": can_edit_others(),
+                        "choices": choices})
 
     @app.post("/api/login")
     def login():

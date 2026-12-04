@@ -43,7 +43,7 @@ from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
 from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, logins, machine_account, pi_sync, security, sort_rules, wishlist
+from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, security, sort_rules, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.home import add_home_routes
@@ -1212,6 +1212,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_bins_routes(app, scanner, WEB)  # the /bins page
     add_history_routes(app, scanner, WEB)  # the /history page
     add_wishlist_routes(app, scanner, WEB)  # the /wishlist page and alerts
+    offers.install(app, scanner, WEB)  # trades between members (the /offers page)
     add_play_routes(app, scanner, WEB)  # the /play page (games, life counter) and the trade binder
     add_vault_routes(app, scanner, WEB)  # Commander Vault: /cards, Canadian prices, imports
     add_home_routes(app, scanner, machine, WEB)  # the Home page's summary

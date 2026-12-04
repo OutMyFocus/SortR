@@ -13,6 +13,10 @@
   const COLORS = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", M: "Multicolor", C: "Colorless", "": "Unknown" };
   const RARITIES = ["mythic", "rare", "uncommon", "common", "special", "bonus"];
   const PAGE = 120;
+  // Another member's collection (/collection?member=sam): read-only, with Ask to trade
+  const MEMBER = window.MTGMember?.member || "";
+  const readOnly = () => document.documentElement.classList.contains("viewing");
+  const askUrl = keys => "/offers?with=" + encodeURIComponent(MEMBER) + "&want=" + keys.map(encodeURIComponent).join(",");
   const PREFS_KEY = "mtg-collection-prefs";
   let data = null, shown = [], limit = PAGE, detailKey = null, toastT;
   let selecting = false, binderFirst = 0;
@@ -256,6 +260,7 @@
   const URL_KEYS = { q: "q", color: "fColor", rarity: "fRarity", set: "fSet", bin: "fBin", tag: "fTag", cond: "fCond", lang: "fLang", foil: "fFoil", proxy: "fProxy", min: "fMin", max: "fMax" };
   function syncUrl() {
     const ps = new URLSearchParams();
+    if (MEMBER) ps.set("member", MEMBER);   // looking at another member's cards (members.js)
     for (const [k, id] of Object.entries(URL_KEYS)) if ($(id).value.trim()) ps.set(k, $(id).value.trim());
     if (prefs.sort !== "value") ps.set("sort", prefs.sort);
     const qs = ps.toString();
@@ -406,7 +411,8 @@
     $("selValue").textContent = cards.length ? `${cards.length.toLocaleString()} printing${cards.length === 1 ? "" : "s"} · ${money(cards.reduce((v, c) => v + (c.value || 0), 0))}` : "";
     const all = shown.length && shown.every(c => picked.has(c.key));
     $("selAll").textContent = all ? "Unpick all" : `Pick all ${shown.length.toLocaleString()} showing`;
-    for (const id of ["selEdit", "selTrade", "selExport", "selDelete"]) $(id).disabled = !cards.length;
+    for (const id of ["selEdit", "selTrade", "selExport", "selDelete", "selAsk"]) $(id).disabled = !cards.length;
+    $("selAsk").hidden = !MEMBER;
   }
   function togglePick(el) {
     const key = el.dataset.key;
@@ -431,6 +437,7 @@
     } catch (e) { toast(e.message); }
   };
   $("selExport").onclick = () => openExport(true);
+  $("selAsk").onclick = () => { const keys = pickedCards().map(c => c.key); if (keys.length) location.href = askUrl(keys); };
   $("selDelete").onclick = async () => {
     const cards = pickedCards(), n = cards.reduce((t, c) => t + c.qty, 0);
     if (!cards.length || !confirm(`Delete ${n.toLocaleString()} card${n === 1 ? "" : "s"} (${cards.length.toLocaleString()} printing${cards.length === 1 ? "" : "s"}, ${money(cards.reduce((v, c) => v + (c.value || 0), 0))}) from the collection?\n\nA backup on the Maintenance page is the only way back.`)) return;
@@ -541,6 +548,7 @@
     $("dProxy").setAttribute("aria-pressed", !!c.proxy);
     $("dScryfall").hidden = !c.scryfall; $("dScryfall").href = c.scryfall || "#";
     $("dLookup").href = "/cards?card=" + encodeURIComponent(c.name);
+    $("dAsk").hidden = !MEMBER; if (MEMBER) $("dAsk").href = askUrl([c.key]);
     $("dTrade").setAttribute("aria-pressed", tradeKeys.has(tradeKey(c)));
     renderCopyDetails(c);
   }
@@ -847,7 +855,7 @@
     else if (e.key === "l" || e.key === "L") setView("list");
     else if (e.key === "b" || e.key === "B") setView("binder");
     else if ((e.key === "s" || e.key === "S") && data) setSelecting(!selecting);
-    else if (e.key === "n" || e.key === "N") { e.preventDefault(); openAdd(); }
+    else if ((e.key === "n" || e.key === "N") && !readOnly()) { e.preventDefault(); openAdd(); }
     else if ((e.key === "e" || e.key === "E") && data) openExport();
   });
 
@@ -868,7 +876,7 @@
     if (changed) { fillFilters(); applyFilters(); }   // (fillFilters again: a linked tag's list shows)
     else renderChips();
     if (location.hash === "#export" && data) openExport();
-    else if (location.hash === "#add") openAdd();
+    else if (location.hash === "#add" && !readOnly()) openAdd();
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
     syncUrl();   // drops any filter that didn't match (a set no longer in the collection)
   });

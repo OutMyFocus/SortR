@@ -11,6 +11,7 @@
     collection: '<rect x="7" y="3.5" width="12" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 7v11.5A2.5 2.5 0 0 0 7.5 21H15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     decks: '<rect x="9" y="4" width="10" height="14" rx="1.8" transform="rotate(12 14 11)" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="5" y="5" width="10" height="14" rx="1.8" transform="rotate(-8 10 12)" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     wishlist: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
+    offers: '<path d="M5 9h13l-3.5-3.5M19 15H6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
     history: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     bins: '<path d="M3.5 9h17l-1.5 10.5h-14L3.5 9ZM8 9V5.5h8V9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 12v4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     calibrate: '<path d="M5 7h8m4 0h2M5 12h3m4 0h7M5 17h10m4 0h0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/>',
@@ -40,6 +41,7 @@
     { key: "scan", href: "/scan", label: "Scanner", desc: "Scan cards with the camera or photos" },
     { key: "collection", href: "/collection", label: "Collection", desc: "Every card you've saved, stats and exports" },
     { key: "sets", href: "/sets", label: "Sets", desc: "How complete each set is, and spares to trade" },
+    { key: "offers", href: "/offers", label: "Trades", desc: "Look at members' cards and trade with them" },
     { key: "wishlist", href: "/wishlist", label: "Wishlist", desc: "Cards you want, and your trade binder" },
     { key: "news", href: "/news", label: "News", desc: "New sets, previews and ban announcements" },
     { key: "cards", href: "/cards", label: "Card lookup", desc: "Any Commander card, with Canadian prices" },
@@ -56,7 +58,7 @@
   ];
   const LINKS = ["home", "scan"];
   const GROUPS = [
-    { key: "g-cards", label: "Cards", icon: "collection", pages: ["collection", "sets", "wishlist", "news", "cards", "history"] },
+    { key: "g-cards", label: "Cards", icon: "collection", pages: ["collection", "offers", "sets", "wishlist", "news", "cards", "history"] },
     { key: "g-decks", label: "Decks", icon: "decks", pages: ["decks", "play"] },
     { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "calibrate", "health", "bins", "lights"] },
     { key: "g-system", label: "Settings", icon: "settings", pages: ["settings", "maintenance"] },

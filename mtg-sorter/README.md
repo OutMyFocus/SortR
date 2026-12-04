@@ -335,6 +335,19 @@ which the app uses by itself if `users.json` gets damaged. If neither can be rea
 say "users.json is damaged, so nobody can log in" and only the Pi or server itself gets in:
 put back `users.json` from a backup, or delete it to turn accounts off.
 
+### Trading between members
+
+Every member can look at every other member's collection: **Whose cards** at the top of the
+Collection page (read-only for members; the owner can change any member's cards from there).
+Tap one of their cards and **Ask to trade for this**, or **Select** a few and **Ask to trade**,
+or start on the **Trades** page: pick their cards you want and your cards you'd give, add a
+note and send the offer. They **Accept**, **Decline** or **Counter** it (a counter is a new
+offer back, with the cards already picked); you can cancel yours while it waits. When an
+offer is accepted the cards move between the two collections, with their condition, language
+and tags (not the price paid), and cards that are gone come off the trade binder. If either
+side no longer has a card, nothing is traded. Offers are kept in `data/trade_offers.json`.
+Viewers (no Edit permission) can look but not trade.
+
 ## Commander Vault is part of the app now
 
 Everything Commander Vault did lives here: collection sources, decks with the deck builder,
