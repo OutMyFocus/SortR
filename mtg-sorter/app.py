@@ -43,7 +43,7 @@ from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
 from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, security, sort_rules, wishlist
+from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, sort_rules, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.home import add_home_routes
@@ -1196,6 +1196,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     machine_account.listeners[:] = [lambda user: setattr(scanner, "account", user)]
     scanner.account = machine_account.picked() or scanner.account
     pi_sync.install(app)  # the Pi follows the server: its cards copied there, its pages sent there
+    prefs.install(app, WEB)  # each account's settings, the same on every device
     assets.install(app, WEB)  # versioned script and style links, so caches never mix old and new
     logins.install(app, WEB)  # user accounts, once they're on: logging in, and who may do what
     security.install(app, WEB)  # the optional PIN lock, checked before every page (without accounts)

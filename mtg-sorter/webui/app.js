@@ -66,7 +66,7 @@
     if (ev.reason?.fromApi) { ev.preventDefault(); toast(ev.reason.message); }
   });
 
-  // ---------- look (saved in this browser only) ----------
+  // ---------- look (saved in this browser, and to your account by prefs.js) ----------
   const LOOK_KEY = "mtg-scanner-look";
   const ACCENTS = [
     ["Aether", "#7c5cff"], ["Ember", "#e8772e"], ["Plains", "#d6a93c"], ["Island", "#3b8eea"], ["Swamp", "#9a6bdc"],

@@ -5,7 +5,7 @@
   const PAGE = 30;
   let data = null, tag = "all", shown = PAGE, setView = "upcoming", previewSet = "";
 
-  // Articles newer than your last visit get a "New" tag (remembered in this browser).
+  // Articles newer than your last visit get a "New" tag (remembered for your account, on every device).
   const VISIT = "mtg-news-last-visit";
   let lastVisit = 0;
   try { lastVisit = Number(localStorage.getItem(VISIT)) || 0; } catch (e) {}
