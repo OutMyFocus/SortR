@@ -83,7 +83,7 @@ class SortRun:
 
     def start(self, speed=None, max_cards=None, rules=None) -> dict:
         """`rules`: Bins page rules sent with the start (from the server); else the saved ones."""
-        rules = sort_rules.clean(rules) if isinstance(rules, dict) else sort_rules.load()
+        rules = sort_rules.clean(rules) if isinstance(rules, dict) else sort_rules.machine_rules()
         # Decks, wishlist and copies owned, from here unless the server sent them along.
         try:
             collection = self.scanner.collection()
@@ -136,7 +136,7 @@ class SortRun:
         with self.lock:
             s = dict(self.state)
             cards = s["cards"]
-        rules = self.rules or sort_rules.load()
+        rules = self.rules or sort_rules.machine_rules()
         names = rules["names"]
         tally = {}
         for c in cards:
@@ -570,7 +570,7 @@ class SortRun:
         """Asked by sort_one once the card is on the stop teeth: wait for the scanner to
         recognize it, save it, and say which bin it goes in. Fills in `card` for the table.
         An unread card waits on the bed for a decision (see the top of this file)."""
-        rules = self.rules or sort_rules.load()
+        rules = self.rules or sort_rules.machine_rules()
         fallback = self.unread_tray(rules)
         while True:
             track = self._look(card)
@@ -698,7 +698,7 @@ def add_sort_run_routes(app, watcher, scanner, machine):
             # (machine_account.py) written in: the Pi has its own. The Pi is told that
             # account too, so the cards it saves are filed under it here.
             who = machine_account.for_machine(accounts.current())
-            rules = sort_rules.resolve(sort_rules.load(), accounts.collection_csv(who))
+            rules = sort_rules.resolve(sort_rules.machine_rules(), accounts.collection_csv(who))
             return answer(lambda: machine.sort_start({**body, "rules": rules,
                                                       "account": machine_account.header_value()}))
         if "account" in body:   # started from the server: whose account its cards are for

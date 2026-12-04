@@ -5,6 +5,7 @@
   const money = v => v == null ? "No price" : "$" + v.toFixed(2);
   // Bin names come from the Bins page (state.bin_names); these are the defaults until it answers.
   let BIN_NAMES = { 0: "Unknown", 1: "Bulk", 2: "$1–10", 3: "$10+" };
+  let BIN_WORD = "Bin";
   let state = null, shownId = null, toastT;
   // This page's own scanner, once its device becomes a camera: a token the page made up,
   // which names that scanner in every request (and the name typed as "who's scanning").
@@ -217,6 +218,7 @@
     const prevStatus = state?.status;
     state = s;
     if (s.bin_names) BIN_NAMES = s.bin_names;
+    BIN_WORD = s.piles ? "Pile" : "Bin";   // your own piles for hand scans (the Bins page), or the sorter's bins
     $("meta").classList.remove("down");
     $("metaText").textContent = `${s.db_count.toLocaleString()} cards` + (s.learned ? ` + ${s.learned.toLocaleString()} learned` : "") + ` · ${s.prices}`;
     const others = (s.scanners || []).map(o => o.owner || o.name);
@@ -265,7 +267,8 @@
       $("cardPrice").innerHTML = esc(money(c.price)) + (s.proxy ? '<span class="proxy-tag" title="Saved as a proxy: not counted in your collection\'s value">PROXY</span>' : "");
       $("cardSource").textContent = c.price_source ? c.price_source : "";
       window.Montreal?.show($("cardMontreal"), c);  // today's prices at Face to Face Games and other Montreal stores
-      const b = $("cardBin"); b.textContent = `Bin ${c.bin} · ${c.bin_label}`; b.className = "bin bin-" + c.bin;
+      const b = $("cardBin"); b.textContent = `${BIN_WORD} ${c.bin} · ${c.bin_label}`; b.className = "bin bin-" + c.bin;
+      b.href = BIN_WORD === "Pile" ? "/bins#piles" : "/bins";
       const m = $("cardMatch"); m.className = "match opt-match " + (c.match || "good");
       const why = lookingFor(c);
       $("cardWanted").hidden = !why; $("cardWanted").textContent = why;
@@ -356,10 +359,10 @@
     const b = $("alertBanner");
     const what = hit === wish ? `${lookingFor(hit)}!` : "Valuable card!";
     b.className = "alert-banner" + (hit === wish ? " wish" : "");
-    b.innerHTML = `<img src="${esc(hit.image.replace("version=normal", "version=small"))}" alt=""><span>${esc(what)} ${esc(hit.name)}<small>${money(hit.price)} · ${esc(hit.set)} · bin ${hit.bin}</small></span>`;
+    b.innerHTML = `<img src="${esc(hit.image.replace("version=normal", "version=small"))}" alt=""><span>${esc(what)} ${esc(hit.name)}<small>${money(hit.price)} · ${esc(hit.set)} · ${BIN_WORD.toLowerCase()} ${hit.bin}</small></span>`;
     b.hidden = true; void b.offsetWidth; b.hidden = false;
     clearTimeout(bannerT); bannerT = setTimeout(() => b.hidden = true, 5000);
-    speak(`${what} ${hit.name}, ${money(hit.price)}, bin ${hit.bin}`);
+    speak(`${what} ${hit.name}, ${money(hit.price)}, ${BIN_WORD.toLowerCase()} ${hit.bin}`);
     if (a.sound) window.mtgChime?.(hit === wish ? "wish" : "big");
   }
   $("alertBanner").onclick = () => $("alertBanner").hidden = true;
@@ -1313,7 +1316,7 @@
         <img src="${esc(p.card.image)}" alt="${esc(p.card.name)}" loading="lazy">
         <div class="name">${esc(p.card.name)}</div>
         <div class="sub">${esc(p.card.set)} #${esc(p.card.number)}${p.card.match === "fair" ? " · check the set" : ""}</div>
-        <div class="row"><b>${money(p.card.price)}</b><span class="pill bin-${p.card.bin}">Bin ${p.card.bin}</span></div>
+        <div class="row"><b>${money(p.card.price)}</b><span class="pill bin-${p.card.bin}">${BIN_WORD} ${p.card.bin}</span></div>
         <div class="row"><label><input type="checkbox" data-foil="${i}" ${p.foil ? "checked" : ""} ${p.added ? "disabled" : ""}> Foil</label>
           <button class="btn ${p.added ? "saved" : ""}" data-add="${i}" ${p.added ? "disabled" : ""}>${p.added ? "Added ✓" : "Add"}</button></div>
       </div>` : `<div class="panel photo">

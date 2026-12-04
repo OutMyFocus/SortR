@@ -26,10 +26,10 @@ GET_NEEDS = [
 # Pressing these needs a permission. Ones that only look (export, check, preview) need none.
 POST_NEEDS = {
     "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/combos", "/api/decks/ideas/build", "/api/bins/preview",
-         "/api/bins/wanted/list",
+         "/api/bins/wanted/list", "/api/piles/preview",
          "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs"],
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
-             "/api/correct", "/api/undo", "/api/wrong", "/api/photos", "/api/settings"],
+             "/api/correct", "/api/undo", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
              "/api/decks/save", "/api/decks/delete",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",

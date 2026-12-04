@@ -57,8 +57,85 @@ FILE_NAME = "sort_rules.json"
 _cache: dict = {"path": None, "mtime": None, "rules": None}
 
 
-def rules_file() -> Path:
+# --- Whose rules ----------------------------------------------------------------------
+# The sorter has one set of bins (data/sort_rules.json). Each account can also have piles
+# of its own for the cards it scans by hand (Nic, 2026-12-04: "scanning filters for
+# members who are scanning with their phones... the same sort of filters that the bins
+# would have"): the same rules, kept next to that account's cards. Someone with piles of
+# their own sees them wherever a card's bin is shown; everyone else, the machine itself
+# and a sort run go by the sorter's bins.
+OWN_NAME = "scan_piles.json"
+MACHINE = "machine"
+
+
+def machine_file() -> Path:
     return config.DATA_DIR / FILE_NAME
+
+
+def own_file(username: str | None = None) -> Path:
+    from . import accounts
+    return accounts.user_file(OWN_NAME, username)
+
+
+def whose():
+    """MACHINE, or the file with the piles this request goes by."""
+    try:
+        from flask import g, has_request_context
+        if not has_request_context():
+            return MACHINE
+        forced = g.get("rules_for")
+        if forced is not None:
+            return forced
+        auto = g.get("rules_auto")
+        if auto is None:
+            auto = MACHINE
+            from . import accounts
+            if accounts.enabled() and accounts.current():
+                path = own_file()
+                if path.exists():
+                    auto = path
+            g.rules_auto = auto
+        return auto
+    except Exception:
+        return MACHINE
+
+
+def use(which):
+    """For the rest of this request go by the sorter's bins (MACHINE) or by the logged-in
+    account's own piles ("own": also while it has none yet, to make some)."""
+    from flask import g
+    g.rules_for = MACHINE if which == MACHINE else own_file()
+
+
+class machine_bins:
+    """with machine_bins(): the sorter's bins, whoever is asking (the machine's own camera,
+    a sort run)."""
+    def __enter__(self):
+        try:
+            from flask import g, has_request_context
+            self.g = g if has_request_context() else None
+        except Exception:
+            self.g = None
+        if self.g is not None:
+            self.was = self.g.get("rules_for")
+            self.g.rules_for = MACHINE
+        return self
+
+    def __exit__(self, *exc):
+        if self.g is not None:
+            self.g.rules_for = self.was
+        return False
+
+
+def has_own() -> bool:
+    """This request goes by the account's own piles."""
+    w = whose()
+    return w != MACHINE and w.exists()
+
+
+def rules_file() -> Path:
+    w = whose()
+    return machine_file() if w == MACHINE else w
 
 
 def trays() -> dict:
@@ -397,10 +474,32 @@ def clean_wanted(data) -> dict:
 
 # --- Saved rules ----------------------------------------------------------------------
 
+_own_cache: dict[Path, tuple] = {}   # an account's piles file: (mtime, rules)
+
+
 def load() -> dict:
-    """The rules in use: data/sort_rules.json if it's there, else the config.py price bins.
+    """The rules in use: the account's own piles when this request goes by them, else
+    data/sort_rules.json if it's there, else the config.py price bins.
     Re-read only when the file changes (it's checked for every card shown)."""
     path = rules_file()
+    if path != machine_file():
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            mtime = None       # no piles of their own (yet): the sorter's bins
+        if mtime is not None:
+            hit = _own_cache.get(path)
+            if hit is None or hit[0] != mtime:
+                try:
+                    rules = clean(json.loads(path.read_text()))
+                except (OSError, ValueError):
+                    rules = None
+                if len(_own_cache) > 200:
+                    _own_cache.clear()
+                hit = _own_cache[path] = (mtime, rules)
+            if hit[1] is not None:
+                return hit[1]
+        path = machine_file()
     try:
         mtime = path.stat().st_mtime
     except OSError:
@@ -416,16 +515,23 @@ def load() -> dict:
     return _cache["rules"]
 
 
+def machine_rules() -> dict:
+    """The sorter's own bins, whoever is asking."""
+    with machine_bins():
+        return load()
+
+
 def is_custom() -> bool:
     return rules_file().exists()
 
 
 def save(data) -> dict:
     rules = clean(data)
-    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = rules_file().with_suffix(".tmp")
+    path = rules_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(rules, indent=1))
-    tmp.replace(rules_file())
+    tmp.replace(path)
     _forget()
     return rules
 
@@ -442,7 +548,14 @@ def _forget():
     """Read the rules again next time (they were saved or reset), and count them again."""
     global _counted
     _cache["rules"] = None
+    _own_cache.clear()
     _counted = None
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            g.pop("rules_auto", None)   # piles made or dropped in this very request
+    except Exception:
+        pass
 
 
 def uses(rules: dict, *fields) -> bool:

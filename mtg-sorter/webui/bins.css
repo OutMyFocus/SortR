@@ -22,6 +22,10 @@
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 .seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .82rem; padding: 4px 12px; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--tint); color: var(--text); font-weight: 650; }
+.mode-switch { display: flex; width: max-content; max-width: 100%; margin-bottom: 14px; }
+.mode-switch[hidden] { display: none; }
+.mode-switch button { font-size: .92rem; padding: 9px 16px; min-height: 40px; }
+.mode-switch button[aria-pressed="true"] { background: var(--grad, var(--accent)); color: #fff; }
 
 .conds2 { display: grid; gap: 8px; }
 .cond2 { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 46px 8px 10px; border-radius: calc(var(--radius) * .55);

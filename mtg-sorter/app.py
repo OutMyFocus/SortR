@@ -1243,11 +1243,16 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     def current() -> Scanner:
         token = request.headers.get("X-Scanner") or request.args.get("scanner") or ""
         sc = scanners.get(token)
-        if sc is not None:
-            return sc
-        if accounts.enabled() and not accounts.can("machine"):
-            return desk()
-        return scanner
+        if sc is None:
+            sc = desk() if accounts.enabled() and not accounts.can("machine") else scanner
+        # The machine's camera goes by the sorter's bins; a phone or a desk by the piles of
+        # whoever is scanning, when they made some (sort_rules.py). Settled here, before
+        # anything acts as another account.
+        if sc is scanner:
+            sort_rules.use(sort_rules.MACHINE)
+        else:
+            sort_rules.whose()
+        return sc
 
     def desk() -> Scanner:
         me = accounts.current() or ""
@@ -1343,6 +1348,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         )
         s["live"] = bool(live)
         s["bin_names"] = sort_rules.names()
+        s["piles"] = sort_rules.has_own()   # the page says "Pile 2", not "Bin 2"
         s["alerts"] = wishlist.load_alerts()
         # Cards you're looking for, marked on the page: on your wishlist ("wanted"), or still
         # missing from a saved deck or on the Bins page's wanted list ("needed"). Whoever the

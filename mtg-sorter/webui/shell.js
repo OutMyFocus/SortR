@@ -1,7 +1,8 @@
-// SortR's frame, the same on every page. On a computer: a sidebar with every page in its
-// group, and a bar along the top with the page's name, search (Ctrl K), the light/dark
-// switch and who's logged in. On a phone: the page's name at the top and a tab bar along the
-// bottom (Home, Scanner, Cards, Decks, More), the groups rising as a sheet.
+// SortR's frame, the same on every page. On a computer: a sidebar with the pages used every
+// day, the rest folded away under More and Machine, and a bar along the top with the page's
+// name, search (Ctrl K), the light/dark switch and who's logged in. On a phone: the page's
+// name at the top and a tab bar along the bottom (Home, Scanner, Collection, Decks, More),
+// More rising as a sheet with every other page.
 // Also: a dot on Maintenance when the Pi's check-up finds a problem, and the search palette
 // that jumps to any page, any card you own or an action. Load it right after the header.
 (() => {
@@ -34,8 +35,9 @@
     enter: '<path d="M19 6v5a3 3 0 0 1-3 3H6m0 0 4-4m-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
     side: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.7"/>',
   };
-  // Every page, then the few groups the menu shows them in. Home and Scanner are links of
-  // their own; the rest sit under Cards, Decks, Machine and the gear (Settings).
+  // Every page, then where the menu shows them. The pages used every day are links of their
+  // own; the rest fold away under More and Machine. The first four links are the phone's
+  // tab bar, with everything else in its More sheet.
   const PAGES = [
     { key: "home", href: "/", label: "Home", desc: "Everything at a glance" },
     { key: "scan", href: "/scan", label: "Scanner", desc: "Scan cards with the camera or photos" },
@@ -56,13 +58,13 @@
     { key: "settings", href: "/settings", label: "Settings", desc: "Accounts, alerts, PIN lock and the look" },
     { key: "maintenance", href: "/maintenance", label: "Maintenance", desc: "Health, updates, backups" },
   ];
-  const LINKS = ["home", "scan"];
+  const LINKS = ["home", "scan", "collection", "decks", "cards", "offers", "play", "settings"];
   const GROUPS = [
-    { key: "g-cards", label: "Cards", icon: "collection", pages: ["collection", "offers", "sets", "wishlist", "news", "cards", "history"] },
-    { key: "g-decks", label: "Decks", icon: "decks", pages: ["decks", "play"] },
-    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "calibrate", "health", "bins", "lights"] },
-    { key: "g-system", label: "Settings", icon: "settings", pages: ["settings", "maintenance"] },
+    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "history", "news"] },
+    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "calibrate", "health", "bins", "lights", "maintenance"] },
   ];
+  const TABS = LINKS.slice(0, 4);                       // the phone's tab bar
+  const REST = LINKS.slice(4);                          // the sheet's first block
   const LOOK_KEY = "mtg-scanner-look";
   const page = k => PAGES.find(p => p.key === k);
   const here = location.pathname.replace(/\/+$/, "") || "/";
@@ -96,7 +98,7 @@
     <button type="button" class="side-search" data-palette title="Search (${isMac ? "⌘" : "Ctrl"} K)">${icon("search")}<span>Search</span><kbd>${isMac ? "⌘" : "Ctrl"} K</kbd></button>
     <nav class="side-nav" aria-label="Pages">
       <div class="side-sec">${LINKS.map(k => link(page(k))).join("")}</div>
-      ${GROUPS.map(g => `<div class="side-sec" data-group="${g.key}"><h4>${esc(g.label)}</h4>${g.pages.map(k => link(page(k))).join("")}</div>`).join("")}
+      ${GROUPS.map(g => `<div class="side-sec side-fold" data-group="${g.key}"><button type="button" class="fold-btn" aria-expanded="false" aria-controls="fold-${g.key}">${icon(g.icon)}<span>${esc(g.label)}</span><svg class="fold-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="fold-body" id="fold-${g.key}">${g.pages.map(k => link(page(k))).join("")}</div></div>`).join("")}
     </nav>
     <div class="side-foot">
       <div class="side-who" hidden></div>
@@ -122,6 +124,24 @@
     target.focus();
   };
   document.body.prepend(skip);
+  // More and Machine fold: shut until opened, and each stays the way it was left. The one
+  // holding the page you're on is always open.
+  let folds = {};
+  try { folds = JSON.parse(localStorage.getItem("sortr-folds") || "{}") || {}; } catch (e) {}
+  function setFold(sec, open) {
+    sec.classList.toggle("open", open);
+    sec.querySelector(".fold-btn").setAttribute("aria-expanded", open);
+  }
+  for (const sec of side.querySelectorAll(".side-fold")) {
+    const g = GROUPS.find(x => x.key === sec.dataset.group);
+    setFold(sec, !!folds[g.key] || inGroup(g));
+    sec.querySelector(".fold-btn").onclick = () => {
+      const open = !sec.classList.contains("open");
+      setFold(sec, open);
+      folds[g.key] = open;
+      try { localStorage.setItem("sortr-folds", JSON.stringify(folds)); } catch (e) {}
+    };
+  }
   try { if (localStorage.getItem("sortr-side") === "mini") root.classList.add("side-mini"); } catch (e) {}
   side.querySelector("[data-collapse]").onclick = () => {
     const mini = root.classList.toggle("side-mini");
@@ -143,8 +163,10 @@
   header.append(tools);
 
   // ---------- the tab bar (a phone) ----------
-  const BAR = [...LINKS.map(k => ({ ...page(k), link: true })), GROUPS[0], GROUPS[1],
-    { key: "g-more", label: "More", icon: "more", pages: [...GROUPS[2].pages, ...GROUPS[3].pages], sections: [GROUPS[2], GROUPS[3]] }];
+  const MORE = { key: "g-more", label: "More", icon: "more",
+    get pages() { return [...REST, ...GROUPS.flatMap(g => g.pages)]; },
+    get sections() { return [{ label: "", pages: [...REST.filter(k => k !== "settings"), ...GROUPS[0].pages, "settings"] }, GROUPS[1]]; } };
+  const BAR = [...TABS.map(k => ({ ...page(k), link: true })), MORE];
   const bar = document.createElement("nav");
   bar.className = "tab-bar"; bar.setAttribute("aria-label", "Pages");
   bar.innerHTML = BAR.map(b => b.link
@@ -168,7 +190,7 @@
   }, { passive: true });
 
   // The sheet that rises from the tab bar with a group's pages.
-  const groupOf = k => GROUPS.find(g => g.key === k) || BAR.find(b => b.key === k) || { sections: [{ label: "Start", pages: LINKS }, ...GROUPS] };
+  const groupOf = k => BAR.find(b => b.key === k) || GROUPS.find(g => g.key === k) || MORE;
   const item = p => `<a href="${p.href}" data-key="${p.key}"${cur(p)}>${icon(p.key)}<span><b>${p.label}</b><small>${p.desc}</small></span></a>`;
   const sheet = document.createElement("div");
   sheet.className = "more-sheet"; sheet.hidden = true;
@@ -179,8 +201,9 @@
   let opener = null, openKey = null;
   function fill(g) {
     const secs = g.sections || [g];
-    list.innerHTML = secs.map(s => `<div class="menu-sec"><h4>${s.label}</h4>${s.pages.map(k => item(page(k))).join("")}</div>`).join("");
+    list.innerHTML = secs.map(s => `<div class="menu-sec">${s.label ? `<h4>${s.label}</h4>` : ""}${s.pages.map(k => item(page(k))).join("")}</div>`).join("");
     hideBlocked(list);
+    for (const sec of list.querySelectorAll(".menu-sec")) sec.hidden = [...sec.querySelectorAll("a")].every(a => a.hidden);
     if (window.MTGHealth) markHealth(window.MTGHealth);
   }
   function setMenu(key, btn) {
@@ -396,6 +419,8 @@
     }
     for (const b of menuBtns()) b.hidden = groupOf(b.dataset.group).pages.every(k => blocked.has(k));
     for (const s of side.querySelectorAll(".side-sec[data-group]")) s.hidden = [...s.querySelectorAll("a")].every(a => a.hidden);
+    // One page left in a group (a member's Machine has only the bins): no fold for one link.
+    for (const s of side.querySelectorAll(".side-fold")) s.classList.toggle("lone", [...s.querySelectorAll("a")].filter(a => !a.hidden).length === 1);
   }
   const healthCard = side.querySelector(".side-health");
   function markHealth(h) {
@@ -407,6 +432,9 @@
     for (const b of menuBtns()) {
       if (state && groupOf(b.dataset.group).pages.includes("maintenance")) b.dataset.state = state; else delete b.dataset.state;
     }
+    // Folded away, the Machine row carries the dot instead.
+    const foldBtn = side.querySelector('.fold-body [data-key="maintenance"]')?.closest(".side-fold")?.querySelector(".fold-btn");
+    if (foldBtn) { if (state) foldBtn.dataset.state = state; else delete foldBtn.dataset.state; }
     if (!blocked.has("maintenance")) {
       const p = h.problems || [];
       healthCard.hidden = false;
@@ -464,6 +492,19 @@
   fetch("/api/me").then(r => r.ok ? r.json() : null).then(s => {
     if (!s || !s.accounts) return;
     blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => !s.perms[perm]).map(([key]) => key));
+    if (!s.perms.machine) {
+      // No sorter to set up: the Bins page is this member's own scanning piles, kept under More.
+      const b = page("bins");
+      b.label = "Scan piles"; b.desc = "Where each card goes when you scan";
+      GROUPS[1].pages = GROUPS[1].pages.filter(k => k !== "bins");
+      GROUPS[0].pages.unshift("bins");
+      const a = side.querySelector('.fold-body a[data-key="bins"]');
+      if (a) {
+        a.title = b.label; a.querySelector("span").textContent = b.label;
+        side.querySelector('[data-group="g-extra"] .fold-body').prepend(a);
+        if (current === "bins") setFold(side.querySelector('[data-group="g-extra"]'), true);
+      }
+    }
     hideBlocked();
     window.MTGMe = s;
     if (window.MTGHealth) markHealth(window.MTGHealth);

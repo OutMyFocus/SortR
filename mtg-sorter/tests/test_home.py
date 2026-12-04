@@ -131,8 +131,12 @@ def test_every_page_can_be_added_to_a_phone_home_screen(client):
 def test_menu_is_short_and_has_every_page_once():
     js = (WEB / "shell.js").read_text()
     keys = re.findall(r'\{ key: "([a-z]+)", href:', js)
-    links = re.findall(r'const LINKS = \[(.*?)\]', js)[0]
-    groups = re.findall(r'pages: \[(.*?)\]', js)[:4]
-    placed = re.findall(r'"([a-z]+)"', links) + [k for g in groups for k in re.findall(r'"([a-z]+)"', g)]
-    assert sorted(placed) == sorted(keys)               # every page in exactly one spot
-    assert len(re.findall(r'"([a-z]+)"', links)) + len(groups) <= 6   # the header: 2 links and 4 menus
+    links = re.findall(r'"([a-z]+)"', re.findall(r'const LINKS = \[(.*?)\]', js)[0])
+    groups = [re.findall(r'"([a-z]+)"', g) for g in re.findall(r'label: "[A-Za-z]+", icon: "[a-z]+", pages: \[(.*?)\]', js)]
+    assert sorted(links + [k for g in groups for k in g]) == sorted(keys)   # every page in exactly one spot
+    # The sidebar: at most 8 links of their own and 2 groups that fold away.
+    assert len(links) <= 8 and len(groups) == 2
+    # The phone's tab bar: the first four links, then More with everything else.
+    assert links[:4] == ["home", "scan", "collection", "decks"]
+    assert "const TABS = LINKS.slice(0, 4)" in js
+
