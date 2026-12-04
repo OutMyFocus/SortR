@@ -32,7 +32,7 @@
   .wish-add .toolbar > .search { flex: 1 1 100%; }
   .wish-add .price-range { flex: 1 1 auto; }
 }
-.wish-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.wish-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; }
 .wish-card { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; padding: 10px; border-radius: calc(var(--radius) * .7); background: var(--raised);
   border: 1px solid var(--line); }
 .wish-card.deal { border-color: var(--good); background: color-mix(in oklab, var(--good) 8%, var(--raised)); }

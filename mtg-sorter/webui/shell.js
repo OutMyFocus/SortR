@@ -152,6 +152,20 @@
     : `<button type="button" class="menu-btn" data-group="${b.key}" aria-haspopup="true" aria-expanded="false"${inGroup(b) ? ' aria-current="page"' : ""}>${icon(b.icon)}<span>${b.label}</span></button>`).join("");
   document.body.append(bar);
   root.classList.add("has-tab-bar");
+  // Scrolling down a page tucks the tab bar away so there's more to read; scrolling up, or
+  // reaching the bottom of the page, brings it back.
+  let lastY = scrollY, barTick = false;
+  addEventListener("scroll", () => {
+    if (barTick) return; barTick = true;
+    requestAnimationFrame(() => {
+      barTick = false;
+      const y = scrollY, dy = y - lastY;
+      if (Math.abs(dy) < 6) return;
+      const atEnd = innerHeight + y >= document.documentElement.scrollHeight - 4;
+      bar.classList.toggle("away", dy > 0 && y > 80 && !atEnd && sheet.hidden);
+      lastY = y;
+    });
+  }, { passive: true });
 
   // The sheet that rises from the tab bar with a group's pages.
   const groupOf = k => GROUPS.find(g => g.key === k) || BAR.find(b => b.key === k) || { sections: [{ label: "Start", pages: LINKS }, ...GROUPS] };

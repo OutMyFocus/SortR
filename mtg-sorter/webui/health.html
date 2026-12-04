@@ -24,7 +24,7 @@
     .hw h2 { margin: 0; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; }
     .hw h2 .tag { margin-left: auto; }
     .sub { color: var(--muted); font-size: .88rem; margin: 0; }
-    .grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    .grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; display: inline-block; }
     .dot.ok { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
     .tag { font: 600 .74rem var(--mono); padding: 3px 8px; border-radius: 99px; background: var(--raised); color: var(--muted); white-space: nowrap; }
