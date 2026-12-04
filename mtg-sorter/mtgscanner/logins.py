@@ -27,7 +27,7 @@ GET_NEEDS = [
 POST_NEEDS = {
     "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/ideas/build", "/api/bins/preview",
          "/api/bins/wanted/list",
-         "/api/history/export", "/api/password", "/api/logout/everywhere"],
+         "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs"],
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
              "/api/correct", "/api/undo", "/api/wrong", "/api/photos", "/api/settings"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
