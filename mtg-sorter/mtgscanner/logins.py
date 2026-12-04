@@ -14,7 +14,7 @@ from . import accounts, config, security, system
 from .remote_machine import server_allowed
 
 OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico",
-              "/lock", "/api/lock", "/join", "/api/join"}
+              "/lock", "/api/lock", "/join", "/api/join", "/kindle/login"}
 
 # Looking at these needs a permission (path, or path prefix ending in /).
 GET_NEEDS = [
@@ -34,7 +34,7 @@ POST_NEEDS = {
              "/api/decks/save", "/api/decks/delete",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
              "/api/history/delete", "/api/vault/import", "/api/offers/"],
-    "machine": ["/api/machine/", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
+    "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
     "admin": ["/api/system/", "/api/accounts", "/api/vault/run", "/api/lock/"],
 }
 
@@ -128,7 +128,9 @@ def install(app, web_dir):
         if username is None:
             if api:
                 return jsonify({"error": "Log in first", "login": True, "locked": True}), 401
-            return redirect("/login?next=" + quote(request.full_path.rstrip("?"), safe="/"))
+            # the Kindle page has its own login form that needs no scripts (kindle.py)
+            page = "/kindle/login" if path.startswith("/kindle") else "/login"
+            return redirect(page + "?next=" + quote(request.full_path.rstrip("?"), safe="/"))
         perm = needed(request.method, path)
         if perm and not accounts.can(perm):
             msg = f"Your account can't do that (it needs the {perm} permission; ask {_admin_name()})"
