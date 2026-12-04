@@ -547,6 +547,33 @@ def delete_many(path: Path, seen: dict[str, int]) -> tuple[int, dict[str, int]]:
     return len(have), {}
 
 
+def take_copies(rows: list[dict], want: dict[str, int]) -> tuple[list[dict], list[dict], dict[str, int]]:
+    """Take copies out of these rows: want maps a key to how many. Returns (the rows left,
+    the rows taken, {key: how many there are} for keys with too few, in which case nothing
+    is taken). A row with more copies than needed is split in two."""
+    need = {split_key(k): (k, int(n)) for k, n in want.items() if int(n) > 0}
+    have: dict[tuple, int] = {}
+    for r in rows:
+        if (k := _same(r)) in need:
+            have[k] = have.get(k, 0) + qty(r)
+    short = {key: have.get(k, 0) for k, (key, n) in need.items() if have.get(k, 0) < n}
+    if short:
+        return rows, [], short
+    left, taken = [], []
+    togo = {k: n for k, (_, n) in need.items()}
+    for r in rows:
+        k = _same(r)
+        if togo.get(k, 0) <= 0:
+            left.append(r)
+            continue
+        n = min(qty(r), togo[k])
+        togo[k] -= n
+        taken.append(dict(r, Quantity=str(n)))
+        if qty(r) > n:
+            left.append(dict(r, Quantity=str(qty(r) - n)))
+    return left, taken, {}
+
+
 def set_details(path: Path, keys: list[str], condition: str | None = None, language: str | None = None,
                 paid: float | None | bool = False, tags: list[str] | None = None,
                 add_tag: str = "", remove_tag: str = "", proxy: bool | None = None) -> int:

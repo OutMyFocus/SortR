@@ -335,3 +335,19 @@ label.paid input { width: 6.5em; border: 1px solid var(--line); background: var(
   .copy-details, .bulk-body { grid-template-columns: 1fr; gap: 6px; }
   .copy-details .cd-label, .bulk-body .cd-label { margin-top: 6px; }
 }
+
+/* "Whose cards": an admin looking at another member's collection, read-only (members.js) */
+.member-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px var(--pad); margin-bottom: 14px; }
+.member-bar[hidden] { display: none; }
+.member-pick { display: flex; align-items: center; gap: 10px; }
+.member-pick select { min-width: 200px; border: 1px solid var(--line); background: var(--raised); color: var(--text); border-radius: calc(var(--radius) * .6); font: inherit; padding: 8px 10px; }
+.member-bar a { color: var(--accent, inherit); }
+html.viewing #selEdit, html.viewing #selTrade, html.viewing #selDelete, html.viewing #addBtn, html.viewing #refreshBtn, html.viewing .sources-panel,
+html.viewing .stepper .icon-btn, html.viewing #dFoil, html.viewing #dProxy, html.viewing #dPrintings,
+html.viewing #dTrade, html.viewing #dDelete, html.viewing #dTagInput, html.viewing .hint.center { display: none; }
+html.viewing .copy-details { pointer-events: none; }
+html.viewing .member-bar { border-color: var(--accent, currentColor); }
+@media (max-width: 720px) {
+  .member-pick { flex: 1 1 100%; }
+  .member-pick select { flex: 1 1 auto; min-width: 0; }
+}

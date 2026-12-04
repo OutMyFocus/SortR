@@ -55,6 +55,12 @@
   <script src="/static/shell.js"></script>
 
   <main class="coll">
+    <!-- an admin looking at another member's cards (members.js) -->
+    <section class="member-bar panel" id="memberBar" hidden>
+      <label class="member-pick"><span class="label">Whose cards</span>
+        <select class="field" id="memberPick" aria-label="Whose collection to look at"></select></label>
+      <span class="sub" id="memberNote"></span>
+    </section>
     <!-- headline numbers -->
     <section class="tiles">
       <div class="stat panel"><span class="label">Cards</span><b id="tCards">0</b><small class="sub" id="tCardsSub"></small></div>
@@ -149,6 +155,7 @@
         <button class="btn ghost" id="selAll">Pick all showing</button>
         <button class="btn ghost" id="selEdit"><svg><use href="#i-tag" /></svg>Tag, condition…</button>
         <button class="btn ghost" id="selTrade">For trade</button>
+        <button class="btn primary" id="selAsk" hidden>Ask to trade</button>
         <button class="btn ghost" id="selExport"><svg><use href="#i-download" /></svg>Export</button>
         <button class="btn ghost danger" id="selDelete"><svg><use href="#i-trash" /></svg>Delete</button>
         <button class="btn primary" id="selDone">Done</button>
@@ -208,6 +215,7 @@
             <button class="toggle" id="dTrade" aria-pressed="false" title="Put it in your trade binder (on the Wishlist page)">For trade</button>
             <a class="btn ghost" id="dLookup" href="/cards">Card lookup</a>
             <a class="btn ghost" id="dScryfall" target="_blank" rel="noopener">Open on Scryfall</a>
+            <a class="btn primary" id="dAsk" hidden>Ask to trade for this</a>
             <button class="btn ghost danger" id="dDelete"><svg><use href="#i-trash" /></svg>Delete</button>
           </div>
           <div class="printings" id="dPrintList" hidden></div>
@@ -280,6 +288,7 @@
   </div>
 
   <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
+  <script src="/static/members.js"></script>
   <script src="/static/common.js"></script>
   <script src="/static/montreal.js"></script>
   <script src="/static/charts.js"></script>
