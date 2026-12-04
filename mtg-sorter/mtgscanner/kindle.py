@@ -268,7 +268,11 @@ def add_kindle_routes(app, machine, run):
         return resp
 
 
+NEXT_PAGES = ("/kindle", "/kindle?auto=0")
+
+
 def _safe_next(path) -> str:
-    """Only a path on this site that starts with /kindle (never another website)."""
+    """Where to go after logging in: one of the Kindle page's own addresses, never
+    whatever was asked (it could be another website)."""
     path = str(path or "")
-    return path if path.startswith("/kindle") and not path.startswith("//") else "/kindle"
+    return next((p for p in NEXT_PAGES[::-1] if path == p), "/kindle")
