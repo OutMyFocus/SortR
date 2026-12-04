@@ -134,6 +134,11 @@ The deck builder (checks, mana curve, test hands) appears below for any deck of 
         <div id="uNotes"></div>
         <div id="uSteps"></div>
       </div>
+      <div class="panel combos" id="cmb" hidden>
+        <div class="panel-head"><h3>Combos</h3><span class="sub" id="cmbSrc"></span></div>
+        <p class="sub cmb-intro">Card combinations that win the game or go on forever. The ones this deck already holds, and the ones a single card would finish: cards you own come first.</p>
+        <div id="cmbBody" aria-live="polite"></div>
+      </div>
       <div class="groups" id="bGroups"></div>
       <div class="panel" style="padding: var(--pad)">
         <div class="panel-head"><h3>Playtest: draw a test hand</h3><span class="sub" id="ptOdds"></span></div>
@@ -207,6 +212,7 @@ The deck builder (checks, mana curve, test hands) appears below for any deck of 
   <script src="/static/vault.js"></script>
   <script src="/static/builder.js"></script>
   <script src="/static/upgrades.js"></script>
+  <script src="/static/combos.js"></script>
   <script src="/static/ideas.js"></script>
 </body>
 </html>

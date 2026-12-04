@@ -18,7 +18,6 @@ from your laptop or phone.
 
 import argparse
 import contextlib
-import gzip
 import itertools
 import json
 import os
@@ -43,7 +42,7 @@ from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
 from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, sort_rules, wishlist
+from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, sort_rules, speed, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.home import add_home_routes
@@ -52,6 +51,7 @@ from mtgscanner.sets import add_sets_routes
 from mtgscanner.news import add_news_routes
 from mtgscanner.bins import add_bins_routes
 from mtgscanner.decks import add_deck_routes
+from mtgscanner.combos import add_combo_routes
 from mtgscanner.upgrades import add_upgrade_routes
 from mtgscanner.deck_ideas import add_idea_routes
 from mtgscanner.library import add_collection_routes, lookup
@@ -1173,21 +1173,7 @@ def make_lights():
 def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights | None = None) -> Flask:
     app = Flask(__name__, static_folder=None)
 
-    # Big JSON answers (the whole collection is megabytes) are sent gzipped, about 15 times
-    # smaller over the internet. Registered first, so it runs after every other hook.
-    @app.after_request
-    def gzip_big_json(response):
-        if (response.status_code != 200 or response.direct_passthrough or response.is_streamed
-                or response.mimetype != "application/json" or "Content-Encoding" in response.headers
-                or "gzip" not in request.headers.get("Accept-Encoding", "").lower()):
-            return response
-        data = response.get_data()
-        if len(data) < 64 * 1024:
-            return response
-        response.set_data(gzip.compress(data, compresslevel=6))   # also sets Content-Length
-        response.headers["Content-Encoding"] = "gzip"
-        response.vary.add("Accept-Encoding")
-        return response
+    speed.install(app)  # gzip, "same as before" answers and long-lived scripts; first, so it runs last
 
     # On the server, MTG_MACHINE_URL points at the sorter's Pi, which does the moving.
     machine = machine or (RemoteMachine(remote_url()) if remote_url() else Machine())
@@ -1211,6 +1197,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
     add_upgrade_routes(app, scanner)  # the deck builder's upgrade path (EDHREC)
+    add_combo_routes(app, scanner)  # the deck builder's combos (Commander Spellbook)
     add_idea_routes(app, scanner)  # deck ideas from your own cards
     add_bins_routes(app, scanner, WEB)  # the /bins page
     add_history_routes(app, scanner, WEB)  # the /history page
@@ -1240,7 +1227,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
 
     @app.get("/static/<path:name>")
     def static_files(name):
-        return send_from_directory(WEB, name)
+        return speed.keep_static(send_from_directory(WEB, name), WEB, name)
 
     # The machine's scanner answers every request, except ones from a page whose device is
     # the camera: those name their own scanner (see browser_camera below) in the X-Scanner

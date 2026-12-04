@@ -54,6 +54,10 @@
 .list.stores th { text-align: left; font-size: .72rem; color: var(--muted); font-weight: 600; padding: 6px 10px; }
 .list .num { text-align: right; }
 .facts-line { margin: 10px 0 0; }
+.rulings { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rulings li { padding: 9px 12px; border: 1px solid var(--line); border-radius: calc(var(--radius) * .5); background: var(--raised); }
+.rulings p { margin: 0 0 4px; line-height: 1.45; }
+.rulings small { color: var(--muted); font-size: .78rem; }
 .add-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .add-row select { border: 1px solid var(--line); background: var(--raised); color: var(--text); border-radius: calc(var(--radius) * .6); padding: 8px 10px; font: inherit; }
 

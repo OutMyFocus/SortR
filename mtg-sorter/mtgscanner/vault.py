@@ -499,6 +499,36 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
                   "set_name": js.get("set_name", "")} for js in (page or {}).get("data", [])]
         return jsonify({"cards": cards})
 
+    # Official rulings change a few times a year at most: each card's are kept for a day.
+    rulings_kept: dict[str, tuple[float, list]] = {}
+
+    @app.get("/api/cards/rulings")
+    def card_rulings():
+        """The official rulings for a card, newest first, from Scryfall (Card lookup's Rulings)."""
+        name = str(request.args.get("name", "")).strip()[:150]
+        live = getattr(scanner, "live", None)
+        if not name:
+            return jsonify({"rulings": []})
+        kept = rulings_kept.get(name.lower())
+        if kept and time.time() - kept[0] < 24 * 3600:
+            return jsonify({"rulings": kept[1]})
+        if live is None:
+            return jsonify({"error": "Rulings need the internet (the app is offline)"}), 400
+        card = live._get(f"{API}/cards/named?exact={quote(name)}", missing={})
+        if card is None:
+            return jsonify({"error": "Couldn't reach Scryfall just now"}), 502
+        page = live._get(f"{API}/cards/{quote(str(card['id']))}/rulings") if card.get("id") else {}
+        if page is None:
+            return jsonify({"error": "Couldn't reach Scryfall just now"}), 502
+        rulings = [{"date": str(r.get("published_at") or ""), "text": str(r.get("comment") or ""),
+                    "by": "Wizards of the Coast" if r.get("source") == "wotc" else "Scryfall"}
+                   for r in page.get("data", []) if r.get("comment")]
+        rulings.sort(key=lambda r: r["date"], reverse=True)
+        if len(rulings_kept) > 500:
+            rulings_kept.clear()
+        rulings_kept[name.lower()] = (time.time(), rulings)
+        return jsonify({"rulings": rulings})
+
     @app.get("/guides/<name>")
     def guide(name):
         resp = send_from_directory(accounts.user_file("guides"), name)

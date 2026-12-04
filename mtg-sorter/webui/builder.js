@@ -45,6 +45,7 @@
     $("bNote").textContent = S.cards ? "" : "Checks, the curve and card types need the card database. It downloads once, then stays in this browser.";
     groups(ch.bad); curve(); renderPt();
     window.UPGRADES?.render(deck);
+    window.COMBOS?.render(deck);
   }
 
   function groups(bad) {
@@ -108,6 +109,7 @@
 
   // For the upgrade path (upgrades.js): make swaps, each [card to cut, card to add].
   window.BUILDER = {
+    add(name) { read(); add(name); },   // for the combos panel (combos.js)
     apply(pairs, msg) {
       read();
       const ops = [];

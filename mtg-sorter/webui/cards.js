@@ -169,6 +169,7 @@
       <p class="facts-line">${h ? `<b>You own ${h}</b>` : "You don't own this"}${V.trend(c.n) ? " · this week " + V.trend(c.n) : ""}${ds ? ` · In ${[...ds].map(x => `<span class="badge">${esc(x)}</span>`).join(" ")}` : ""}</p>
       ${copies.length ? `<h4>Your copies</h4><div class="minis">${copies.map(x => `<span class="mini">${x.qty}x ${esc(x.set)} ${esc(x.number)}${x.foil ? " foil" : ""} · ${cad(x.price)}${x.bin != null && x.sorted_into ? " · bin " + esc(x.sorted_into) : ""}</span>`).join("")}</div>` : ""}
       <h4>Printings</h4><div class="minis" id="kPrints"><button class="mini" id="kPrintsBtn">Show every printing</button></div>
+      <h4>Rulings</h4><div id="kRules"><button class="mini" id="kRulesBtn">Show the official rulings</button></div>
       ${fit.length ? `<h4>Fits these decks</h4><div class="minis">${fit.map(d => `<button class="mini" data-addto="${esc(d.id)}">+ Add to ${esc(d.name)}</button>`).join("")}</div>` : ""}
       <h4>Jobs</h4><div class="minis">${V.ROLES.filter(([, , f]) => f(c)).map(([key, label]) => `<button class="mini" data-role-go="${key}">${label}</button>`).join("") || '<span class="sub">No common job found in its text.</span>'}</div>
       <h4>Similar cards</h4><div class="minis">${similar(c).map(x => `<button class="mini" data-card="${esc(x.n)}">${esc(x.n)} <span class="sub">${V.money(V.priceInfo(x.n))}</span></button>`).join("") || '<span class="sub">None close enough.</span>'}</div>
@@ -180,6 +181,15 @@
     for (const b of document.querySelectorAll(".result")) b.setAttribute("aria-current", b.dataset.card === c.n);
     if ($("kAddBtn")) $("kAddBtn").onclick = () => addToDeck($("kAddDeck").value, c.n);
     $("kWishBtn").onclick = () => api("/api/wishlist/add", { name: c.n, target: $("kWishMax").value }).then(() => toast(`Added ${c.n} to your wishlist`), e => toast(e.message));
+    $("kRulesBtn").onclick = async () => {
+      $("kRules").innerHTML = '<span class="sub">Asking Scryfall…</span>';
+      const out = await api("/api/cards/rulings?name=" + encodeURIComponent(c.n)).catch(e => ({ error: e.message || "Couldn't reach Scryfall" }));
+      if (k.sel !== c.n || !$("kRules")) return;   // another card was opened meanwhile
+      const day = d => { const t = new Date(d + "T12:00:00"); return isNaN(t) ? esc(d) : t.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }); };
+      $("kRules").innerHTML = out.error ? `<span class="sub">${esc(out.error)}</span>`
+        : out.rulings.length ? `<ul class="rulings">${out.rulings.map(r => `<li><p>${V.mana(r.text)}</p><small>${day(r.date)} · ${esc(r.by)}</small></li>`).join("")}</ul>`
+          : '<span class="sub">No rulings for this card: it works the way it reads.</span>';
+    };
     $("kPrintsBtn").onclick = async () => {
       $("kPrints").innerHTML = '<span class="sub">Asking Scryfall…</span>';
       const list = await api("/api/printings?name=" + encodeURIComponent(c.n)).catch(() => []);

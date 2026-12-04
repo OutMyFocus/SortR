@@ -150,3 +150,17 @@ def test_routes(db):  # noqa: F811
     assert client.post("/api/decks/ideas/build", json={}).status_code == 400
     built = client.post("/api/decks/ideas/build", json={"commander": "Krenko Test", "fill": "empty"}).get_json()
     assert built["commander"] == "Krenko Test" and "1 Goblin 0" in built["text"]
+
+
+def test_ideas_are_worked_out_once_until_the_cards_change(db, monkeypatch):  # noqa: F811
+    client = create_app(Scanner(db, None, source=None)).test_client()
+    rows = [KRENKO, *GOBLINS, *RAMP]
+    config.COLLECTION_CSV.write_text("Name,Quantity\n" + "\n".join(f"{r['n']},1" for r in rows) + "\n")
+    real, calls = deck_ideas.ideas, []
+    monkeypatch.setattr(deck_ideas, "ideas", lambda *a, **k: calls.append(k) or real(*a, **k))
+    first = client.get("/api/decks/ideas?owned=1").get_json()
+    assert client.get("/api/decks/ideas?owned=1").get_json() == first and len(calls) == 1
+    client.get("/api/decks/ideas?owned=1&colors=R")                      # another question
+    assert len(calls) == 2
+    config.COLLECTION_CSV.write_text("Name,Quantity\n" + "\n".join(f"{r['n']},1" for r in rows[:-1]) + "\n")
+    assert client.get("/api/decks/ideas?owned=1").get_json()["cards"] == len(rows) - 1 and len(calls) == 3

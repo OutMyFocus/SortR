@@ -607,7 +607,7 @@ def test_big_json_is_gzipped_and_streams_are_left_alone(client):
     assert zipped.headers["Content-Encoding"] == "gzip" and "Accept-Encoding" in zipped.headers["Vary"]
     assert int(zipped.headers["Content-Length"]) == len(zipped.data) < len(plain.data)
     assert json.loads(gzip.decompress(zipped.data))["summary"]["cards"] == 300
-    small = client.get("/api/history", headers={"Accept-Encoding": "gzip"})
+    small = client.get("/api/me", headers={"Accept-Encoding": "gzip"})
     assert "Content-Encoding" not in small.headers                # small answers aren't worth it
     res = client.get("/test-stream", headers={"Accept-Encoding": "gzip"})
     assert "Content-Encoding" not in res.headers and res.get_data(as_text=True) == big

@@ -459,12 +459,29 @@ def add_idea_routes(app, scanner):
             rows = read_rows(accounts.collection_csv())
         return owned_counts(rows)
 
+    # Working out the ideas takes most of a second on a big collection, and the Decks page
+    # asks every time it opens. The answer only changes when the cards, the decks or the
+    # card list do, so the last few are kept.
+    remembered: dict[tuple, dict] = {}
+    remember_lock = threading.Lock()
+
     @app.get("/api/decks/ideas")
     def decks_ideas():
         a = request.args
         used = in_other_decks() if a.get("spare") == "1" else None
-        return jsonify(ideas(counts(), style=str(a.get("style", ""))[:20], colors=str(a.get("colors", ""))[:5].upper(),
-                             owned_only=a.get("owned") == "1", used=used))
+        have = counts()
+        style, colors, owned = str(a.get("style", ""))[:20], str(a.get("colors", ""))[:5].upper(), a.get("owned") == "1"
+        key = (id(card_facts._load()), hash(frozenset(have.items())), hash(frozenset(used.items())) if used is not None else None,
+               style, colors, owned)
+        with remember_lock:
+            out = remembered.get(key)
+        if out is None:
+            out = ideas(have, style=style, colors=colors, owned_only=owned, used=used)
+            with remember_lock:
+                if len(remembered) >= 24:
+                    remembered.clear()
+                remembered[key] = out
+        return jsonify(out)
 
     @app.post("/api/decks/ideas/build")
     def decks_ideas_build():
