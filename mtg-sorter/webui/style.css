@@ -785,6 +785,12 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
   padding: 8px 16px 8px 12px; border-radius: 999px; background: color-mix(in oklab, var(--bad) 92%, #000); color: #fff; font-size: .85rem; font-weight: 600;
   box-shadow: 0 10px 30px -8px rgba(0, 0, 0, .5); animation: pop-in .25s var(--ease); max-width: calc(100vw - 24px); }
 .net-bar i { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: blink .8s infinite alternate; flex: none; }
+/* a new version was installed while this page was open */
+.fresh-bar { position: fixed; z-index: 69; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px;
+  max-width: calc(100vw - 20px); padding: 8px 8px 8px 16px; border-radius: 999px; background: var(--panel-solid); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop);
+  font-size: .88rem; font-weight: 600; white-space: nowrap; }
+.fresh-bar button { border: 0; border-radius: 999px; padding: 7px 14px; background: var(--grad); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+@media (max-width: 700px) { .fresh-bar { top: auto; bottom: calc(96px + env(safe-area-inset-bottom)); } }
 
 /* a phone: no sidebar, the tab bar along the bottom */
 @media (max-width: 700px) {

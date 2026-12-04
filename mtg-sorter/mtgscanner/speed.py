@@ -98,6 +98,11 @@ def _gzip(resp):
 def install(app):
     """Call this before anything else adds an after_request hook: Flask runs them last
     registered first, so this one sees each answer in its final form."""
+    from . import system
+
     @app.after_request
     def fast_answers(resp):
+        if request.path.startswith("/api/"):
+            # Which version answered: an open page compares it with the one it loaded from.
+            resp.headers["X-SortR-Version"] = system.APP_VERSION
         return _gzip(_same_as_before(resp))

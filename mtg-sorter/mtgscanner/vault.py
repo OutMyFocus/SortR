@@ -23,7 +23,7 @@ from pathlib import Path
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, wishlist
+from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, system, wishlist
 from .collection import COLLECTION_LOCK, append_rows, ensure_columns
 from .library import condition_code, language_code, read_rows, write_rows
 from .live import API, card_from_scryfall
@@ -33,6 +33,9 @@ from .vault_prices import VaultPrices
 
 WEEK = 7 * 24 * 3600
 SCRYFALL_EVERY = 12 * 3600    # today's Scryfall prices for the collection are fetched this often
+DAY = 24 * 3600
+VALUABLE_FROM = 5.0           # CAD: printings worth this or more have their store price looked up every day
+VALUABLE_MOST = 250           # at most this many a day, the most valuable first
 SCANNED = "Scanned with the sorter"
 
 
@@ -313,7 +316,8 @@ def import_vault(scanner, data: dict) -> dict:
 
 class Weekly:
     """Runs the price check and the card database update in the background: once a week
-    on its own, or now when asked. One job at a time."""
+    on its own, or now when asked. Between the weekly checks, the most valuable printings
+    get their store price looked up again every day. One job at a time."""
 
     def __init__(self, scanner, offline: bool = False):
         self.scanner, self.offline = scanner, offline
@@ -335,7 +339,48 @@ class Weekly:
                        "imported": bool(prices.get("imported"))},
             "carddb": carddb.info(),
             "last": st,
+            "auto": self.auto(st, prices),
         }
+
+    def auto(self, st: dict | None = None, prices: dict | None = None) -> list[dict]:
+        """Everything the app keeps up to date by itself, for the Settings page: what, how
+        often, and when it last did. `state` is "ok", "late" (overdue) or "off"."""
+        st = _read(status_file(), {}) if st is None else st
+        prices = ca_prices.load() if prices is None else prices
+        checked = prices.get("checked") or ""
+        daily = max((t for t in (st.get("valuable_checked_at"), checked) if t and _age(t) != float("inf")),
+                    key=lambda t: -_age(t), default="")
+        try:
+            rate = json.loads(exchange.CACHE.read_text())
+            rate_at = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(rate["fetched"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            rate_at = ""
+        built = (carddb.info() or {}).get("built") or ""
+
+        def row(key, label, every, last, limit, note=""):
+            state = "off" if self.offline else "ok" if last and _age(last) < limit else "late"
+            return {"key": key, "label": label, "every": every, "last": last, "state": state, "note": note}
+        rows = [
+            row("stores", "Store prices of every card you own", "every week", checked, WEEK + 2 * DAY),
+            row("valuable", f"Store prices of your valuable cards (${VALUABLE_FROM:.0f} and up)", "every day", daily, 2 * DAY),
+            row("scryfall", "Scryfall prices, for cards no store lists", "twice a day", st.get("scryfall_checked_at", ""), 2 * DAY),
+            row("rate", "US to Canadian dollar rate", "every day", rate_at, 3 * DAY),
+            row("carddb", "Card database: new sets, rules and bans", "every week", built, WEEK + 2 * DAY),
+        ]
+        up = system.update_status() or {}
+        if system.server_updates_itself(up):
+            rows.append({"key": "app", "label": "The app itself", "every": "checked every 5 minutes", "last": up.get("time", ""),
+                         "state": "late" if up.get("result") == "failed" else "ok", "note": up.get("message", "")})
+        elif (system.HOST_BRIDGE or system.ON_PI) and system.auto_updates_on():
+            rows.append({"key": "app", "label": "The app itself", "every": "checked every 5 minutes", "last": up.get("time", ""),
+                         "state": "ok", "note": up.get("message", "")})
+        else:
+            rows.append({"key": "app", "label": "The app itself", "every": "by hand", "last": "", "state": "off",
+                         "note": "Updates when someone presses Update on the server. It can do that by itself: "
+                                 "see Updates in deploy/UNRAID.md." if system.IN_DOCKER else "This copy doesn't update itself."})
+        rows.append({"key": "pages", "label": "Pages left open, and the phone app", "every": "after every update", "last": "",
+                     "state": "ok", "note": "They load the new version by themselves."})
+        return rows
 
     def start(self, job: str) -> bool:
         with self.lock:
@@ -348,12 +393,19 @@ class Weekly:
     def _run(self, job: str):
         try:
             if job == "carddb":
-                n = carddb.download(lambda m: setattr(self, "message", m))
+                def say(m):
+                    self.message = m
+                    system.hold_updates()
+                n = carddb.download(say)
                 self._note("carddb_built", f"{n:,} cards")
+            elif job == "valuable":
+                n = self._valuable()
+                self._note("valuable_checked", f"{n} card{'' if n == 1 else 's'}")
             else:
                 self._prices()
         except Exception as e:   # the network, a store, Scryfall: try again next time
-            self.error = f"{'Price check' if job == 'prices' else 'Card database update'} didn't finish: {e}"
+            what = {"prices": "Price check", "valuable": "The daily price check of valuable cards"}.get(job, "Card database update")
+            self.error = f"{what} didn't finish: {e}"
             self._note(f"{job}_error", str(e))
         finally:
             self.job, self.progress = None, None
@@ -371,12 +423,48 @@ class Weekly:
         def progress(done, total, what):
             self.progress = [done, total]
             self.message = f"Checking Canadian prices: {done} of {total}"
+            system.hold_updates()   # a new version waits until the check is through
         data = ca_prices.check(names, keys, progress=progress, sets=ca_prices.set_names(rows),
                                stars=self._stars(keys))
         reload_prices(self.scanner)
         failed = data.get("failed") or 0
         self._note("prices_checked", f"{len(data['prices'])} cards"
                    + (f", {failed} hit an error and kept last week's price" if failed else ""))
+
+    def _valuable(self, shop=None) -> int:
+        """The daily look at the cards that matter most: every owned printing a store had
+        at $5 or more (the 250 most valuable) is looked up again at Face to Face Games and
+        the other stores, so a card that moved is right the next day, not next week. A
+        printing no store lists just now keeps its price until the weekly check decides.
+        Returns how many prices were looked up and saved."""
+        saved = ca_prices.printings_of(ca_prices.load())
+        today = time.strftime("%Y-%m-%d")
+        keys = sorted((k for k, row in saved.items()
+                       if isinstance(row, list) and len(row) >= 4 and row[3] != today
+                       and isinstance(row[0], (int, float)) and row[0] >= VALUABLE_FROM),
+                      key=lambda k: -saved[k][0])[:VALUABLE_MOST]
+        if not keys:
+            return 0
+        rows = []
+        for _ in accounts.each_user():
+            with self.scanner.lock:
+                rows += read_rows(accounts.collection_csv())
+        sets, stars = ca_prices.set_names(rows), self._stars(keys)
+        shop = shop or ca_prices.Shop()
+        done = 0
+        for i, key in enumerate(keys, 1):
+            self.progress = [i, len(keys)]
+            self.message = f"Checking today's price of your valuable cards: {i} of {len(keys)}"
+            system.hold_updates()
+            try:
+                found = ca_prices.printing_price(shop, key, sets.get(key.split("|")[1], ""), stars.get(key))
+            except Exception:   # one odd product never stops the rest
+                continue
+            if found and found is not ca_prices.FAILED and ca_prices.remember(key, found):
+                done += 1
+        if done:
+            reload_prices(self.scanner)
+        return done
 
     def _stars(self, keys: list[str]) -> dict:
         """For each printing whose number has a ★: the finishes of the card with the same
@@ -426,6 +514,11 @@ class Weekly:
                 or prices.get("rules") != exact.RULES):
             if not _recent(st.get("prices_error_at")):
                 return "prices"
+            return None
+        # Between the weekly checks: the valuable cards, once a day.
+        if (age > DAY and _age(st.get("valuable_checked_at")) > DAY
+                and not _recent(st.get("valuable_error_at"))):
+            return "valuable"
         return None
 
     def loop(self, first_wait: float = 120):
@@ -441,7 +534,8 @@ class Weekly:
             try:
                 if time.time() - self.scryfall_at >= SCRYFALL_EVERY:
                     self.scryfall_at = time.time()
-                    self.refresh_scryfall()
+                    n = self.refresh_scryfall()
+                    self._note("scryfall_checked", f"{n} cards")
             except Exception:   # Scryfall stopped answering part way: the next round carries on
                 pass
             try:

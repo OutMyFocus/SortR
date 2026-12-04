@@ -400,6 +400,7 @@
     catch (e) { toast(e.message); }
   };
   addEventListener("beforeunload", e => { if (draft && dirty()) { e.preventDefault(); e.returnValue = ""; } });
+  window.MTGUnsaved = () => !!(draft && dirty());   // the frame never reloads a page with changes not saved
 
   // ---------- the sorter's bins, or my own piles ----------
   async function open(mode) {

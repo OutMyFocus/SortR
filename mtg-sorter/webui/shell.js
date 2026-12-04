@@ -478,6 +478,7 @@
     try {
       const r = await realFetch(...a);
       if (r.status === 502 || r.status === 503 || r.status === 504) { if (++fails >= 2) net.hidden = false; } else { fails = 0; net.hidden = true; }
+      sawVersion(r.headers.get("X-SortR-Version"));
       return r;
     } catch (e) {
       if (++fails >= 2 && !(e && e.name === "AbortError")) net.hidden = false;
@@ -486,6 +487,37 @@
   };
   addEventListener("offline", () => { net.hidden = false; });
   addEventListener("online", () => { fails = 0; net.hidden = true; });
+
+  // ---------- a new version of SortR ----------
+  // Every answer says which version of the app sent it. When that changes, this page was
+  // loaded from the one before: it loads again by itself the next time it's out of sight
+  // (another tab, the phone locked, the app in the background), so nobody is interrupted.
+  // Until then a small bar offers to do it now. A page with changes not saved yet (the Bins
+  // page says so through MTGUnsaved) is never reloaded by itself.
+  let loadedVersion = null, newVersion = false, awaySince = document.hidden ? Date.now() : 0, awayT;
+  const fresh = document.createElement("div");
+  fresh.className = "fresh-bar"; fresh.hidden = true; fresh.setAttribute("role", "status");
+  fresh.innerHTML = `<span>SortR was updated</span><button type="button">Reload</button>`;
+  fresh.querySelector("button").onclick = () => location.reload();
+  document.body.append(fresh);
+  const canReload = () => newVersion && !window.MTGUnsaved?.() && !root.classList.contains("tm-on");
+  function sawVersion(v) {
+    if (!v || newVersion) return;
+    if (loadedVersion === null) { loadedVersion = v; return; }
+    if (v === loadedVersion) return;
+    newVersion = true;
+    fresh.hidden = false;
+    if (document.hidden) awayT = setTimeout(() => { if (canReload()) location.reload(); }, 15000);
+  }
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(awayT);
+    if (document.hidden) {
+      awaySince = Date.now();
+      if (newVersion) awayT = setTimeout(() => { if (canReload()) location.reload(); }, 15000);
+    } else if (awaySince && Date.now() - awaySince > 15000 && canReload()) location.reload();
+  });
+  // A page nobody touches still asks now and then (most pages do already, for their own data).
+  if (here !== "/lock") setInterval(() => { if (!document.hidden && !newVersion) fetch("/api/me").catch(() => {}); }, 10 * 60000);
 
   // ---------- who's logged in ----------
   const NEEDS = { machine: "machine", calibrate: "machine", health: "machine", lights: "machine", maintenance: "admin" };

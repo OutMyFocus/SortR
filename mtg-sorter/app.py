@@ -42,7 +42,7 @@ from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
 from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, sort_rules, speed, wishlist
+from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.home import add_home_routes
@@ -1616,6 +1616,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         too_big = jsonify({"error": "That picture is too big"}), 413
         if (request.content_length or 0) > FRAME_MAX_BYTES:
             return too_big
+        system.hold_updates()   # scanning right now: a new version waits a few minutes
         data = request.stream.read(FRAME_MAX_BYTES + 1)
         if len(data) > FRAME_MAX_BYTES:
             return too_big

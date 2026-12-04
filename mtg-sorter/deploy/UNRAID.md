@@ -36,8 +36,29 @@ the template dropdown of Add Container.
 ### Updates
 
 Unraid's Docker tab: **Check for updates**, then **Update** next to mtg-sorter. Your data
-stays in `/mnt/user/appdata/mtg-sorter` and is never touched by an update. (The app's own
-Maintenance page says the same; it can't update itself inside Docker.)
+stays in `/mnt/user/appdata/mtg-sorter` and is never touched by an update. (The app can't
+update itself from inside Docker.)
+
+**Let the server do it by itself.** `deploy/unraid/auto-update.sh` does those two presses
+every 5 minutes: it downloads the newest image and, when it's new, runs Unraid's own update
+for the container, so the Docker tab and the container's settings stay as they are. It waits
+while someone is scanning or a price check is running, and the app's Maintenance page shows
+what it did under Updates. Switch it on once, in Unraid's terminal (the `>_` button):
+
+```bash
+mkdir -p /boot/config/plugins/mtg-sorter
+curl -fsSL https://raw.githubusercontent.com/OutMyFocus/SortR/main/mtg-sorter/deploy/unraid/auto-update.sh \
+     -o /boot/config/plugins/mtg-sorter/auto-update.sh
+bash /boot/config/plugins/mtg-sorter/auto-update.sh install
+```
+
+It lives on the flash drive, so it's still there after the server restarts. To switch it off:
+`bash /boot/config/plugins/mtg-sorter/auto-update.sh remove`. A container with another
+name: put `MTG_CONTAINER=its-name` in front of the commands.
+
+Pages that are open when an update arrives (a phone's home-screen app too) load the new
+version by themselves the next time they're out of sight, or from the small "SortR was
+updated" bar.
 
 ### If the container stops and stays stopped
 
