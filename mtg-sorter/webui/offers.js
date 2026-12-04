@@ -7,6 +7,11 @@
   const params = new URLSearchParams(location.search);
   const SHOW = 80;
   let state = null, mine = [], theirs = [], myBinder = new Set(), theirBinder = new Set();
+  // What each side is after: {wishlist: Set of names, decks: {name: [deck names]}} (/api/offers/wants)
+  const noWants = () => ({ wishlist: new Set(), decks: {} });
+  let myWants = noWants(), theirWants = noWants();
+  const nameKey = n => String(n || "").split(" // ")[0].split("/")[0].trim().toLowerCase();
+  const wantsOf = js => ({ wishlist: new Set(js.wishlist || []), decks: js.decks || {} });
   let withUser = "", counterOf = "", tab = "open";
   const get = new Map(), give = new Map();   // key -> {card, qty}
   const small = url => url ? url.replace("version=normal", "version=small") : "";
@@ -82,26 +87,31 @@
   };
 
   // ---------- making an offer ----------
-  function pickList(el, cards, cart, q, onlyBinder, binder) {
+  // show: "" all, "binder" the trade binder, "wish" on the other side's wishlist, "decks" missing
+  // from their decks, "want" either. wants is what the one getting these cards is after.
+  function pickList(el, cards, cart, q, show, binder, wants) {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    let list = cards.filter(c => (!onlyBinder || binder.has(binderId(c))) &&
-      words.every(w => `${c.name} ${c.set} ${c.set_name} ${c.number}`.toLowerCase().includes(w)));
-    list.sort((a, b) => (binder.has(binderId(b)) - binder.has(binderId(a))) || ((b.price || 0) - (a.price || 0)));
+    const wished = c => wants.wishlist.has(nameKey(c.name)), forDecks = c => wants.decks[nameKey(c.name)] || null;
+    const keep = c => !show || (show === "binder" ? binder.has(binderId(c)) : show === "wish" ? wished(c)
+      : show === "decks" ? !!forDecks(c) : wished(c) || !!forDecks(c));
+    let list = cards.filter(c => keep(c) && words.every(w => `${c.name} ${c.set} ${c.set_name} ${c.number}`.toLowerCase().includes(w)));
+    const score = c => (wished(c) || forDecks(c) ? 2 : 0) + (binder.has(binderId(c)) ? 1 : 0);
+    list.sort((a, b) => (score(b) - score(a)) || ((b.price || 0) - (a.price || 0)));
     const more = list.length - SHOW;
     list = list.slice(0, SHOW);
     el.innerHTML = list.length ? list.map(c => {
       const inCart = cart.get(c.key)?.qty || 0;
       return `<button class="pick-row${inCart ? " on" : ""}" data-key="${esc(c.key)}" title="${esc(label(c))}">
         ${c.image ? `<img src="${esc(small(c.image))}" alt="" loading="lazy">` : '<span class="noimg"></span>'}
-        <span class="pr-name"><b>${esc(c.name)}</b><small>${esc(c.set)}${c.number ? " " + esc(c.number) : ""}${esc(finish(c))}${binder.has(binderId(c)) ? ' · <i class="for-trade">for trade</i>' : ""}</small></span>
+        <span class="pr-name"><b>${esc(c.name)}</b><small>${esc(c.set)}${c.number ? " " + esc(c.number) : ""}${esc(finish(c))}${binder.has(binderId(c)) ? ' · <span class="for-trade">for trade</span>' : ""}${wished(c) ? ' · <span class="wanted">wishlist</span>' : ""}${forDecks(c) ? ` · <span class="wanted" title="${esc(forDecks(c).join(", "))}">for ${esc(forDecks(c).length === 1 ? forDecks(c)[0] : forDecks(c).length + " decks")}</span>` : ""}</small></span>
         <span class="pr-qty">${inCart ? `<b>${inCart}</b>/` : ""}${c.qty}</span>
         <span class="pr-price">${c.proxy ? "proxy" : money(c.price)}</span>
       </button>`;
     }).join("") + (more > 0 ? `<p class="sub center">${more} more: search to find them</p>` : "")
-      : `<p class="sub empty">${cards.length ? "Nothing matches" : "No cards"}</p>`;
+      : `<p class="sub empty">${!cards.length ? "No cards" : show === "wish" || show === "decks" || show === "want" ? "None of these are wanted" : "Nothing matches"}</p>`;
   }
-  const renderTheirs = () => pickList($("theirCards"), theirs, get, $("theirQ").value, $("theirTrade").checked, theirBinder);
-  const renderMine = () => pickList($("myCards"), mine, give, $("myQ").value, $("myTrade").checked, myBinder);
+  const renderTheirs = () => pickList($("theirCards"), theirs, get, $("theirQ").value, $("theirShow").value, theirBinder, myWants);
+  const renderMine = () => pickList($("myCards"), mine, give, $("myQ").value, $("myShow").value, myBinder, theirWants);
   function renderCart() {
     const chips = m => m.size ? [...m.values()].map(x => `<button class="chip" data-key="${esc(x.card.key)}" title="Take one off">${x.qty > 1 ? `${x.qty}× ` : ""}${esc(x.card.name)}${esc(finish(x.card))} <span aria-hidden="true">×</span></button>`).join("") : '<span class="sub">Nothing yet</span>';
     $("cartGet").innerHTML = chips(get); $("cartGive").innerHTML = chips(give);
@@ -121,28 +131,30 @@
   $("myCards").onclick = e => { const b = e.target.closest(".pick-row"); if (b) bump(give, mine, b.dataset.key, 1); };
   $("cartGet").onclick = e => { const b = e.target.closest(".chip"); if (b) bump(get, theirs, b.dataset.key, -1); };
   $("cartGive").onclick = e => { const b = e.target.closest(".chip"); if (b) bump(give, mine, b.dataset.key, -1); };
-  $("theirQ").oninput = renderTheirs; $("theirTrade").onchange = renderTheirs;
-  $("myQ").oninput = renderMine; $("myTrade").onchange = renderMine;
+  $("theirQ").oninput = renderTheirs; $("theirShow").onchange = renderTheirs;
+  $("myQ").oninput = renderMine; $("myShow").onchange = renderMine;
   $("clearBtn").onclick = () => { get.clear(); give.clear(); counterOf = ""; $("newTitle").textContent = "New trade"; $("note").value = ""; renderCart(); renderTheirs(); renderMine(); };
 
   async function loadTheirs() {
-    theirs = []; theirBinder = new Set(); get.clear();
+    theirs = []; theirBinder = new Set(); theirWants = noWants(); get.clear();
     $("theirTitle").textContent = withUser ? `${nameOf(withUser)}'s cards` : "Their cards";
     $("theirLink").href = withUser ? "/collection?member=" + encodeURIComponent(withUser) : "#";
     $("theirLink").hidden = !withUser;
     if (!withUser) { renderTheirs(); renderCart(); return; }
     $("theirCards").innerHTML = '<p class="sub empty">Loading…</p>';
     try {
-      const [col, bin] = await Promise.all([asMember("/api/collection", withUser), asMember("/api/trades", withUser).catch(() => ({ cards: [] }))]);
-      theirs = col.cards || [];
+      const [col, bin, wants] = await Promise.all([asMember("/api/collection", withUser), asMember("/api/trades", withUser).catch(() => ({ cards: [] })),
+        asMember("/api/offers/wants", withUser).catch(() => ({}))]);
+      theirs = col.cards || []; theirWants = wantsOf(wants);
       theirBinder = new Set((bin.cards || []).map(binderId));
     } catch (e) { toast(e.message); }
-    renderTheirs(); renderCart();
+    renderTheirs(); renderMine(); renderCart();
   }
   async function loadSides() {
     try {
-      const [col, bin] = await Promise.all([api("/api/collection"), api("/api/trades").catch(() => ({ cards: [] }))]);
-      mine = col.cards || []; myBinder = new Set((bin.cards || []).map(binderId));
+      const [col, bin, wants] = await Promise.all([api("/api/collection"), api("/api/trades").catch(() => ({ cards: [] })),
+        api("/api/offers/wants").catch(() => ({}))]);
+      mine = col.cards || []; myBinder = new Set((bin.cards || []).map(binderId)); myWants = wantsOf(wants);
     } catch (e) { toast(e.message); }
     for (const [k, x] of [...give]) { const c = mine.find(m => m.key === k); if (!c) give.delete(k); else give.set(k, { card: c, qty: Math.min(x.qty, c.qty) }); }
     renderMine(); renderCart();
@@ -189,6 +201,7 @@
     renderOffers();
     await loadSides();
     const counter = params.get("counter"), want = (params.get("with") || "").toLowerCase();
+    if (["binder", "wish", "decks", "want"].includes(params.get("show"))) { $("theirShow").value = params.get("show"); renderTheirs(); }
     if (counter) return startCounter(state.offers.find(o => o.id === counter && o.status === "open" && !o.mine));
     if (want && state.members.some(m => m.username === want)) {
       withUser = want; $("withPick").value = want;

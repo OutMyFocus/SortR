@@ -219,6 +219,14 @@ def install(app, scanner, web_dir):
             return jsonify({"error": e.message}), e.status
         return answer()
 
+    @app.get("/api/offers/wants")
+    def offers_wants():
+        """The cards someone is after, by name: their wishlist, and what their decks are still
+        short of. Yours, or a member's with X-View-Account (to offer them what they want)."""
+        from . import decks, wishlist
+        return jsonify({"user": accounts.current(), "wishlist": sorted(wishlist.wanted_names()),
+                        "decks": decks.deck_needs()})
+
     @app.get("/offers")
     def offers_page():
         return send_from_directory(web_dir, "offers.html")

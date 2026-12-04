@@ -49,6 +49,10 @@ window.MTGMember = (() => {
       note.append(s.can_edit
         ? `Looking at ${whose}'s cards. As the owner you can change them: edits, adds and deletes go into their collection. `
         : `Looking at ${whose}'s cards (read-only). Tap a card, or Select a few, then Ask to trade. `);
+      const wants = document.createElement("a");
+      wants.href = "/offers?with=" + encodeURIComponent(member) + "&show=want";
+      wants.textContent = "Their cards I want (wishlist, decks)";
+      note.append(wants, " · ");
       const back = document.createElement("a");
       back.href = "/collection"; back.textContent = "Back to my cards";
       note.append(back);

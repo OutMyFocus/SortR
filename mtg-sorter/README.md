@@ -346,6 +346,9 @@ offer back, with the cards already picked); you can cancel yours while it waits.
 offer is accepted the cards move between the two collections, with their condition, language
 and tags (not the price paid), and cards that are gone come off the trade binder. If either
 side no longer has a card, nothing is traded. Offers are kept in `data/trade_offers.json`.
+On the Trades page each side's list can show only the cards the other person wants: **On my
+wishlist**, **Missing from my decks** (cards your saved decks need more copies of), or either;
+your own list the same for their wishlist and decks. Wanted cards are marked and listed first.
 Viewers (no Edit permission) can look but not trade.
 
 ## Commander Vault is part of the app now

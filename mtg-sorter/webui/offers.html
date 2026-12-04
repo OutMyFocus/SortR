@@ -55,13 +55,19 @@
         <div class="off-side">
           <div class="side-head"><b id="theirTitle">Their cards</b><a class="sub" id="theirLink" href="#">See their whole collection</a></div>
           <label class="search"><svg><use href="#i-search" /></svg><input id="theirQ" type="search" placeholder="Search their cards" autocomplete="off" spellcheck="false"></label>
-          <label class="switch"><input type="checkbox" id="theirTrade"><span></span>Only their trade binder</label>
+          <select class="field" id="theirShow" aria-label="Which of their cards to show">
+            <option value="">All their cards</option><option value="binder">Their trade binder</option>
+            <option value="wish">On my wishlist</option><option value="decks">Missing from my decks</option><option value="want">On my wishlist or missing from my decks</option>
+          </select>
           <div class="pick-list" id="theirCards"></div>
         </div>
         <div class="off-side">
           <div class="side-head"><b>Your cards</b></div>
           <label class="search"><svg><use href="#i-search" /></svg><input id="myQ" type="search" placeholder="Search your cards" autocomplete="off" spellcheck="false"></label>
-          <label class="switch"><input type="checkbox" id="myTrade"><span></span>Only my trade binder</label>
+          <select class="field" id="myShow" aria-label="Which of your cards to show">
+            <option value="">All your cards</option><option value="binder">My trade binder</option>
+            <option value="wish">On their wishlist</option><option value="decks">Missing from their decks</option><option value="want">On their wishlist or missing from their decks</option>
+          </select>
           <div class="pick-list" id="myCards"></div>
         </div>
       </div>
