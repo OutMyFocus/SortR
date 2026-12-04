@@ -47,7 +47,7 @@ import time
 
 from flask import jsonify, request
 
-from . import accounts, config, health, machine_account, sort_rules
+from . import accounts, config, health, machine_account, push, sort_rules
 from .machine import SENSORS_OFF, PusherOff, claim, release
 
 log = logging.getLogger(__name__)
@@ -699,11 +699,23 @@ def add_sort_run_routes(app, watcher, scanner, machine):
             # account too, so the cards it saves are filed under it here.
             who = machine_account.for_machine(accounts.current())
             rules = sort_rules.resolve(sort_rules.machine_rules(), accounts.collection_csv(who))
-            return answer(lambda: machine.sort_start({**body, "rules": rules,
-                                                      "account": machine_account.header_value()}))
+
+            def start_on_the_pi():
+                out = machine.sort_start({**body, "rules": rules, "account": machine_account.header_value()})
+                # Phones that asked for it hear how the run goes (push.py); people's devices
+                # are kept here on the server, so the server follows the Pi's run.
+                push.watch_run(machine.sort_status)
+                return out
+            return answer(start_on_the_pi)
         if "account" in body:   # started from the server: whose account its cards are for
             machine_account.heard(body.get("account"))
-        return answer(lambda: run.start(body.get("speed"), body.get("max_cards"), body.get("rules")), 409)
+
+        def start_here():
+            out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules"))
+            if "account" not in body:   # (a run the server started is followed from there)
+                push.watch_run(run.status)
+            return out
+        return answer(start_here, 409)
 
     @app.get("/api/machine/sort")
     def sort_status():

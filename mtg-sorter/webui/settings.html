@@ -147,6 +147,24 @@
       <div class="row"><input type="file" id="vFile" accept=".json,application/json" aria-label="Commander Vault export file"><button class="btn primary" id="vImport" disabled>Import</button></div>
       <p class="sub" id="vImported"></p>
     </section>
+    <section class="panel setting" id="pushPanel">
+      <h3>Notifications on this device</h3>
+      <p class="sub">A notification on your phone or computer even when SortR is closed: a trade offer, a wishlist card at
+        your price, news from the sorter. Turn them on here on each device you want them on.</p>
+      <p class="push-state" id="pushState"><i class="dot"></i><span>Checking…</span></p>
+      <ol class="sub push-how" id="pushHow" hidden>
+        <li>In Safari, open SortR and tap the <b>Share</b> button.</li>
+        <li>Tap <b>Add to Home Screen</b>.</li>
+        <li>Open SortR from the Home Screen, come back to Settings and turn notifications on.</li>
+      </ol>
+      <div class="row">
+        <button class="btn primary" id="pushOn" hidden>Turn on notifications</button>
+        <button class="btn ghost" id="pushTest" hidden>Send a test</button>
+        <button class="btn ghost" id="pushOff" hidden>Turn off on this device</button>
+      </div>
+      <div id="pushKinds" hidden></div>
+      <p class="sub" id="pushDevices"></p>
+    </section>
     <section class="panel setting">
       <h3>Alerts while scanning</h3>
       <p class="sub">The scanner page chimes and shows a banner for these, on every phone and laptop.</p>
@@ -183,6 +201,7 @@
   <script src="/static/common.js"></script>
   <script src="/static/chime.js"></script>
   <script src="/static/settings.js"></script>
+  <script src="/static/push.js"></script>
   <script src="/static/accounts.js"></script>
 </body>
 </html>

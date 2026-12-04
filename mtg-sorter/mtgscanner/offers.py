@@ -237,11 +237,31 @@ def install(app, scanner, web_dir):
             return jsonify({"accounts": False, "me": None, "members": [], "offers": [], "waiting": 0})
         return answer()
 
+    def tell(o: dict, what: str):
+        """A notification on the other person's phone (push.py), if they turned those on."""
+        from . import push
+
+        def cards(side):
+            names = ", ".join(f"{c['qty']}x {c['name']}" if c.get("qty", 1) > 1 else c["name"] for c in side[:3])
+            return names + (f" and {len(side) - 3} more" if len(side) > 3 else "")
+        if what in ("sent", "countered"):
+            title = f"{name_of(o['from'])} " + ("sent you a trade offer" if what == "sent" else "answered with another offer")
+            parts = [o["give"] and "You get " + cards(o["give"]), o["get"] and "for " + cards(o["get"])]
+            push.notify(o["to"], "trades", title, " ".join(p for p in parts if p), "/offers", "offer-" + o["id"])
+        else:
+            title = f"{name_of(o['to'])} {'accepted' if what == 'accepted' else 'declined'} your trade offer"
+            body_text = "The cards are in your collections now." if what == "accepted" else ""
+            push.notify(o["from"], "trades", title, body_text, "/offers", "offer-" + o["id"])
+
     @app.post("/api/offers/send")
     def offers_send():
         js = body()
-        return guarded(lambda: send(scanner, accounts.current(), js.get("to"), js.get("give"), js.get("get"),
-                                    js.get("note", ""), str(js.get("counter_of") or "")))
+
+        def go():
+            o = send(scanner, accounts.current(), js.get("to"), js.get("give"), js.get("get"),
+                     js.get("note", ""), str(js.get("counter_of") or ""))
+            tell(o, "countered" if o.get("counter_of") else "sent")
+        return guarded(go)
 
     @app.post("/api/offers/answer")
     def offers_answer():
@@ -250,4 +270,9 @@ def install(app, scanner, web_dir):
         if action not in ("accept", "decline", "cancel"):
             return jsonify({"error": "Accept, decline or cancel"}), 400
         me = accounts.current()
-        return guarded(lambda: accept(scanner, me, oid) if action == "accept" else close(me, oid, action))
+
+        def go():
+            o = accept(scanner, me, oid) if action == "accept" else close(me, oid, action)
+            if o["status"] in ("accepted", "declined"):
+                tell(o, o["status"])
+        return guarded(go)

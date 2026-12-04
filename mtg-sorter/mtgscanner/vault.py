@@ -409,6 +409,16 @@ class Weekly:
             self._note(f"{job}_error", str(e))
         finally:
             self.job, self.progress = None, None
+        if job != "carddb":
+            self._tell_deals()
+
+    def _tell_deals(self):
+        """Prices just changed: a wishlist card at someone's price goes to their phone."""
+        try:
+            from . import push
+            push.wishlist_deals(self.scanner)
+        except Exception:   # a notification never gets in the way of the prices
+            pass
 
     def _prices(self):
         rows, deck_names, wants, binder = [], [], [], []
@@ -536,6 +546,7 @@ class Weekly:
                     self.scryfall_at = time.time()
                     n = self.refresh_scryfall()
                     self._note("scryfall_checked", f"{n} cards")
+                    self._tell_deals()
             except Exception:   # Scryfall stopped answering part way: the next round carries on
                 pass
             try:

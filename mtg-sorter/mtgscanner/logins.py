@@ -13,7 +13,7 @@ from flask import jsonify, make_response, redirect, request, send_from_directory
 from . import accounts, config, security, system
 from .remote_machine import server_allowed
 
-OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico",
+OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
               "/lock", "/api/lock", "/join", "/api/join", "/kindle/login"}
 
 # Looking at these needs a permission (path, or path prefix ending in /).
@@ -27,7 +27,7 @@ GET_NEEDS = [
 POST_NEEDS = {
     "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/combos", "/api/decks/ideas/build", "/api/bins/preview",
          "/api/bins/wanted/list", "/api/piles/preview",
-         "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs"],
+         "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs", "/api/push/"],
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
              "/api/correct", "/api/undo", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
