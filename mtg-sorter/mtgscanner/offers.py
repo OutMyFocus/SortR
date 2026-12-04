@@ -52,9 +52,11 @@ def name_of(username: str) -> str:
     return a.get("name") or username
 
 
-class OfferError(ValueError):
+class OfferError(Exception):
+    """A refusal with words written here for the page (never an exception's own text)."""
     def __init__(self, msg, status=400):
         super().__init__(msg)
+        self.message = msg
         self.status = status
 
 
@@ -214,7 +216,7 @@ def install(app, scanner, web_dir):
         try:
             fn()
         except OfferError as e:
-            return jsonify({"error": str(e)}), e.status
+            return jsonify({"error": e.message}), e.status
         return answer()
 
     @app.get("/offers")
