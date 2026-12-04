@@ -773,7 +773,7 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
 @media (max-width: 700px) {
   .has-shell body { padding-left: 0; }
   .side { display: none; }
-  .tab-bar { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 39; display: grid; grid-template-columns: repeat(5, 1fr);
+  .tab-bar { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 39; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
     padding: 6px; background: color-mix(in oklab, var(--panel-solid) 88%, transparent); border: 1px solid var(--line-strong); border-radius: 22px;
     backdrop-filter: blur(20px) saturate(170%); -webkit-backdrop-filter: blur(20px) saturate(170%); box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .45); }
   .tab-bar a, .tab-bar button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 4px; border: 0; background: none;
@@ -968,3 +968,21 @@ label.inline > input:not([type="checkbox"], [type="radio"]) { min-width: 0; max-
 @media (max-width: 700px) { .has-shell .wrap { padding: 16px max(14px, env(safe-area-inset-right)) 32px max(14px, env(safe-area-inset-left)); } }
 /* This device's own video, turned, cropped and straightened in the page (app.js localView) */
 .camera video.turned { position: absolute; left: 0; top: 0; z-index: 0; max-width: none; object-fit: fill; transform-origin: 0 0; }
+
+/* ---------- phones: bigger things to tap, and the tab bar steps aside while you read ---------- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+@media (max-width: 700px) {
+  .tab-bar { transition: transform .28s var(--ease, ease), opacity .28s; }
+  .tab-bar.away { transform: translateY(calc(100% + 24px + env(safe-area-inset-bottom))); opacity: 0; pointer-events: none; }
+  .tab-bar a, .tab-bar button { font-size: .7rem; }
+  .swatches { grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 10px; }
+}
+/* A finger, not a mouse: small text buttons, fold-out titles and sliders get room around them. */
+@media (pointer: coarse) {
+  .link-btn { min-height: 36px; padding-block: 8px; }
+  details > summary { padding-block: 8px; }
+  .not-btn { min-height: 34px; min-width: 44px; }
+  input[type=range] { min-height: 32px; }
+  .cam-pick { height: 38px; }
+  .cam-pick select { align-self: stretch; }
+}
