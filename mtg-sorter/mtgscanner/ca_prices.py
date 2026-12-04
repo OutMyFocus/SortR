@@ -3,10 +3,13 @@
 For every card in your collection, your decks, your wishlist and your trade binder it
 looks up the Near Mint price at Canadian stores: Face to Face Games (the main price,
 a Montreal store), 401 Games, The Mythic Store, Hobbiesville, and two more Montreal
-stores, Card Brawlers and L'Univers de la Carte (see montreal.py). Valuable, foil and special
-printings in the collection also get a price for that exact printing. Everything is
-saved to data/vault_prices.json, which the scanner, the bins and every page use (see
-vault_prices.py). Last week's main prices are kept as "prev" for the price trends.
+stores, Card Brawlers and L'Univers de la Carte (see montreal.py). Every printing in the
+collection also gets the price of that exact printing (set, collector number and finish:
+see exact.py), which is the price your cards are valued at: Face to Face Games' price,
+or when it doesn't list that printing the next Montreal store's that does, then
+Hobbiesville's. Everything is saved to data/vault_prices.json, which the scanner, the
+bins and every page use (see vault_prices.py). Last week's main prices are kept as "prev"
+for the price trends.
 
 The stores all run on Shopify, whose search and product pages answer in JSON, so no
 web pages are scraped. Requests are spaced out so a full check takes a while (about
@@ -24,7 +27,7 @@ from urllib.parse import urlencode, urlsplit
 
 import requests
 
-from . import config
+from . import config, exact
 
 STORES = {
     "f2f": ("Face to Face Games", "https://facetofacegames.com"),
@@ -46,6 +49,11 @@ BASICS = {"plains", "island", "swamp", "mountain", "forest", "wastes", "snow-cov
           "snow-covered swamp", "snow-covered mountain", "snow-covered forest"}
 FAILED = object()      # printing_price hit an error (not "no store lists it")
 MAX_PRINTINGS = 2000   # exact printings checked each week (the most valuable first)
+# Asked, in this order, for the price of one exact printing: the Montreal stores (Face to
+# Face Games first), then Hobbiesville. The first that lists the printing is its price.
+PRINTING_STORES = ("f2f", "cb", "udc", "hob")
+KEEP_DAYS = 21         # a printing's price the stores stopped answering for is dropped after this
+_file_lock = threading.RLock()   # data/vault_prices.json: one change at a time
 
 
 def norm(s: str) -> str:
@@ -85,7 +93,9 @@ class Shop:
         r.raise_for_status()
         return r.json()
 
-    def get(self, url: str):
+    def get(self, url: str, absent=None):
+        """The store's JSON answer. None if it didn't answer (or refused); `absent` if it
+        answered that there's no such page (404)."""
         host = urlsplit(url).netloc
         with self._lock:
             if self._down.get(host, 0) > time.time():
@@ -101,9 +111,9 @@ class Shop:
                     if attempt + 1 < self.tries:
                         self.sleep(_retry_after(e))
                     continue
-                if 0 < code < 500:      # the store answered: it just has no such page
+                if 0 < code < 500:      # the store answered: it has no such page, or won't say
                     self._ok(host, answered=False)
-                    return None
+                    return absent if code in (404, 410) else None
             except OSError:             # can't connect, timed out, connection dropped
                 pass
             except Exception:           # an answer that isn't JSON (a bot check, a broken page)
@@ -126,24 +136,39 @@ class Shop:
             if answered:
                 self.answered += 1
 
-    def search(self, host: str, q: str) -> list[dict] | None:
-        d = self.get(host + "/search/suggest.json?" + urlencode(
-            {"q": q, "resources[type]": "product", "resources[limit]": "10"}))
-        if d is None:
+    def search(self, host: str, q: str, fields: str | None = None) -> list[dict] | None:
+        """A store's ten best matches for these words (None if it didn't answer). `fields`
+        searches something other than the titles: "variants.sku" finds a product by its SKU."""
+        params = {"q": q, "resources[type]": "product", "resources[limit]": "10"}
+        if fields:
+            params["resources[options][fields]"] = fields
+        d = self.get(host + "/search/suggest.json?" + urlencode(params))
+        if not isinstance(d, dict):
             return None
         return ((d.get("resources") or {}).get("results") or {}).get("products") or []
 
-    def variants(self, host: str, handle: str) -> list[tuple[str, float, bool]]:
-        d = self.get(f"{host}/products/{handle}.js")
+    def page(self, host: str, handle: str) -> dict | None:
+        """A product's page: {"title", "vendor", "variants": [{"title", "sku", "price" in
+        dollars, "available"}]}. None if the page didn't load, {} if the store has no such
+        product."""
+        d = self.get(f"{host}/products/{handle}.js", absent={})
+        if not isinstance(d, dict):
+            return None
+        if not d:
+            return {}
         out = []
-        for v in (d.get("variants") or [] if isinstance(d, dict) else []):
+        for v in d.get("variants") or []:
             try:
                 price = float(v.get("price")) / 100
             except (AttributeError, TypeError, ValueError):
                 continue   # a variant without a usable price
-            if price:
-                out.append((str(v.get("title", "")), price, bool(v.get("available"))))
-        return out
+            out.append({"title": str(v.get("title", "")), "sku": str(v.get("sku") or ""), "price": price,
+                        "available": bool(v.get("available"))})
+        return {"title": str(d.get("title") or ""), "vendor": str(d.get("vendor") or ""), "variants": out}
+
+    def variants(self, host: str, handle: str) -> list[tuple[str, float, bool]]:
+        page = self.page(host, handle)
+        return [(v["title"], v["price"], v["available"]) for v in (page or {}).get("variants", []) if v["price"]]
 
 
 def _base(store: str, title: str) -> str:
@@ -163,7 +188,9 @@ def _title_foil(store: str, title: str) -> bool:
         return bool(re.search(r"\(Foil\)|\bFoil\b", title))
     if store == "hob":
         return bool(re.search(r"\bFoil\s*$|\) Foil", title))
-    return False   # The Mythic Store, Card Brawlers, L'Univers de la Carte: foil is a variant inside the product
+    if store == "cb":      # Spell Pierce (SOA-023) - Secrets of Strixhaven Foil: a foil-only product
+        return bool(re.search(r"\([A-Z0-9]{2,6}-[^)\s]+\)\s*-\s*.+\bFoil\s*$", title))
+    return False   # The Mythic Store, L'Univers de la Carte (and Card Brawlers' other products): foil is a variant
 
 
 def _near_mint(variant_title: str) -> bool:
@@ -219,64 +246,27 @@ def card_prices(shop: Shop, name: str) -> dict:
     return out
 
 
-def same_set(a: str, b: str) -> bool:
-    """True when two spellings of a set name are the same set (Scryfall's and a store's):
-    the same words, ignoring case and punctuation ("Foundations: Promos" = "Foundations
-    Promos"). Strict on purpose: "Ravnica" is not "Ravnica Remastered"."""
-    a, b = re.sub(r"[^a-z0-9]+", " ", norm(a)).strip(), re.sub(r"[^a-z0-9]+", " ", norm(b)).strip()
-    return bool(a) and a == b
-
-
-def f2f_title_set(title: str) -> str:
-    """The set name in a Face to Face Games title: Krenko, Mob Boss [335] [Retro Frame]
-    [Ravnica Remastered] [Foil] -> Ravnica Remastered."""
-    parts = [p for p in re.findall(r"\[([^\]]+)\]", title) if not re.fullmatch(r"\d+[a-z★]*", p, re.I)]
-    parts = [p for p in parts if not p.lower().endswith("foil")]
-    return parts[-1] if parts else ""
-
-
-def printing_price(shop: Shop, key: str, set_name: str = "") -> list | None:
+def printing_price(shop: Shop, key: str, set_name: str = "", base_finishes: tuple | None = None) -> list | None:
     """[price, in stock, store name] for one exact printing, key "name|SET|number|foil".
-    Face to Face Games (name, collector number and set name in its titles) is used first,
-    then Hobbiesville (set code and number). Another printing is never used."""
+    Face to Face Games is asked first, then the other Montreal stores (Card Brawlers,
+    L'Univers de la Carte), then Hobbiesville, and each has to list this very printing:
+    the card's name, set, collector number and finish (see exact.py). Another printing is
+    never used. None when none of them lists it. FAILED when Face to Face Games didn't
+    answer (what the last check found then stays), or when another store didn't and no
+    store that answered lists the printing."""
     name, set_code, number, foil = key.split("|")
-    foil, front, cn = foil == "1", name.split(" // ")[0], number.lstrip("0") or number
-
-    def nm_variant(host, handle):
-        vs = [(not av, price) for title, price, av in shop.variants(host, handle)
-              if _near_mint(title) and not OTHER_LANGUAGE.search(title) and price > 0]
-        return min(vs) if vs else None
-
-    host = STORES["f2f"][1]
-    f2f, found = [], shop.search(host, f"{front} {cn}")
-    for p in found or []:
-        t = p.get("title", "")
-        if norm(t.split(" [")[0].split(" // ")[0]) != norm(front) or SKIP.search(t):
-            continue
-        nums = re.findall(r"\[(\d+[a-z★]*)\]", t, re.I)
-        if not nums or nums[0].lower().lstrip("0") != cn.lower() or _title_foil("f2f", t) != foil:
-            continue
-        if set_name and not same_set(f2f_title_set(t), set_name):
-            continue   # the same number in another set is another card
-        if p.get("handle") and (r := nm_variant(host, p["handle"])):
-            f2f.append((r[0], r[1], "Face to Face Games"))
-    if f2f:   # Face to Face Games is the main price, as for card names
-        best = min(f2f)
-        return [best[1], 0 if best[0] else 1, best[2]]
-    host = STORES["hob"][1]
-    got, hob = [], shop.search(host, f"{front} {set_code}-{number}")
-    for p in hob or []:
-        t = p.get("title", "")
-        if norm(re.split(r" \(", t)[0]) != norm(front) or SKIP.search(t):
-            continue
-        if f"({set_code.upper()}-{cn})" not in t.replace(f"-{number}", f"-{cn}") or _title_foil("hob", t) != foil:
-            continue
-        if p.get("handle") and (r := nm_variant(host, p["handle"])):
-            got.append((r[0], r[1], "Hobbiesville"))
-    if not got:   # Face to Face Games didn't answer: keep what the last check found
-        return FAILED if found is None else None
-    best = min(got)
-    return [best[1], 0 if best[0] else 1, best[2]]
+    want = exact.Want(name, set_code, number, foil == "1", set_name, base_finishes)
+    failed = False
+    for store in PRINTING_STORES:
+        label, host = STORES[store]
+        got = exact.find(shop, store, host, want)
+        if got is exact.FAILED:
+            if store == PRINTING_STORES[0]:
+                return FAILED
+            failed = True
+        elif got:
+            return [round(got.price, 2), 1 if got.in_stock else 0, label]
+    return FAILED if failed else None
 
 
 def main_price(stores: dict) -> float | None:
@@ -320,9 +310,44 @@ def set_names(rows: list[dict]) -> dict[str, str]:
 
 def load(path: Path | None = None) -> dict:
     try:
-        return json.loads((path or config.VAULT_PRICES).read_text(encoding="utf-8"))
+        data = json.loads((path or config.VAULT_PRICES).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
+
+
+def printings_of(data: dict) -> dict:
+    """The exact-printing prices in saved price data that can be trusted: {key: [price, in
+    stock, store, date found]}. Prices found with older matching rules (or brought in from
+    Commander Vault) could be another printing's, so they count as not checked yet."""
+    rows = data.get("printings") if isinstance(data, dict) else None
+    return rows if isinstance(rows, dict) and data.get("rules") == exact.RULES else {}
+
+
+def _still_good(row, today: date) -> bool:
+    """True when a printing's saved price is recent enough to keep while the stores don't answer."""
+    try:
+        return (today - date.fromisoformat(row[3])).days <= KEEP_DAYS
+    except (IndexError, TypeError, ValueError):
+        return False
+
+
+def remember(key: str, row: list | None, path: Path | None = None) -> bool:
+    """Save one printing's store price found outside the weekly check: [price, in stock,
+    store] from the scanner's look at Face to Face Games. None forgets the printing's
+    saved price (the store stopped listing it). False when nothing was saved: the price
+    file is still waiting for its first check under today's rules."""
+    with _file_lock:
+        data = load(path)
+        rows = data.get("printings")
+        if data.get("rules") != exact.RULES or not isinstance(rows, dict):
+            return False
+        if row:
+            rows[key] = [round(float(row[0]), 2), 1 if row[1] else 0, row[2], date.today().isoformat()]
+        elif rows.pop(key, None) is None:
+            return False
+        save(data, path)
+        return True
 
 
 def save(data: dict, path: Path | None = None):
@@ -334,10 +359,16 @@ def save(data: dict, path: Path | None = None):
 
 
 def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=None, workers: int = 4,
-          sets: dict[str, str] | None = None) -> dict:
+          sets: dict[str, str] | None = None, stars: dict[str, tuple | None] | None = None) -> dict:
     """Price every name and printing, and save the result over the old prices (cards the
     stores didn't answer for keep last week's price). Returns the new price data, plus
     "failed": how many cards hit an error (those keep last week's price too).
+
+    `sets` is {set code: set name}. `stars` is, for a printing whose number has a ★,
+    {key: the finishes of the card with that number without the star} (see exact.Want).
+
+    Only what was asked for is kept: a card that left the collection and every list loses
+    its saved price, so nothing old is shown as this week's.
 
     When no store answered at all (the internet or the stores were down) nothing is saved,
     so last week's prices and trends stay, and the check is tried again later."""
@@ -346,9 +377,11 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
     old = load()
     old_prices = old.get("prices") if isinstance(old.get("prices"), dict) else {}
     old_prev = old.get("prev") if isinstance(old.get("prev"), dict) else {}
-    prices, printings = dict(old_prices), dict(old.get("printings") or {})
+    old_rows = printings_of(old)
+    prices, printings = {n: old_prices[n] for n in names if n in old_prices}, {}
     done, failed, errors = [0], [0], []
-    total = len(names) + len(keys)
+    total, asked = len(names) + len(keys), set(keys)
+    today = date.today()
     lock = threading.Lock()
 
     def tick(what):
@@ -371,9 +404,9 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
         finally:
             tick(name)
 
-    def exact(key):
+    def printing(key):
         try:
-            return key, printing_price(shop, key, (sets or {}).get(key.split("|")[1], ""))
+            return key, printing_price(shop, key, (sets or {}).get(key.split("|")[1], ""), (stars or {}).get(key))
         except Exception as e:
             fail(e)
             return key, FAILED
@@ -386,13 +419,13 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
             if found:
                 prices[name] = found
                 updated.add(name)
-        for key, found in pool.map(exact, keys):
-            if found is FAILED:
-                continue          # an error: last week's price of this printing stays
-            if found:
-                printings[key] = found
-            else:                 # no store lists this printing now: drop an old price
-                printings.pop(key, None)
+        for key, found in pool.map(printing, keys):
+            if found is FAILED:   # an error: the last price of this printing stays, for a few weeks
+                if (row := old_rows.get(key)) and _still_good(row, today):
+                    printings[key] = row
+            elif found:
+                printings[key] = found + [today.isoformat()]
+            # (No store lists this printing now: it gets no price, so an old one is dropped.)
     if total and failed[0] == total:
         raise RuntimeError(f"every card hit an error ({errors[0]!r})")
     if total and not shop.answered:
@@ -402,11 +435,15 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
     prev = {}
     for n, stores in old_prices.items():
         p = main_price(stores) if n in updated else old_prev.get(n, main_price(stores))
-        if p is not None:
+        if p is not None and n in prices:
             prev[n] = p
-    today = date.today()
-    data = {"date": f"{today:%b} {today.day}, {today.year}",
-            "checked": time.strftime("%Y-%m-%dT%H:%M:%S"), "condition": "Near Mint",
-            "stores": [s[0] for s in STORES.values()], "prices": prices, "printings": printings, "prev": prev}
-    save(data)
+    with _file_lock:
+        # Printings the scanner looked up at the stores while this check was running.
+        for key, row in printings_of(load()).items():
+            if key not in asked and row != old_rows.get(key):
+                printings[key] = row
+        data = {"date": f"{today:%b} {today.day}, {today.year}",
+                "checked": time.strftime("%Y-%m-%dT%H:%M:%S"), "condition": "Near Mint", "rules": exact.RULES,
+                "stores": [s[0] for s in STORES.values()], "prices": prices, "printings": printings, "prev": prev}
+        save(data)
     return data | {"failed": failed[0]}

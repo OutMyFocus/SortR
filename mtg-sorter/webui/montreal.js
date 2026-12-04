@@ -62,11 +62,13 @@ window.Montreal = (() => {
     }
   }
 
-  // The Collection table's Montreal cell: Face to Face Games' price for this exact printing.
+  // The Collection table's Montreal cell: Face to Face Games' price for this exact printing,
+  // or the next Montreal store's (named under the price) when it doesn't list it.
   function cell(c) {
     if (!c.mtl) return "";
-    const f2f = c.mtl.store === "Face to Face Games";
-    return `${money(c.mtl.price)}${f2f ? "" : `<small class="mtl-store">${esc(c.mtl.store)}</small>`}`;
+    const notes = [c.mtl.store === "Face to Face Games" ? "" : c.mtl.store, c.mtl.in_stock === false ? "sold out" : ""];
+    const note = notes.filter(Boolean).join(" · ");
+    return `${money(c.mtl.price)}${note ? `<small class="mtl-store">${esc(note)}</small>` : ""}`;
   }
 
   return { show, cell };

@@ -237,7 +237,7 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
             "qty": g["qty"],
             "price": price,
             "price_source": source,
-            "mtl": montreal.first(vault, card.name, foil, set_code, card.collector_number or ""),  # Face to Face Games, this printing
+            "mtl": montreal.first(vault, card.name, foil, set_code, card.collector_number or ""),  # a Montreal store, this printing
             "value": 0.0 if proxy else None if price is None else round(price * g["qty"], 2),
             "scanned_price": scanned_price,
             "change": None if proxy or price is None or scanned_price is None else round(price - scanned_price, 2),

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, ca_prices, carddb, config, decks, exchange, play, wishlist
+from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, wishlist
 from .collection import COLLECTION_LOCK, append_rows, ensure_columns
 from .library import condition_code, language_code, read_rows, write_rows
 from .live import API, card_from_scryfall
@@ -32,6 +32,7 @@ from .sorting import card_price
 from .vault_prices import VaultPrices
 
 WEEK = 7 * 24 * 3600
+SCRYFALL_EVERY = 12 * 3600    # today's Scryfall prices for the collection are fetched this often
 SCANNED = "Scanned with the sorter"
 
 
@@ -51,6 +52,16 @@ def _write(path: Path, data):
 
 
 _status_lock = threading.Lock()   # vault_status.json: one change at a time
+
+
+def reload_prices(scanner) -> None:
+    """Read the saved store prices again. The scanner's price object is updated in place,
+    so the scanners made from it (one per phone) price with the new check too."""
+    fresh = VaultPrices.load(config.VAULT_PRICES)
+    if scanner.vault is not None and fresh is not None:
+        scanner.vault.take(fresh)
+    else:
+        scanner.vault = fresh
 
 
 # --- Cards to add: turning Vault and ManaBox rows into collection.csv rows ------------------
@@ -242,8 +253,11 @@ def import_vault(scanner, data: dict) -> dict:
                 checked = str(prices.get("checked") or "")
                 if checked and _age(checked) < 0:   # a date in the future: say it was checked now
                     checked = time.strftime("%Y-%m-%dT%H:%M:%S")
-                ca_prices.save({**prices, "checked": checked, "imported": True})
-                scanner.vault = VaultPrices.load(config.VAULT_PRICES)
+                # (Without "rules": the Vault's prices for exact printings were matched by
+                # its own, older rules, so they aren't used: the next check looks them up.)
+                ca_prices.save({**{k: v for k, v in prices.items() if k != "rules"},
+                                "checked": checked, "imported": True})
+                reload_prices(scanner)
                 did["prices"] = len(prices["prices"])
 
     with scanner.lock:
@@ -303,6 +317,7 @@ class Weekly:
 
     def __init__(self, scanner, offline: bool = False):
         self.scanner, self.offline = scanner, offline
+        self.scryfall_at = 0.0   # when the collection's Scryfall prices were last fetched
         self.lock = threading.Lock()
         self.job = None          # "prices" or "carddb" while one runs
         self.message = ""
@@ -316,7 +331,7 @@ class Weekly:
             "job": self.job, "message": self.message, "progress": self.progress, "error": self.error,
             "offline": self.offline,
             "prices": {"date": prices.get("date", ""), "checked": prices.get("checked") or st.get("prices_checked", ""),
-                       "cards": len(prices.get("prices") or {}), "printings": len(prices.get("printings") or {}),
+                       "cards": len(prices.get("prices") or {}), "printings": len(ca_prices.printings_of(prices)),
                        "imported": bool(prices.get("imported"))},
             "carddb": carddb.info(),
             "last": st,
@@ -356,11 +371,37 @@ class Weekly:
         def progress(done, total, what):
             self.progress = [done, total]
             self.message = f"Checking Canadian prices: {done} of {total}"
-        data = ca_prices.check(names, keys, progress=progress, sets=ca_prices.set_names(rows))
-        self.scanner.vault = VaultPrices.load(config.VAULT_PRICES)
+        data = ca_prices.check(names, keys, progress=progress, sets=ca_prices.set_names(rows),
+                               stars=self._stars(keys))
+        reload_prices(self.scanner)
         failed = data.get("failed") or 0
         self._note("prices_checked", f"{len(data['prices'])} cards"
                    + (f", {failed} hit an error and kept last week's price" if failed else ""))
+
+    def _stars(self, keys: list[str]) -> dict:
+        """For each printing whose number has a ★: the finishes of the card with the same
+        number without the star (Scryfall knows). A store that leaves the star out of its
+        product can then be told apart from one selling the other card (exact.py)."""
+        live, out = getattr(self.scanner, "live", None), {}
+        for key in keys:
+            _, set_code, number, _ = key.split("|")
+            if "★" in number and live is not None:
+                out[key] = live.finishes_at(set_code, number.replace("★", ""))
+        return out
+
+    def refresh_scryfall(self) -> int:
+        """Fetch today's Scryfall prices for every card in everyone's collection (Scryfall
+        updates them once a day). A card no store lists is priced from these, so they
+        shouldn't be the ones the card database was built with, up to a week ago.
+        Returns how many cards got fresh prices."""
+        live = getattr(self.scanner, "live", None)
+        if live is None:
+            return 0
+        ids = []
+        for _ in accounts.each_user():
+            with self.scanner.lock:
+                ids += [(r.get("Scryfall ID") or "").strip() for r in read_rows(accounts.collection_csv())]
+        return live.fetch_many([i for i in ids if len(i) == 36])
 
     def _note(self, key, value):
         with _status_lock:
@@ -378,20 +419,30 @@ class Weekly:
         prices = ca_prices.load()
         checked = prices.get("checked") or ""
         age = _age(checked)
-        # A "checked" date over a day in the future can't be right: check again.
-        if not prices.get("prices") or not checked or age > WEEK or age < -24 * 3600:
+        # A "checked" date over a day in the future can't be right: check again. So do
+        # prices found with older matching rules (after an update, or a Commander Vault
+        # import): their exact-printing prices aren't used until they're looked up again.
+        if (not prices.get("prices") or not checked or age > WEEK or age < -24 * 3600
+                or prices.get("rules") != exact.RULES):
             if not _recent(st.get("prices_error_at")):
                 return "prices"
         return None
 
     def loop(self, first_wait: float = 120):
         """Check every hour whether a job is due (started by app.py, not in tests). The
-        USD to CAD rate is kept up to date here too (it's fetched again once a day)."""
+        USD to CAD rate is kept up to date here too (it's fetched again once a day), and
+        so are the collection's Scryfall prices (twice a day)."""
         time.sleep(first_wait)
         while not self.offline:
             try:
                 exchange.load_rate()
             except Exception:
+                pass
+            try:
+                if time.time() - self.scryfall_at >= SCRYFALL_EVERY:
+                    self.scryfall_at = time.time()
+                    self.refresh_scryfall()
+            except Exception:   # Scryfall stopped answering part way: the next round carries on
                 pass
             try:
                 if (job := self.due()) and not self.job:
@@ -476,7 +527,8 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
     def vault_prices():
         """The Canadian store prices, for Card lookup and the deck builder."""
         data = ca_prices.load()
-        return jsonify({k: data.get(k) for k in ("date", "checked", "stores", "prices", "printings", "prev")})
+        return jsonify({k: data.get(k) for k in ("date", "checked", "stores", "prices", "prev")}
+                       | {"printings": ca_prices.printings_of(data)})
 
     @app.post("/api/vault/import")
     def vault_import():

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from mtgscanner import config
+from mtgscanner import config, exact
 from mtgscanner.collection import add_card
 from mtgscanner.database import Card, Matcher, connect
 from mtgscanner.sorting import card_price, choose_bin
@@ -105,6 +105,7 @@ VAULT = VaultPrices({
         "Card 1": {"401": [0.35, 1, None], "hob": [0.25, 0, 0.5]},
     },
     "printings": {"Card 1|TST|1|0": [3.49, 1, "Hobbiesville"], "Card 0|TST|0|0": [12.99, 1, "Face to Face Games"]},
+    "rules": exact.RULES,
 })
 
 

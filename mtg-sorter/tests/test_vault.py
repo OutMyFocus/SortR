@@ -4,14 +4,20 @@ sources, the trade binder and the games log."""
 import csv
 import gzip
 import json
+from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
+import requests
 
 from app import Scanner, create_app
-from mtgscanner import ca_prices, carddb, config, play, vault
+from mtgscanner import ca_prices, carddb, config, exact, play, vault
 from mtgscanner.collection import COLUMNS, ensure_columns
 from mtgscanner.live import Live
-from test_library import fake_fetch
+from mtgscanner.sorting import card_price
+from mtgscanner.vault_prices import VaultPrices
+from test_exact import Stores, item
+from test_library import fake_fetch, scryfall_card
 from test_scanner import db  # noqa: F401  (db is a fixture)
 
 
@@ -86,7 +92,9 @@ def test_a_tiny_download_never_replaces_the_database(tmp_path):
 # --- The Canadian price check --------------------------------------------------------------------
 
 def shop_for(products: dict, variants: dict):
-    """A Shop whose stores answer from these dicts: host -> search results, handle -> variants."""
+    """A Shop whose stores answer from these dicts: host -> search results, handle -> variants.
+    A store in `products` says "no such product" (404) for a page it doesn't have; a store
+    that isn't in `products` doesn't answer at all."""
     def get(url):
         for handle, vs in variants.items():
             if f"/products/{handle}.js" in url:
@@ -94,11 +102,13 @@ def shop_for(products: dict, variants: dict):
         for host, found in products.items():
             if url.startswith(host) and "/search/suggest.json" in url:
                 return {"resources": {"results": {"products": found}}}
+            if url.startswith(host) and "/products/" in url:
+                raise requests.HTTPError("404", response=SimpleNamespace(status_code=404, headers={}))
         raise ConnectionError(url)
     return ca_prices.Shop(get=get, pause=0)
 
 
-F2F, MYTH = ca_prices.STORES["f2f"][1], ca_prices.STORES["myth"][1]
+F2F, MYTH, HOB, CB, UDC = (ca_prices.STORES[k][1] for k in ("f2f", "myth", "hob", "cb", "udc"))
 
 
 def test_store_price_picks_near_mint_and_skips_other_products():
@@ -119,11 +129,15 @@ def test_check_saves_prices_and_keeps_last_week_for_trends():
     ca_prices.save({"prices": {"Sol Ring": {"f2f": [1.5, 1, None]}, "Gone Card": {"myth": [4.0, 1, None]}}})
     shop = shop_for({F2F: [{"title": "Sol Ring [C21]", "handle": "sr", "price_min": "2"}], MYTH: []},
                     {"sr": [{"title": "NM", "price": 299, "available": True}]})
-    data = ca_prices.check(["Sol Ring"], [], shop=shop, workers=1)
+    data = ca_prices.check(["Sol Ring", "Gone Card"], [], shop=shop, workers=1)
     assert data["prices"]["Sol Ring"] == {"f2f": [2.99, 1, None]}
     assert data["prices"]["Gone Card"] == {"myth": [4.0, 1, None]}   # not answered this week: kept
     assert data["prev"] == {"Sol Ring": 1.5, "Gone Card": 4.0}
     assert json.loads(config.VAULT_PRICES.read_text())["checked"]
+    # A card that isn't in the collection or any list any more loses its old price: it
+    # would never be checked again, and would still be shown as this week's.
+    data = ca_prices.check(["Sol Ring"], [], shop=shop, workers=1)
+    assert list(data["prices"]) == ["Sol Ring"] and list(data["prev"]) == ["Sol Ring"]
 
 
 def test_main_price_is_face_to_face_first():
@@ -146,7 +160,8 @@ def test_weekly_printing_price_is_that_exact_printing():
     shop = shop_for(
         {F2F: [{"title": "Krenko, Mob Boss [335] [Retro Frame] [Ravnica Remastered] [Foil]", "handle": "rvr"},
                {"title": "Krenko, Mob Boss [2407] [Borderless] [Goblin Storm] [Secret Lair Drop] [Foil]", "handle": "sld"},
-               {"title": "Sol Ring [263] [Commander Legends] [Non-Foil]", "handle": "cmr"}]},
+               {"title": "Sol Ring [263] [Commander Legends] [Non-Foil]", "handle": "cmr"}],
+         CB: [], UDC: [], HOB: []},
         {"rvr": [{"title": "NM", "price": 1499, "available": True}],
          "sld": [{"title": "NM", "price": 7999, "available": True}],
          "cmr": [{"title": "NM", "price": 199, "available": True}]})
@@ -154,9 +169,162 @@ def test_weekly_printing_price_is_that_exact_printing():
     assert ca_prices.printing_price(shop, "Krenko, Mob Boss|SLD|2407|0", "Secret Lair Drop") is None   # no non-foil
     # The same collector number in another set is another card.
     assert ca_prices.printing_price(shop, "Sol Ring|C21|263|0", "Commander 2021") is None
-    assert ca_prices.f2f_title_set("Krenko, Mob Boss [335] [Retro Frame] [Ravnica Remastered] [Foil]") == "Ravnica Remastered"
-    assert ca_prices.same_set("Foundations: Promos", "Foundations Promos")
-    assert not ca_prices.same_set("Ravnica", "Ravnica Remastered")
+
+
+def test_a_printing_is_priced_at_the_first_store_that_lists_it():
+    """Face to Face Games, then the other Montreal stores, then Hobbiesville."""
+    lotr = "The Lord of the Rings: Tales of Middle-Earth Commander"
+    hobbiesville = item("Saruman, the White Hand (LTC-8)", ("NM", "MTG-LTC-008-1234-1", 1.10, True))
+    stores = Stores(
+        f2f=[item("Saruman, the White Hand [91] [Extended Art] [Tales of Middle-earth Commander] [Non-Foil]",
+                  ("NM", "SIN-MTG-LTC-91-ENG-NM-NF", 6.99, True))],
+        cb=[item(f"Saruman, the White Hand [{lotr}]", ("Near Mint", "LTC-8-EN-NF-1", 1.00, False))],
+        udc=[item("Saruman, the White Hand [LTC - 8]", ("Near Mint / English / Normal", "1", 1.25, True), vendor=lotr)],
+        hob=[hobbiesville])
+    shop, key, set_name = stores.shop(), "Saruman, the White Hand|LTC|8|0", "Tales of Middle-earth Commander"
+    assert ca_prices.printing_price(shop, key.replace("|8|", "|91|"), set_name) == [6.99, 1, "Face to Face Games"]
+    assert ca_prices.printing_price(shop, key, set_name) == [1.0, 0, "Card Brawlers"]       # sold out there: still its price
+    stores.catalogues[CB].clear()
+    assert ca_prices.printing_price(shop, key, set_name) == [1.25, 1, "L'Univers de la Carte"]
+    stores.catalogues[UDC].clear()
+    assert ca_prices.printing_price(shop, key, set_name) == [1.1, 1, "Hobbiesville"]
+    stores.catalogues[HOB].clear()
+    assert ca_prices.printing_price(shop, key, set_name) is None
+    # A store in the middle didn't answer: "no store lists it" can't be said...
+    stores.down.add(CB)
+    assert ca_prices.printing_price(shop, key, set_name) is ca_prices.FAILED
+    stores.catalogues[HOB].append(hobbiesville)
+    assert ca_prices.printing_price(shop, key, set_name) == [1.1, 1, "Hobbiesville"]        # ... but a later store's price can
+    # Face to Face Games didn't answer: its price comes first, so nothing is said at all.
+    stores.down.add(F2F)
+    assert ca_prices.printing_price(shop, key, set_name) is ca_prices.FAILED
+
+
+def days_ago(n: int) -> str:
+    return (date.today() - timedelta(days=n)).isoformat()
+
+
+def test_check_keeps_only_what_the_stores_still_say():
+    def listing(name, number, dollars):
+        return item(f"{name} [{number}] [Test Set] [Non-Foil]", ("NM", f"SIN-MTG-TST-{number}-ENG-NM-NF", dollars, True))
+    stores = Stores(f2f=[listing("Found", 1, 2.50), listing("Unread", 2, 9.99), listing("Stale", 3, 9.99)], cb=[], udc=[], hob=[])
+    stores.broken |= {"unread-2-test-set-non-foil", "stale-3-test-set-non-foil"}      # two pages that don't load this week
+    ca_prices.save({"rules": exact.RULES, "prices": {}, "printings": {
+        "Found|TST|1|0": [1.0, 1, "Face to Face Games", days_ago(7)],
+        "Unread|TST|2|0": [5.0, 1, "Face to Face Games", days_ago(7)],
+        "Stale|TST|3|0": [6.0, 1, "Face to Face Games", days_ago(ca_prices.KEEP_DAYS + 7)],
+        "Unlisted|TST|4|0": [7.0, 1, "Face to Face Games", days_ago(7)],
+        "Sold|TST|5|0": [8.0, 1, "Face to Face Games", days_ago(7)],
+        "Undated|TST|6|0": [9.0, 1, "Face to Face Games"]}})
+    keys = ["Found|TST|1|0", "Unread|TST|2|0", "Stale|TST|3|0", "Unlisted|TST|4|0", "Undated|TST|6|0"]
+    data = ca_prices.check([], keys, shop=stores.shop(), workers=1, sets={"TST": "Test Set"})
+    assert data["printings"] == {
+        "Found|TST|1|0": [2.5, 1, "Face to Face Games", days_ago(0)],     # found again: today's price and date
+        "Unread|TST|2|0": [5.0, 1, "Face to Face Games", days_ago(7)]}    # didn't load: last week's stays for now
+    # Gone: the price that hasn't been confirmed for weeks, the printing no store lists any
+    # more, and the card that left the collection (it wasn't asked for).
+    assert data["rules"] == exact.RULES and ca_prices.printings_of(ca_prices.load()) == data["printings"]
+
+
+def test_a_price_found_between_checks_is_remembered():
+    row, key = [5, True, "Face to Face Games"], "Sol Ring|C21|263|0"
+    assert not ca_prices.remember(key, row)              # no price file yet
+    ca_prices.save({"prices": {"Sol Ring": {}}, "printings": {}})
+    assert not ca_prices.remember(key, row)              # ... or one still waiting for a check under today's rules
+    ca_prices.save({"rules": exact.RULES, "prices": {"Sol Ring": {}}, "printings": {}})
+    assert ca_prices.remember(key, row)
+    assert ca_prices.load()["printings"] == {key: [5.0, 1, "Face to Face Games", days_ago(0)]}
+    assert ca_prices.remember(key, None) and ca_prices.load()["printings"] == {}      # the store stopped listing it
+    assert not ca_prices.remember(key, None)
+    # One found while the weekly check runs isn't lost when the check saves.
+    stores = Stores(f2f=[], cb=[], udc=[], hob=[])
+    shop = stores.shop()
+    shop._get = lambda url: ca_prices.remember(key, row) and stores(url)
+    data = ca_prices.check([], ["Mana Crypt|2XM|270|0"], shop=shop, workers=1)
+    assert data["printings"] == {key: [5.0, 1, "Face to Face Games", days_ago(0)]}
+
+
+def test_prices_found_with_older_rules_are_not_used(db):  # noqa: F811
+    """After an update that made the matching stricter, a saved price could be another
+    printing's: it isn't shown, and the price check runs again."""
+    saved = {"date": "Nov 1, 2026", "checked": date.today().isoformat() + "T08:00:00",
+             "prices": {"Card 1": {"f2f": [9.0, 1, None]}}, "printings": {"Card 1|TST|1|0": [99.0, 1, "Face to Face Games"]}}
+    ca_prices.save(saved)
+    scanner, client = make(db)
+    scanner.vault = VaultPrices.load(config.VAULT_PRICES)
+    card = db.find_card("id1")
+    assert card_price(card, False, scanner.vault) == (round(4.5 * config.USD_TO_CAD, 2), f"Scryfall US price × {config.USD_TO_CAD:.2f}")
+    assert client.get("/api/vault/prices").get_json()["printings"] == {}
+    assert client.get("/api/vault").get_json()["prices"]["printings"] == 0
+    (config.DATA_DIR / "carddb.json").write_text("{}")
+    assert vault.Weekly(scanner).due() == "prices"
+    ca_prices.save(saved | {"rules": exact.RULES})          # the check ran
+    vault.reload_prices(scanner)
+    assert card_price(card, False, scanner.vault) == (99.0, "Face to Face Games, this printing")
+    assert client.get("/api/vault").get_json()["prices"]["printings"] == 1 and vault.Weekly(scanner).due() is None
+
+
+def test_new_prices_reach_every_scanner(db):  # noqa: F811
+    """Each phone scans with its own Scanner, which shares the first one's price object."""
+    ca_prices.save({"rules": exact.RULES, "date": "Nov 1, 2026", "prices": {"Card 1": {}}, "printings": {}})
+    scanner, _ = make(db)
+    scanner.vault = phone = VaultPrices.load(config.VAULT_PRICES)
+    ca_prices.save({"rules": exact.RULES, "date": "Nov 8, 2026", "prices": {"Card 1": {}},
+                    "printings": {"Card 1|TST|1|0": [7.0, 1, "Face to Face Games", days_ago(0)]}})
+    vault.reload_prices(scanner)
+    assert scanner.vault is phone and phone.date == "Nov 8, 2026"
+    assert phone.price(db.find_card("id1"), False) == (7.0, "Face to Face Games, this printing")
+    scanner.vault = None                                     # no prices yet: the first ones are simply loaded
+    vault.reload_prices(scanner)
+    assert scanner.vault.date == "Nov 8, 2026"
+
+
+def test_scryfall_prices_are_fetched_again_for_the_whole_collection(db):  # noqa: F811
+    ids = [f"{i}1111111-2222-3333-4444-555555555555" for i in range(3)]
+    asked = []
+    live = Live(fake_fetch({"/cards/collection": lambda body: {"data": [
+        scryfall_card(i["id"], "Card", usd="9.00") for i in body["identifiers"]]}}, asked))
+    scanner, _ = make(db, live)
+    with config.COLLECTION_CSV.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, COLUMNS)
+        w.writeheader()
+        for card_id in ids[:2] + ids[:1] + ["", "not-a-scryfall-id"]:
+            w.writerow({"Name": "Card", "Quantity": "1", "Scryfall ID": card_id})
+    assert vault.Weekly(scanner).refresh_scryfall() == 2
+    assert [i["id"] for i in asked[0][1]["identifiers"]] == ids[:2] and len(asked) == 1
+    assert live.prices(ids[0])["usd"] == "9.00" and live.prices(ids[2]) is None
+    scanner.live = None
+    assert vault.Weekly(scanner).refresh_scryfall() == 0     # offline: nothing to fetch
+
+
+def test_the_card_under_a_number_without_its_star():
+    """Scryfall's 155★ is a card of its own: what 155 is tells the stores' products apart."""
+    def card(url):
+        if url.endswith("/cards/40k/155"):
+            return {"id": "x", "finishes": ["nonfoil", "foil"]}
+        if url.endswith("/cards/8ed/999"):
+            raise requests.HTTPError("404", response=SimpleNamespace(status_code=404, headers={}))
+        raise ConnectionError(url)
+    calls = []
+    live = Live(lambda url: calls.append(url) or card(url))
+    live.sleep = lambda s: None
+    assert live.finishes_at("40K", "155") == ("nonfoil", "foil")
+    assert live.finishes_at("40k", "155") == ("nonfoil", "foil") and len(calls) == 1      # kept
+    assert live.finishes_at("8ED", "999") == ()            # Scryfall has no such card
+    assert live.finishes_at("8ED", "294") is None          # Scryfall didn't answer: not known
+    scanner = SimpleNamespace(live=live)
+    assert vault.Weekly(scanner)._stars(["A|40K|155★|1", "B|40K|12|0", "C|8ED|294★|1"]) == {
+        "A|40K|155★|1": ("nonfoil", "foil"), "C|8ED|294★|1": None}
+
+
+def test_a_page_the_store_refuses_is_not_a_missing_page():
+    def get(url):
+        code = 403 if "refused" in url else 404
+        raise requests.HTTPError(str(code), response=SimpleNamespace(status_code=code, headers={}))
+    shop = ca_prices.Shop(get=get, pause=0)
+    assert shop.page(F2F, "gone") == {}                  # the store says there's no such product
+    assert shop.page(F2F, "refused") is None             # the store wouldn't say
+    assert shop.search(F2F, "Sol Ring") is None
 
 
 # --- Sources: ManaBox CSVs ---------------------------------------------------------------------------
@@ -261,7 +429,12 @@ def test_import_everything_from_commander_vault(db):  # noqa: F811
     assert 'href="/decks"' in client.get("/guides/wretched.html").get_data(as_text=True)
     assert scanner.vault and scanner.vault.date == "Nov 1, 2026"   # the scanner sorts by these prices right away
     binder = client.get("/api/trades").get_json()
-    assert binder["cards"][0]["name"] == "Ingris Stingerquill" and binder["value"] == 299.99
+    assert binder["cards"][0]["name"] == "Ingris Stingerquill"
+    # The Vault matched printings by its own, older rules: its exact-printing prices aren't
+    # used. The price check that's now due looks them up again.
+    assert binder["value"] != 299.99 and scanner.vault.by_printing == {}
+    (config.DATA_DIR / "carddb.json").write_text("{}")
+    assert vault.Weekly(scanner).due() == "prices"
     assert client.get("/api/wishlist").get_json()["items"][0]["target"] == 200
     games = client.get("/api/games").get_json()
     assert games["games"][0]["players"][0]["name"] == "Sam" and games["stats"]["players"][0]["label"] == "Nic"
@@ -291,7 +464,10 @@ def test_weekly_jobs_come_due(db):  # noqa: F811
     ca_prices.save({"prices": {"Sol Ring": {}}, "checked": "2026-01-01T00:00:00"})
     assert weekly.due() == "prices"      # older than a week
     from datetime import datetime
-    ca_prices.save({"prices": {"Sol Ring": {}}, "checked": datetime.now().isoformat(timespec="seconds")})
+    fresh = {"prices": {"Sol Ring": {}}, "checked": datetime.now().isoformat(timespec="seconds")}
+    ca_prices.save(fresh)
+    assert weekly.due() == "prices"      # found with older matching rules: looked up again now
+    ca_prices.save(fresh | {"rules": exact.RULES})
     assert weekly.due() is None
 
 
@@ -394,9 +570,13 @@ def test_a_printing_is_never_priced_with_another_printings_price():
     krenko = Card(id="k", name="Krenko, Mob Boss", set_code="sld", set_name="Secret Lair Drop", collector_number="2407",
                   rarity="rare", colors="R", price_usd=None, price_usd_foil=50.8)
     vault = VaultPrices({"prices": {"Krenko, Mob Boss": {"f2f": [4.99, 1, 14.99]}},     # the cheapest printings
-                         "printings": {"Krenko, Mob Boss|SLD|2407|1": [79.99, 1, "Face to Face Games"]}})
+                         "printings": {"Krenko, Mob Boss|SLD|2407|1": [79.99, 1, "Face to Face Games"]},
+                         "rules": exact.RULES})
     assert vault.price(krenko, True) == (79.99, "Face to Face Games, this printing")
     assert vault.price(krenko, False) is None                 # not the $4.99 Foundations one
+    sold_out = VaultPrices({"printings": {"Krenko, Mob Boss|SLD|2407|1": [79.99, 0, "Face to Face Games", "2026-12-01"]},
+                            "rules": exact.RULES})
+    assert sold_out.price(krenko, True) == (79.99, "Face to Face Games, this printing, sold out there")
     assert VaultPrices({"prices": {"Krenko, Mob Boss": {"f2f": [4.99, 1, 14.99]}}}).price(krenko, True) is None
     from mtgscanner.sorting import card_price
     price, source = card_price(krenko, True, vault)

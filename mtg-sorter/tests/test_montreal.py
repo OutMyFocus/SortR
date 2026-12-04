@@ -2,10 +2,12 @@
 
 import time
 
-from mtgscanner import ca_prices, config, montreal
+from mtgscanner import ca_prices, config, exact, montreal
+from mtgscanner.sorting import card_price
 from mtgscanner.vault_prices import VaultPrices
+from test_exact import Stores, item
 from test_scanner import db  # noqa: F401  (db is a fixture)
-from test_vault import data_dir, make, shop_for  # noqa: F401  (data_dir is an autouse fixture)
+from test_vault import data_dir, days_ago, make, shop_for  # noqa: F401  (data_dir is an autouse fixture)
 
 F2F, CB, UDC = (ca_prices.STORES[k][1] for k in ("f2f", "cb", "udc"))
 
@@ -27,22 +29,6 @@ def stores():
          "udc-sr": [{"title": "Near Mint / French / Normal", "price": 200, "available": True},
                     {"title": "Near Mint / English / Normal", "price": 325, "available": True}],
          "udc-3ed": [{"title": "Near Mint / English / Normal", "price": 3699, "available": True}]})
-
-
-def test_printing_is_read_from_each_stores_titles():
-    assert montreal.printing_of("f2f", "Sol Ring [1011] [Borderless] [Secret Lair Drop] [Non-Foil]") == \
-        {"number": "1011", "set_name": "Secret Lair Drop"}
-    assert montreal.printing_of("udc", "Counterspell (Retro Frame) [DMR - 281]") == {"set": "DMR", "number": "281"}
-    assert montreal.printing_of("cb", "Spell Pierce [Zendikar]") == {"set_name": "Zendikar"}
-    assert montreal.printing_of("cb", "Spell Pierce (SOA-023) - Secrets of Strixhaven") == \
-        {"set": "SOA", "number": "023", "set_name": "Secrets of Strixhaven"}
-    assert montreal.same_printing({"set": "C21", "number": "263"}, "c21", "Commander 2021", "263")
-    assert not montreal.same_printing({"set": "3ED", "number": "274"}, "C21", "Commander 2021", "263")
-    assert not montreal.same_printing({}, "C21", "Commander 2021", "263")   # no clues: not "this printing"
-    # The number alone, or the set alone, is not enough: both have to match.
-    assert not montreal.same_printing({"set_name": "Zendikar"}, "ZEN", "Zendikar", "66")
-    assert not montreal.same_printing({"number": "263", "set_name": "Commander Legends"}, "C21", "Commander 2021", "263")
-    assert montreal.same_printing({"number": "204", "set_name": "Foundations: Promos"}, "PFDN", "Foundations Promos", "204")
 
 
 def test_each_store_gives_this_printing_before_a_cheaper_one():
@@ -109,9 +95,14 @@ def test_weekly_prices_for_the_collection():
         "Fire": {"cb": [0.5, 1, None]}},
         "printings": {"Sol Ring|C21|263|0": [4.49, 1, "Face to Face Games"],
                       "Sol Ring|C21|263|1": [14.0, 0, "Face to Face Games"],
-                      "Sol Ring|SLD|1011|0": [20.0, 1, "Hobbiesville"]}})
-    assert montreal.first(vault, "Sol Ring", False, "C21", "263") == {"price": 4.49, "store": "Face to Face Games"}
-    assert montreal.first(vault, "Sol Ring", True, "c21", "263") == {"price": 14.0, "store": "Face to Face Games"}
+                      "Sol Ring|SLD|1011|0": [20.0, 1, "Hobbiesville"],
+                      "Sol Ring|SLD|1011|1": [45.0, 0, "L'Univers de la Carte", "2026-11-01"]},
+        "rules": exact.RULES})
+    assert montreal.first(vault, "Sol Ring", False, "C21", "263") == {"price": 4.49, "store": "Face to Face Games", "in_stock": True}
+    assert montreal.first(vault, "Sol Ring", True, "c21", "263") == {"price": 14.0, "store": "Face to Face Games", "in_stock": False}
+    # A printing Face to Face Games doesn't list: the next Montreal store that does.
+    assert montreal.weekly(vault, "Sol Ring", True, "SLD", "1011") == [
+        {"key": "udc", "store": "L'Univers de la Carte", "where": "Montreal area", "price": 45.0, "in_stock": False, "exact": True}]
     # The per-name prices are any printing's: never used for a card's printing.
     assert montreal.first(vault, "Sol Ring", False, "3ED", "274") is None
     assert montreal.first(vault, "Sol Ring") is None and montreal.first(vault, "Fire // Ice") is None
@@ -122,7 +113,7 @@ def test_weekly_prices_for_the_collection():
 
 
 WEEK = {"date": "Nov 1, 2026", "prices": {"Sol Ring": {"f2f": [2.49, 1, 6.0], "cb": [2.0, 1, None]}},
-        "printings": {"Sol Ring|C21|263|0": [2.79, 1, "Face to Face Games"]}}
+        "printings": {"Sol Ring|C21|263|0": [2.79, 1, "Face to Face Games"]}, "rules": exact.RULES}
 
 
 def test_montreal_endpoint_offline_uses_the_weekly_check(db):  # noqa: F811
@@ -138,7 +129,7 @@ def test_montreal_endpoint_offline_uses_the_weekly_check(db):  # noqa: F811
     # The collection's Montreal column comes from the same weekly prices.
     from mtgscanner.library import holdings
     rows = [{"Scryfall ID": "x1", "Name": "Sol Ring", "Set code": "C21", "Collector number": "263", "Quantity": "1"}]
-    assert holdings(rows, None, scanner.vault)[0]["mtl"] == {"price": 2.79, "store": "Face to Face Games"}
+    assert holdings(rows, None, scanner.vault)[0]["mtl"] == {"price": 2.79, "store": "Face to Face Games", "in_stock": True}
 
 
 def test_montreal_endpoint_checks_the_stores_live(db):  # noqa: F811
@@ -152,6 +143,53 @@ def test_montreal_endpoint_checks_the_stores_live(db):  # noqa: F811
     # A printing no Montreal store lists: an empty list, not another printing's price.
     d = client.get("/api/montreal?name=Sol+Ring&set=SLD&set_name=Secret+Lair+Drop&number=9999").get_json()
     assert d["checked"] == "today" and d["stores"] == []
+
+
+def test_a_scanned_card_is_valued_at_what_montreal_says_today(db):  # noqa: F811
+    """What the stores say when a card is scanned is its price right away, not at the next
+    weekly check: Face to Face Games' price, else the next Montreal store's."""
+    ca_prices.save({"rules": exact.RULES, "date": "Nov 1, 2026", "prices": {"Card 1": {}},
+                    "printings": {"Card 2|TST|2|0": [3.0, 1, "Hobbiesville", "2026-11-01"]}})
+    scanner, client = make(db)
+    scanner.vault = VaultPrices.load(config.VAULT_PRICES)
+    stores = Stores(f2f=[item("Card 1 [1] [Test Set] [Non-Foil]", ("NM", "SIN-MTG-TST-1-ENG-NM-NF", 7.50, True)),
+                         item("Sol Ring [263] [Commander 2021] [Non-Foil]", ("NM", "SIN-MTG-C21-263-ENG-NM-NF", 3.99, True))],
+                    cb=[item("Card 1 [Test Set]", ("Near Mint", "MTG-TST-1-EN-NF-1", 6.00, False))], udc=[])
+    m = client.application.config["montreal"]
+    m.offline, m.shop = False, stores.shop()
+    card, key = db.find_card("id1"), "Card 1|TST|1|0"
+
+    def scan(name="Card 1", number="1", set_code="TST", set_name="Test Set"):
+        m.cache.clear()
+        return client.get("/api/montreal", query_string={"name": name, "set": set_code, "set_name": set_name,
+                                                         "number": number}).get_json()["stores"]
+
+    def value():
+        return card_price(card, False, scanner.vault)
+
+    assert value()[1].startswith("Scryfall")
+    assert [(s["key"], s["price"]) for s in scan()] == [("f2f", 7.5), ("cb", 6.0)]
+    assert value() == (7.5, "Face to Face Games, this printing")
+    assert ca_prices.load()["printings"][key] == [7.5, 1, "Face to Face Games", days_ago(0)]
+    # Face to Face Games stops listing it: the next Montreal store's price, sold out or not.
+    stores.catalogues[F2F].pop(0)
+    scan()
+    assert value() == (6.0, "Card Brawlers, this printing, sold out there")
+    assert montreal.first(scanner.vault, "Card 1", False, "TST", "1") == {"price": 6.0, "store": "Card Brawlers", "in_stock": False}
+    # A store that comes first didn't answer: which price is the card's isn't sure, so nothing changes.
+    stores.catalogues[CB].clear()
+    stores.down.add(F2F)
+    assert [(s["key"], s["price"], s.get("checked")) for s in scan()] == [("cb", 6.0, None)]    # last time's price is shown
+    assert value() == (6.0, "Card Brawlers, this printing, sold out there")
+    # No Montreal store lists it any more: the saved price goes, and Scryfall's is used.
+    stores.down.clear()
+    assert scan() == [] and value()[1].startswith("Scryfall") and key not in ca_prices.load()["printings"]
+    # Hobbiesville isn't a Montreal store and isn't asked here: its price for a printing stays.
+    assert scan("Card 2", "2") == []
+    assert card_price(db.find_card("id2"), False, scanner.vault) == (3.0, "Hobbiesville, this printing")
+    # A card the database doesn't have is shown, but nothing is saved under a printing nobody owns.
+    assert scan("Sol Ring", "263", "C21", "Commander 2021")[0]["price"] == 3.99
+    assert list(ca_prices.load()["printings"]) == ["Card 2|TST|2|0"]
 
 
 def test_a_store_that_failed_is_asked_again_soon():

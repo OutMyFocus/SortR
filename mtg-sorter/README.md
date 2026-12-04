@@ -382,17 +382,37 @@ in `mtgscanner/config.py`. Defaults:
 Once a week the app checks the Near Mint price of every card in your collection, decks,
 wishlist and trade binder at Face to Face Games (the main price), then 401 Games, The Mythic
 Store, Hobbiesville, Card Brawlers and L'Univers de la Carte, and saves them in `data/vault_prices.json`. Every printing
-you own also gets its own price (set, collector number and foil must all match; up to 2,000
-printings, the most valuable first). A card you own is only ever priced with its own
-printing's price: a store price for another printing of the same card is never used, and
-a foil copy is never priced as a non-foil one. The per-name prices are only used where there
-is no printing, like the Commander card list and decklists. The same week it
+you own also gets its own price (up to 2,000 printings, the most valuable first), and that
+is the price your card is valued at:
+
+1. **Face to Face Games' price for that exact printing**, in stock or sold out.
+2. If Face to Face Games doesn't list that printing: the next Montreal store that does
+   (Card Brawlers, then L'Univers de la Carte), then Hobbiesville. A price from a store
+   that has none left says "sold out there": it's the store's price, but nobody can buy
+   at it today.
+3. If no store lists it: Scryfall's US price of that same printing and finish, converted
+   with the Bank of Canada's exchange rate for the day. The card's price then says
+   "Scryfall US price", so you can tell an estimate from a store's price.
+
+"That exact printing" means the product a store sells has the card's name, its set, its
+collector number and its finish, in English and Near Mint (`mtgscanner/exact.py` reads each
+store's titles and SKUs). A store price for another printing of the same card is never
+used, a foil copy is never priced as a non-foil one, and signed, serial-numbered, oversized
+and other-language copies are left out. When the app can't be sure a product is your
+printing, the card gets no store price rather than a wrong one. Two limits: a printing sold
+as both foil and etched foil under one collector number is priced as the foil, and prices
+are for Near Mint copies whatever your copy's condition.
+
+The per-name prices are only used where there is no printing, like the Commander card list
+and decklists. Store prices are kept honest between checks: a printing the stores stopped
+listing loses its price, one whose store didn't answer keeps its last price for three weeks
+at most, and after an update that changes how printings are matched every saved printing
+price is thrown out and looked up again. The same week it
 updates the Commander card database (`data/carddb.json`, from Scryfall's bulk data) that Card
-lookup and the deck builder use. **Settings, Prices and card data** runs either one now. Cards
-the stores haven't priced for that printing fall
-back to Scryfall's USD price of that same printing and finish, converted with the Bank of Canada's exchange rate for the
-day. While the app runs it also checks Scryfall for today's price of each card it
-recognizes (start it with `--offline` to skip that and use the database's prices). The rate is fetched once a day and saved in `data/usd_cad.json`. Offline, it uses the
+lookup and the deck builder use. **Settings, Prices and card data** runs either one now.
+While the app runs it also fetches today's Scryfall prices for your whole collection twice
+a day, and for each card it recognizes (start it with `--offline` to skip that and use the
+database's prices). The rate is fetched once a day and saved in `data/usd_cad.json`. Offline, it uses the
 last saved rate, or `USD_TO_CAD` in `config.py`. The `data/` folder is never committed, so
 your prices stay on your computer.
 
@@ -402,9 +422,13 @@ When the scanner recognizes a card, the card panel shows what it costs in Montre
 Face to Face Games first, then Card Brawlers and L'Univers de la Carte. Only that exact
 printing counts (the collector number and the set must both match, and the finish): a
 store that only has other printings of the card shows nothing rather than a wrong price.
-Each price links to the store's page for that printing. Answers are kept for 12 hours.
-The Collection has a **Montreal** column (Face to Face Games' price for that printing) from
-the weekly price check, and each card's details list every Montreal store.
+Each price links to the store's page for that printing, and a sold-out copy says so.
+Answers are kept for 12 hours. What the stores say is also saved as that printing's price
+right away, so a card you scan today is valued at Montreal's price today instead of waiting
+for the weekly check.
+The Collection has a **Montreal** column (Face to Face Games' price for that printing, or
+the next Montreal store's when Face to Face Games doesn't list it), and each card's details
+list every Montreal store.
 
 Carta Magica and L'Expédition run on Crystal Commerce, which refuses automated requests, and
 Le Valet d'Coeur sits behind a bot check, so the app can't read their prices. The card panel
