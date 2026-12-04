@@ -175,6 +175,7 @@
     tm.innerHTML = `<div class="tm-grid"></div>
       <button class="tm-hub" aria-label="Menu: dice, new game, leave table view" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="9" r="1.5" fill="currentColor"/><circle cx="15" cy="15" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg></button>
       <div class="tm-menu" hidden>
+        <button class="tm-menu-x" data-tmshut aria-label="Close the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
         <b class="tm-roll" aria-live="polite">Pick one</b>
         <div class="tm-menu-grid">
           <button class="btn ghost" data-roll="first">Who goes first?</button>
@@ -192,8 +193,21 @@
     const menu = tm.querySelector(".tm-menu"), hub = tm.querySelector(".tm-hub"), roll = tm.querySelector(".tm-roll");
     const menuShow = on => { menu.hidden = !on; hub.setAttribute("aria-expanded", on); if (on) { roll.textContent = "Pick one"; tm.querySelector("[data-tmnew]").dataset.sure = ""; tm.querySelector("[data-tmnew]").innerHTML = "New game <small>(press twice)</small>"; } };
     hub.onclick = () => menuShow(menu.hidden);
+    // The open menu covers the hub, so it closes with its X, Escape, or a tap anywhere around it.
+    // That tap only closes the menu: it doesn't also count a life point on the tile underneath.
+    let swallow = 0;
+    tm.addEventListener("pointerdown", e => {
+      if (menu.hidden || e.target.closest(".tm-menu, .tm-hub")) return;
+      e.preventDefault(); e.stopPropagation(); menuShow(false); swallow = Date.now();
+    }, true);
+    tm.addEventListener("click", e => {
+      if (swallow && Date.now() - swallow < 800) { e.preventDefault(); e.stopPropagation(); }
+      swallow = 0;
+    }, true);
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !tm.hidden && !menu.hidden) menuShow(false); });
     menu.onclick = e => {
       const b = e.target.closest("button"); if (!b) return;
+      if (b.hasAttribute("data-tmshut")) { menuShow(false); return; }
       if (b.dataset.roll) {
         const r = b.dataset.roll;
         roll.textContent = r === "first" ? `${LC.players[rnd(LC.players.length) - 1].name} goes first`

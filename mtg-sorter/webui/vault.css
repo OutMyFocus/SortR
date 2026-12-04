@@ -254,14 +254,19 @@ a.cardlink { text-decoration: none; }
 .tm-hub[aria-expanded="true"] { background: var(--accent); }
 .tm-menu { position: absolute; left: 50%; top: 50%; transform: translate(-50%, calc(-50% + 0px)); z-index: 6; width: min(340px, calc(100vw - 32px)); display: grid; gap: 12px; padding: 18px;
   border-radius: 22px; background: #15171f; border: 1px solid rgb(255 255 255 / .1); box-shadow: 0 20px 60px rgb(0 0 0 / .6); }
+.tm-menu-x { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+  background: rgb(255 255 255 / .08); color: #d7d9e0; cursor: pointer; }
+.tm-menu-x svg { width: 18px; height: 18px; }
+.tm-menu-x:hover { background: rgb(255 255 255 / .16); color: #fff; }
 .tm-grid:has(~ .tm-menu:not([hidden])) { filter: brightness(.45); }
-.tm-roll { text-align: center; font: 700 1.6rem/1.2 var(--display); min-height: 1.2em; }
+.tm-roll { text-align: center; padding-inline: 40px; font: 700 1.6rem/1.2 var(--display); min-height: 1.2em; }
 .tm-roll.pop { animation: tm-pop .35s var(--ease, ease-out); }
 @keyframes tm-pop { from { transform: scale(.7); opacity: .3; } }
-.tm-menu-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.tm-menu .btn { min-height: 48px; color: #fff; background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .14); }
+/* minmax(0, 1fr) and wrapping labels keep both columns inside the panel on narrow phones. */
+.tm-menu-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tm-menu .btn { min-width: 0; min-height: 48px; padding: 8px 10px; white-space: normal; text-align: center; line-height: 1.2; flex-wrap: wrap; gap: 2px 6px; color: #fff; background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .14); }
 .tm-menu .btn.primary { background: var(--grad, var(--accent)); border-color: transparent; }
-.tm-menu .btn small { opacity: .6; font-weight: 500; }
+.tm-menu .btn small { opacity: .6; font-weight: 500; white-space: nowrap; }
 .tm-menu .awake-pill { margin: 0; justify-self: center; background: rgb(255 255 255 / .06); border-color: rgb(255 255 255 / .14); color: #d7d9e0; }
 .tm-menu .awake-pill.on { color: #fff; }
 /* The hub sits between the rows; with 3 or 5 players it moves to sit on the line under the wide tile. */

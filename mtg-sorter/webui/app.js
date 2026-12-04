@@ -1348,7 +1348,7 @@
   buildControls();
   applyLook();
   if (window.scanFor) scanFor($("scanForRow"), $("scanFor"), { toast });
-  if (window.scanFor) deviceFor = scanFor($("deviceForRow"), $("deviceFor"), { toast, device: true, headers: scannerHeaders,
+  if (window.scanFor) deviceFor = scanFor($("deviceForRow"), $("deviceFor"), { toast, device: true, headers: scannerHeaders, ready: () => device.on,
     changed: (d) => {
       device.scanFor = d.user === d.me ? "" : d.user;
       try { localStorage.setItem("mtg-scan-for", device.scanFor); } catch (e) {}

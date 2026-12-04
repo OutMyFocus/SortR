@@ -37,6 +37,9 @@ window.scanFor = function (row, select, opts = {}) {
     try {
       // Without the machine permission the server refuses /api/machine/account (403), and the
       // row has nothing to show, so don't ask.
+      // A phone's own scanner only exists once its camera starts (app.js loads this again then);
+      // asking before that gets the machine's camera and a 409.
+      if (opts.ready && !opts.ready()) return;
       const me = window.MTGMe || await fetch("/api/me").then((r) => r.ok ? r.json() : null);
       if (!opts.device && me && me.accounts && me.perms && !me.perms.machine) { row.hidden = true; return; }
       const res = await fetch(url, { headers: headers() });
