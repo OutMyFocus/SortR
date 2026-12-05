@@ -84,6 +84,8 @@
     }
   }
   function wakeToggle() {
+    // While it says "Tap to keep the screen on", a tap on it starts it instead of turning it off.
+    if (wakeWanted && window.MTGWake && !MTGWake.on) { MTGWake.start(); return; }
     wakeWanted = !wakeWanted;
     try { localStorage.setItem(WAKE_KEY, wakeWanted ? "on" : "off"); } catch (e) { }
     if (window.MTGWake) wakeWanted ? MTGWake.start() : MTGWake.stop();
