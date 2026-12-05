@@ -559,6 +559,7 @@
       return false;
     }
     device.on = device.want = true; camIndex = "browser";
+    window.MTGWake?.start();   // the screen stays on while this phone scans
     showDeviceTools();
     device.who = $("whoInput").value.trim().slice(0, 40);
     try { localStorage.setItem("mtg-scanner-who", device.who); } catch (e) {}
@@ -759,6 +760,7 @@
     clearTimeout(sendT);
     const was = device.on;
     device.on = device.want = false; showResume(false);
+    window.MTGWake?.stop();
     device.stream?.getTracks().forEach(t => t.stop());
     device.stream = null; $("localCam").srcObject = null;
     document.querySelector(".camera").classList.remove("device");
