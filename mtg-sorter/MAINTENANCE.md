@@ -92,7 +92,7 @@ bigger SD card.
    updates, and checks it all at the end. It takes about 10 minutes:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/OutMyFocus/HomeLab/main/mtg-sorter/deploy/setup.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/OutMyFocus/SortR/main/mtg-sorter/deploy/setup.sh | bash
    ```
 4. `sudo reboot`, open the Maintenance page, and **Restore a backup**.
 
