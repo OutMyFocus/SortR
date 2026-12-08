@@ -1494,6 +1494,67 @@ def test_mault_has_two_modules_on_the_build_guides_channels(client, mault):
     assert mault["feeder"]["ok"] is True          # the feeder is a servo on the same board
 
 
+@pytest.fixture
+def flaps(client, mault, monkeypatch):
+    """The tilt-flap modules (2026-12-08), with every wait cut short."""
+    for name in ("MAULT_FLAP_UP_SECONDS", "MAULT_FLAP_HOLD", "MAULT_FLAP_DOWN_SECONDS"):
+        monkeypatch.setattr(config, name, 0.01)
+    state = client.post("/api/machine/save", json={"mault_eject": "flaps"}).get_json()
+    assert state["eject"] == "flaps", state
+    return state
+
+
+def test_mault_tilt_flaps_take_the_pusher_and_side_paddle_channels(client, flaps):
+    assert {p: v["channel"] for p, v in flaps["parts"].items()} == {
+        "m1_door": 0, "m1_flapB": 1, "m1_flapA": 2, "m2_door": 3, "m2_flapB": 4, "m2_flapA": 5}
+    assert flaps["parts"]["m1_flapA"]["positions"] == {"down": 90, "up": 159}
+    assert flaps["bins"] == [1, 2, 3, 4, 5]
+    back = client.post("/api/machine/save", json={"mault_eject": "pusher"}).get_json()
+    assert back["eject"] == "pusher" and "m1_push" in back["parts"] and "m1_flapA" not in back["parts"]
+    assert client.post("/api/machine/save", json={"mault_eject": "sideways"}).status_code != 200
+
+
+def test_mault_tilt_flap_positions_save_like_any_other(client, flaps):
+    r = client.post("/api/machine/save", json={"part": "m1_flapA", "position": "up", "angle": 150})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["parts"]["m1_flapA"]["positions"]["up"] == 150
+
+
+def _flap_angles(machine, monkeypatch):
+    sent = []
+    real = machine.set_angle
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a, *k, **kw: (sent.append((ch, a)), real(ch, a, *k, **kw))[1])
+    return sent
+
+
+@pytest.mark.parametrize("bin_no,flap,other", [(2, "m1_flapA", "m1_flapB"), (1, "m1_flapB", "m1_flapA")])
+def test_mault_tilt_flap_lifts_slowly_and_comes_back_down(client, machine, flaps, monkeypatch, bin_no, flap, other):
+    sent = _flap_angles(machine, monkeypatch)
+    r = client.post("/api/machine/drop", json={"bin": bin_no})
+    assert r.status_code == 200, r.get_json()
+    ch, pos = flaps["parts"][flap]["channel"], flaps["parts"][flap]["positions"]
+    angles = [a for c, a in sent if c == ch]
+    assert max(angles) == pytest.approx(max(pos["up"], pos["down"])) and angles[-1] == pytest.approx(pos["down"])
+    assert max(abs(b - a) for a, b in zip(angles, angles[1:])) <= 2.5      # glided, never flicked
+    still = flaps["parts"][other]
+    assert {a for c, a in sent if c == still["channel"]} <= {still["positions"]["down"]}
+    assert not [a for c, a in sent if c == flaps["parts"]["m1_door"]["channel"]
+                and a == flaps["parts"]["m1_door"]["positions"]["open"]]
+
+
+def test_mault_tilt_flaps_turn_the_pusher_camera_check_off(client, machine, flaps):
+    assert machine.camera_check() == {"on": False, "ref": {}, "trim": {}}
+
+
+def test_mault_module_2_tilt_flap_bin_lets_the_card_through_module_1_first(client, logged, machine, flaps, monkeypatch):
+    sent = _flap_angles(machine, monkeypatch)
+    assert client.post("/api/machine/drop", json={"bin": 3}).status_code == 200
+    m = moves(logged)
+    assert ("m1_door", "open") in m and ("m2_door", "open") not in m
+    up = flaps["parts"]["m2_flapB"]["positions"]["up"]
+    assert up in [a for c, a in sent if c == flaps["parts"]["m2_flapB"]["channel"]]
+
+
 def test_mault_module_1_bin_opens_the_paddle_before_the_pusher_and_no_trapdoor(client, logged, mault):
     r = client.post("/api/machine/drop", json={"bin": 2})
     assert r.status_code == 200, r.get_json()

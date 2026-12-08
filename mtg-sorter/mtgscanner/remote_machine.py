@@ -160,6 +160,9 @@ class RemoteMachine:
     def set_mault_modules(self, n: int):
         self._call("/api/machine/save", {"mault_modules": n})
 
+    def set_mault_eject(self, eject: str):
+        self._call("/api/machine/save", {"mault_eject": eject})
+
     def sort_one(self, bin_no, speed=None, drop=None, backoff=None, push=None) -> dict:
         return self._call("/api/machine/sort_one", {"bin": bin_no, "speed": speed, "drop": drop, "backoff": backoff,
                                                     "push": push},
