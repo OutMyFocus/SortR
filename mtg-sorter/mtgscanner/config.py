@@ -85,6 +85,7 @@ BED_STILL_LEVEL = 6.0
 BED_STILL_SECONDS = 1.0   # a card only the bed box outlines is looked at this often
 # A card out of sight for this long (a hand over it is shorter) counts as taken away.
 GONE_SECONDS = 0.8
+PHONE_GONE_FRAMES = 2     # a phone's pictures in a row without the card (and GONE_SECONDS) = taken away
 # Cards are recognized in parallel; 0 means one thread per CPU core (at most 8).
 IDENTIFY_THREADS = 0
 # While the picture stands still (nothing moving, no card waiting to be recognized) the
@@ -313,6 +314,8 @@ MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo
 # as Mk2's bin sensors, moved. One looks into the hopper, one into each module's gate. They read
 # once "Bin-full sensors (TCRT5000) are wired" is on, on the Machine health page (as Mk2's did).
 MAULT_GATE_PINS = {"hopper": 16, 1: 20, 2: 21}
+MAULT_ARRIVAL_CLEAR = 0.3     # gate 1 clear this long, then a card in it = a new card (the scanner starts afresh)
+MAULT_ARRIVAL_POLL = 0.03     # how often gate 1 is read for that
 MAULT_GATE_TIMEOUT = 3.0      # wait this long at most for a card to reach its module's gate
 MAULT_FEED_MAX_SECONDS = 3.0  # "Feed to the gate" turns the feeder this long at most, waiting for gate 1 to see a card
 # Mault's own app sets its servos in percent: PCA9685 ticks 120 (0 %) to 490 (100 %) at 50 Hz
