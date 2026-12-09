@@ -135,12 +135,12 @@ class Track:
         self.corners = self.seen = outline
         self.piece = False
 
-    def gone(self, now: float | None = None) -> bool:
+    def gone(self, now: float | None = None, frames: int = GONE_AFTER) -> bool:
         """True once the card has been out of sight long enough to count as taken away:
-        GONE_AFTER frames and config.GONE_SECONDS, so neither a hand passing over the
-        table nor one dropped frame makes a card lose its number and its saved mark."""
+        `frames` frames (GONE_AFTER) and config.GONE_SECONDS, so neither a hand passing over
+        the table nor one dropped frame makes a card lose its number and its saved mark."""
         now = time.monotonic() if now is None else now
-        return self.missing > GONE_AFTER and now - self.missing_since >= config.GONE_SECONDS
+        return self.missing > frames and now - self.missing_since >= config.GONE_SECONDS
 
     def note_check(self, key: str, confidence: str) -> bool:
         """Record one recognition result. Returns True once the answer is settled enough to show."""

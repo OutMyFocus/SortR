@@ -1924,3 +1924,40 @@ def test_feed_to_the_gate_without_sensors_is_a_timed_push(client, machine, mault
 def test_feed_to_the_gate_is_for_the_mault_sorter_only(client):
     client.post("/api/machine/save", json={"model": "mk2"})
     assert client.post("/api/machine/feed_gate", json={}).status_code == 400
+
+
+def test_gate_1_counts_each_card_fed_in(monkeypatch):
+    """Mault: a card in gate 1 after it was clear for MAULT_ARRIVAL_CLEAR is a new card; a
+    flicker at the sensor's edge isn't. The scanner starts afresh on each (Scanner._new_card_check)."""
+    import threading
+    from mtgscanner.machine import Machine
+    monkeypatch.setattr(config, "MACHINE_MODEL", "mault")
+    monkeypatch.setattr(config, "MAULT_ARRIVAL_CLEAR", 0.05)
+    monkeypatch.setattr(config, "MAULT_ARRIVAL_POLL", 0.0)
+    clock = {"t": 0.0}
+    m = Machine()
+    monkeypatch.setattr(m, "model", lambda: "mault")
+    # (time, gate 1 sees a card): clear, card 1, a flicker, gone, card 2, gone, card 3
+    script = [(0.0, False), (0.1, True), (0.11, False), (0.12, True), (0.5, False),
+              (0.6, True), (0.9, False), (1.0, True), (1.1, True)]
+    steps = iter(script)
+
+    class Sensors:
+        lock = threading.Lock()
+
+        def fitted(self):
+            return {"full": True}
+
+    state = {"done": False}
+
+    def sees(_sensors):
+        try:
+            clock["t"], seen = next(steps)
+        except StopIteration:
+            state["done"] = True
+            return None
+        return seen
+
+    monkeypatch.setattr(m, "_gate_1_sees", sees)
+    m._count_arrivals(stop=lambda: state["done"], sensors=Sensors(), clock=lambda: clock["t"], sleep=lambda s: None)
+    assert m.arrivals == 3
