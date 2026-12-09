@@ -1002,3 +1002,112 @@ def test_marks_cards_your_decks_still_need(db, tmp_path, monkeypatch):  # noqa: 
     show(scanner, photograph(fake_card(0)), config.STABLE_FRAMES + 2)
     (c,) = client.get("/api/state").get_json()["cards"]
     assert c["card"]["needed"] == ["Commander pile"]
+
+
+def test_copies_of_one_card_fed_back_to_back_each_count(db, tmp_path, monkeypatch):  # noqa: F811
+    """Nic, 2026-12-09: two or three copies of the same card fed one after another counted
+    as one. Each copy lands where the one before lay, so it took over that card's track and
+    its "saved" mark. Now each card the machine feeds in (gate 1, Machine.arrivals) starts
+    the table afresh; with no count (a phone, a webcam) nothing changes."""
+    scanner, client = table_app(db, tmp_path, monkeypatch, auto=True)
+    picture = photograph(fake_card(1))
+
+    class Source:
+        def read(self):
+            return picture
+
+    scanner.source = Source()
+    fed = {"n": 0}
+    scanner.card_arrivals = lambda: fed["n"]
+
+    def look(times=config.STABLE_FRAMES + 2):
+        for _ in range(times):
+            scanner._last_small = None      # never "nothing changed": the test's frames are identical
+            scanner.turn()
+
+    def rows():
+        return len(list(csv.DictReader(config.COLLECTION_CSV.open())))
+
+    look()
+    assert rows() == 1
+    look()
+    assert rows() == 1                      # the same card still lying there: saved once
+    for copies in (2, 3):
+        fed["n"] += 1                       # the next copy came in where the last one lay
+        look()
+        assert rows() == copies
+    # Without a count (a phone or webcam) the table isn't forgotten
+    scanner.card_arrivals = None
+    look()
+    assert rows() == 3
+
+
+def test_the_pi_sends_its_card_count_with_each_picture(db, tmp_path, monkeypatch):  # noqa: F811
+    """The server's scanner watches the Pi's camera: the count rides along in the stream."""
+    scanner, client = table_app(db, tmp_path, monkeypatch)
+    scanner.full_viewers = 1
+    scanner._arrivals_seen = 7
+    scanner._publish(photograph(fake_card(2)))
+    scanner.stopped = False
+    res = client.get("/stream.mjpg?full=1", buffered=False)
+    first = next(res.response)
+    res.close()
+    assert b"X-Card-Arrivals: 7\r\n" in first.split(b"\xff\xd8")[0]
+
+
+def test_the_server_reads_the_pis_card_count(monkeypatch):
+    from mtgscanner import remote_machine
+
+    class Response:
+        status_code = 200
+
+        def __init__(self, parts):
+            self.parts = parts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def iter_content(self, chunk_size):
+            yield from self.parts
+
+    picture = jpeg(np.full((48, 64, 3), 90, np.uint8))
+    part = b"--frame\r\nContent-Type: image/jpeg\r\nX-Card-Arrivals: 4\r\n\r\n" + picture + b"\r\n"
+    old = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + picture + b"\r\n"
+
+    class Http:
+        def get(self, *a, **k):
+            # split so the headers and the picture come in different chunks
+            return Response([part[:60], part[60:], old])
+
+    monkeypatch.setattr(remote_machine.RemoteCameraSource, "_pump", lambda self: None)
+    src = remote_machine.RemoteCameraSource("http://pi", key="", http=Http())
+    seen = []
+    real = src._push
+    src._push = lambda j, n=None: (seen.append(n), real(j, n))
+    src._watch()
+    assert seen == [4, None]
+    assert src.read(timeout=0.1) is not None and src.arrivals is None   # the newest picture: an older Pi's
+
+
+def test_a_copy_put_down_soon_after_on_a_phone_counts_too(db, tmp_path, monkeypatch):  # noqa: F811
+    """A phone sends a few pictures a second: it now takes 3 of them without the card (and
+    GONE_SECONDS) to see it was taken away, not 9, so a second copy put down a second later
+    is saved too. One picture without it (a hand passing) still isn't enough."""
+    from mtgscanner.camera import BrowserSource
+    scanner, client = table_app(db, tmp_path, monkeypatch, auto=True)
+    scanner.source = BrowserSource("t")
+    card = photograph(fake_card(1))
+
+    def rows():
+        return len(list(csv.DictReader(config.COLLECTION_CSV.open())))
+
+    show(scanner, card, config.STABLE_FRAMES + 2)
+    show(scanner, EMPTY, 1)
+    show(scanner, card, config.STABLE_FRAMES + 2)
+    assert rows() == 1                       # a passing hand: still the same card
+    show(scanner, EMPTY, 3)
+    show(scanner, card, config.STABLE_FRAMES + 2)
+    assert rows() == 2                       # taken away, and another copy put down
