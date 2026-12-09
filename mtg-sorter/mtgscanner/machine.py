@@ -160,6 +160,11 @@ class Machine:
         self.camera_last = {}        # part -> the last check, for the page
         self.camera_counts = {"ok": 0, "fixed": 0, "unsure": 0, "unseen": 0, "moved": 0, "stuck": 0}
         self._unseen_row = {}        # part -> checks in a row that couldn't be done
+        # Mault: cards that have come into module 1, counted from its gate sensor (watch_arrivals).
+        # The scanner starts afresh each time it goes up, so two or three copies of the same
+        # card fed one after another each count (Nic, 2026-12-09: they were seen as one card).
+        self.arrivals = 0
+        self._arrivals_thread = None
 
     # --- connecting ---------------------------------------------------------
 
@@ -924,6 +929,58 @@ class Machine:
             except Exception:
                 pass
         return seen
+
+    def watch_arrivals(self):
+        """Start counting the cards that come into module 1 (self.arrivals), in the background.
+        A card counts when gate 1 sees one after it has been clear for config.MAULT_ARRIVAL_CLEAR
+        seconds, so a card wobbling at the sensor's edge doesn't count twice. Does nothing on
+        the other machines or while the gate sensors aren't ticked as wired (asked again every
+        couple of seconds). Safe to call more than once."""
+        if self._arrivals_thread is not None:
+            return
+        self._arrivals_thread = threading.Thread(target=self._count_arrivals, name="gate-1-arrivals", daemon=True)
+        self._arrivals_thread.start()
+
+    def _gate_1_sees(self, sensors) -> bool | None:
+        try:
+            with sensors.lock:
+                low = sensors._low(int(config.MAULT_GATE_PINS[1]))
+        except Exception:
+            return None
+        return low if config.BIN_FULL_ACTIVE_LOW else not low
+
+    def _count_arrivals(self, stop=None, sensors=None, clock=time.monotonic, sleep=time.sleep):
+        from . import bin_sensors
+        sensors = sensors or bin_sensors.shared()
+        poll = float(getattr(config, "MAULT_ARRIVAL_POLL", 0.03))
+        clear_for = float(getattr(config, "MAULT_ARRIVAL_CLEAR", 0.3))
+        active, asked = False, None
+        clear_since = None      # since when gate 1 has been clear (None: it sees a card, or not known yet)
+        while not (stop and stop()):
+            now = clock()
+            if asked is None or now - asked >= 2.0:      # the settings file: not read on every poll
+                asked = now
+                try:
+                    active = self.model() == "mault" and sensors.fitted()["full"]
+                except Exception:
+                    active = False
+                if not active:
+                    clear_since = None
+            if not active:
+                sleep(0.5)
+                continue
+            sees = self._gate_1_sees(sensors)
+            now = clock()
+            if sees is None:
+                clear_since = None
+            elif not sees:
+                if clear_since is None:
+                    clear_since = now
+            else:
+                if clear_since is not None and now - clear_since >= clear_for:
+                    self.arrivals += 1
+                clear_since = None
+            sleep(poll)
 
     def _wait_for_gate(self, module):
         """Give the card until config.MAULT_GATE_TIMEOUT to show up in this module's gate before
