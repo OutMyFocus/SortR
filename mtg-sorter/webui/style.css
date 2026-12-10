@@ -1009,3 +1009,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .cam-pick { height: 38px; }
   .cam-pick select { align-self: stretch; }
 }
+
+/* A count on a menu link (cards waiting on the Check scans page). */
+.nav-count { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: .72rem; font-weight: 700; text-align: center; line-height: 1.5; }
+.more-list a .nav-count { position: absolute; top: 6px; right: 8px; margin: 0; }
+:root.side-mini .side .nav-count { position: absolute; top: 2px; right: 2px; min-width: 16px; padding: 0 4px; font-size: .62rem; }

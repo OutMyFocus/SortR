@@ -15,6 +15,7 @@ of the app use it without knowing the difference. Saved angles stay on the Pi.
 import copy
 import hmac
 import os
+import re
 import threading
 import time
 
@@ -159,6 +160,9 @@ class RemoteMachine:
 
     def set_mault_modules(self, n: int):
         self._call("/api/machine/save", {"mault_modules": n})
+
+    def set_mault_eject(self, eject: str):
+        self._call("/api/machine/save", {"mault_eject": eject})
 
     def sort_one(self, bin_no, speed=None, drop=None, backoff=None, push=None) -> dict:
         return self._call("/api/machine/sort_one", {"bin": bin_no, "speed": speed, "drop": drop, "backoff": backoff,
@@ -314,6 +318,9 @@ class RemoteLights:
         return str(self.link._call("/api/lights/spi-on", {}).get("message") or "")
 
 
+ARRIVALS = re.compile(rb"X-Card-Arrivals: *(\d+)")
+
+
 class RemoteCameraSource:
     """The sorter Pi's camera, watched from the server: the Pi's live stream (/stream.mjpg)
     becomes the server scanner's pictures, so the server's Scan page shows and recognizes
@@ -332,6 +339,10 @@ class RemoteCameraSource:
         self.error: str | None = "Connecting to the sorter's Pi…"
         self._cond = threading.Condition()
         self._frame, self._seq, self._given, self._stop = None, 0, 0, False
+        # The Pi's count of cards fed into the camera's spot, sent with each picture
+        # (X-Card-Arrivals): for the picture read() handed out last. None from an older Pi.
+        self.arrivals = None
+        self._frame_arrivals = None
         self._count, self._since = 0, time.monotonic()
         self._resp = None
         self._thread = threading.Thread(target=self._pump, name="pi-camera", daemon=True)
@@ -370,17 +381,18 @@ class RemoteCameraSource:
                 while True:
                     start = buf.find(b"\xff\xd8")
                     if start < 0:
-                        buf = buf[-1:]
+                        buf = buf[-256:]    # the part's headers, when the picture starts in the next chunk
                         break
                     end = buf.find(b"\xff\xd9", start + 2)
                     if end < 0:
-                        buf = buf[start:]
+                        buf = buf[start - min(start, 256):]
                         break
+                    counts = ARRIVALS.findall(buf[max(0, start - 256):start])
                     jpeg, buf = buf[start:end + 2], buf[end + 2:]
-                    self._push(jpeg)
+                    self._push(jpeg, int(counts[-1]) if counts else None)
             self.error = "The Pi's stream ended."
 
-    def _push(self, jpeg: bytes):
+    def _push(self, jpeg: bytes, arrivals: int | None = None):
         frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             return
@@ -390,6 +402,7 @@ class RemoteCameraSource:
             self.camera_fps, self._count, self._since = self._count / (now - self._since), 0, now
         with self._cond:
             self._frame, self._seq = frame, self._seq + 1
+            self._frame_arrivals = arrivals
             self.size = (frame.shape[1], frame.shape[0])
             self.error = None
             self._cond.notify_all()
@@ -403,6 +416,7 @@ class RemoteCameraSource:
             if not self._cond.wait_for(lambda: self._seq > seq or self._stop, timeout) or self._stop:
                 return None
             self._given = self._seq
+            self.arrivals = self._frame_arrivals
             return self._frame
 
     def info(self) -> dict:

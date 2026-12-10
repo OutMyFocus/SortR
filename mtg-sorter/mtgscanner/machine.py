@@ -52,9 +52,23 @@ def model_of(saved: dict) -> str:
     return getattr(config, "MACHINE_MODEL", "mault")
 
 
-def parts_for(model: str) -> dict:
-    """{part: (channel, {position: angle})} as config.py has them, for that machine."""
+def eject_of(saved: dict) -> str:
+    """The Mault sorter's card ejector: "flaps" (tilt flaps) or "pusher" (pusher + side
+    paddles), as the Calibrate page saved it, else config.MAULT_EJECT."""
+    eject = saved.get("mault_eject", getattr(config, "MAULT_EJECT", "pusher"))
+    return "flaps" if eject == "flaps" else "pusher"
+
+
+def is_mault_parts(parts) -> bool:
+    return parts is config.SERVOS_MAULT or parts is getattr(config, "SERVOS_MAULT_FLAPS", None)
+
+
+def parts_for(model: str, saved: dict | None = None) -> dict:
+    """{part: (channel, {position: angle})} as config.py has them, for that machine (the
+    Mault sorter's tilt-flap parts when that ejector is saved)."""
     if model == "mault":
+        if eject_of(load_saved() if saved is None else saved) == "flaps":
+            return config.SERVOS_MAULT_FLAPS
         return config.SERVOS_MAULT
     return config.SERVOS_MK2 if model == "mk2" else config.SERVOS
 
@@ -160,6 +174,11 @@ class Machine:
         self.camera_last = {}        # part -> the last check, for the page
         self.camera_counts = {"ok": 0, "fixed": 0, "unsure": 0, "unseen": 0, "moved": 0, "stuck": 0}
         self._unseen_row = {}        # part -> checks in a row that couldn't be done
+        # Mault: cards that have come into module 1, counted from its gate sensor (watch_arrivals).
+        # The scanner starts afresh each time it goes up, so two or three copies of the same
+        # card fed one after another each count (Nic, 2026-12-09: they were seen as one card).
+        self.arrivals = 0
+        self._arrivals_thread = None
 
     # --- connecting ---------------------------------------------------------
 
@@ -259,6 +278,27 @@ class Machine:
                     except (RuntimeError, OSError):
                         pass     # no servo board here: nothing is holding anyway
 
+    def mault_eject(self) -> str:
+        """"flaps" or "pusher": what tips the card off a Mault module (eject_of)."""
+        return eject_of(load_saved())
+
+    @saves
+    def set_mault_eject(self, eject: str):
+        """Tilt flaps or pusher + side paddles. The flaps sit on the pusher's and side paddles'
+        channels with other angles, so those servos let go: nothing is driven to an angle
+        that was saved for the other parts."""
+        if eject not in ("flaps", "pusher"):
+            raise ValueError("The card ejector is \"flaps\" or \"pusher\"")
+        saved = load_saved()
+        saved["mault_eject"] = eject
+        self._write(saved)
+        for part, (channel, _) in config.SERVOS_MAULT.items():
+            if part.endswith(("_push", "_paddle")):
+                try:
+                    self.set_angle(channel, None)
+                except (RuntimeError, OSError):
+                    pass     # no servo board here: nothing is holding anyway
+
     def bins(self) -> dict:
         """The bins this machine can drop into: {number: how}."""
         if self.model() == "mk2":
@@ -277,7 +317,7 @@ class Machine:
         all_saved = load_saved()
         model = model_of(all_saved)
         saved = all_saved.get(self._servos_key(model), {})
-        parts = copy.deepcopy(parts_for(model))
+        parts = copy.deepcopy(parts_for(model, all_saved))
         if model == "mault":    # only the modules that are built (Calibrate page)
             built = self.mault_modules()
             parts = {p: v for p, v in parts.items() if not (p[:1] == "m" and p[1:2].isdigit() and int(p[1]) > built)}
@@ -316,7 +356,7 @@ class Machine:
         """Keep an angle as a part's named position, e.g. save_position("pins", "down", 58)."""
         saved = load_saved()
         model = model_of(saved)
-        parts = parts_for(model)
+        parts = parts_for(model, saved)
         if part not in parts or position not in parts[part][1]:
             raise ValueError(f"Unknown part or position: {part} {position}")
         angle = round(max(0.0, min(180.0, float(angle))), 1)
@@ -419,7 +459,7 @@ class Machine:
         itself the first time and never runs without a reference. A reference or trim that was
         mangled in the file counts as not there. Not the Mault sorter: off, nothing."""
         saved = load_saved()
-        if model_of(saved) != "mault":
+        if model_of(saved) != "mault" or eject_of(saved) == "flaps":    # the flaps have no pusher to watch
             return {"on": False, "ref": {}, "trim": {}}
         raw = saved.get("pusher_camera")
         raw = raw if isinstance(raw, dict) else {}
@@ -535,7 +575,7 @@ class Machine:
         parts = self.parts()
         if angle is not None and parts is config.SERVOS_MK2:
             self._stop_up_before_push(channel, angle)
-        held = (config.SERVO_KEEP_HOLDING_MAULT if parts is config.SERVOS_MAULT else
+        held = (config.SERVO_KEEP_HOLDING_MAULT if is_mault_parts(parts) else
                 getattr(config, "SERVO_KEEP_HOLDING_MK2" if parts is config.SERVOS_MK2 else "SERVO_KEEP_HOLDING", ()))
         keep = {parts[p][0] for p in held if p in parts}
         # The camera check's trim and nudge go UNDER a Mault pusher's angle, here and nowhere
@@ -543,7 +583,7 @@ class Machine:
         # for. The Calibrate page fills its slider from that and saves what the slider shows,
         # so a trim on top would creep into the saved positions (Nic, 2026-11-30).
         sent = angle
-        if parts is config.SERVOS_MAULT:
+        if is_mault_parts(parts):
             if angle is None or angle != self.angles.get(channel):
                 self._nudges.pop(channel, None)      # a nudge belongs to one stay at one angle
             if angle is not None:
@@ -877,7 +917,11 @@ class Machine:
                 time.sleep(stagger)
             if through:
                 time.sleep(float(config.MAULT_SLIDE_SECONDS) * len(through))
-            if module is not None:
+            if module is not None and f"m{module}_flapA" in servos:
+                if wait_for_card:
+                    self._wait_for_gate(module)
+                self._tip_flap(servos[f"m{module}_{config.MAULT_FLAP_FOR_SIDE[side]}"])
+            elif module is not None:
                 if f"m{module}_push" not in servos:
                     raise ValueError(f"The Mault sorter has no module {module}")
                 if wait_for_card:
@@ -901,10 +945,27 @@ class Machine:
                 self.check_pusher(f"m{module}_push", side)
         finally:
             for m in modules:
-                for part, position in ((f"m{m}_push", "centre"), (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
+                for part, position in ((f"m{m}_flapA", "down"), (f"m{m}_flapB", "down"), (f"m{m}_push", "centre"),
+                                       (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
                     if part in servos:
                         self.move(part, position)
                         time.sleep(stagger)
+
+    def _tip_flap(self, flap):
+        """Lift a tilt flap slowly (config.MAULT_FLAP_UP_SECONDS) so the card slides off over
+        its hinge into the bin, wait (MAULT_FLAP_HOLD), and bring it back down
+        (MAULT_FLAP_DOWN_SECONDS). Both moves glide (_sweep): a jump flicks the card."""
+        channel, positions = flap
+        down, up = float(positions["down"]), float(positions["up"])
+        span = abs(up - down)
+        start = self.angles.get(channel)
+        if start is None or abs(float(start) - down) > 0.5:
+            self.set_angle(channel, down)
+        if span > 0:
+            self._sweep(channel, down, up, span / max(0.1, float(config.MAULT_FLAP_UP_SECONDS)))
+        time.sleep(float(config.MAULT_FLAP_HOLD))
+        if span > 0:
+            self._sweep(channel, up, down, span / max(0.1, float(config.MAULT_FLAP_DOWN_SECONDS)))
 
     def gates(self) -> dict:
         """The Mault sorter's card sensors: {"hopper": cards in it?, 1: card in module 1's gate?, ...}.
@@ -924,6 +985,58 @@ class Machine:
             except Exception:
                 pass
         return seen
+
+    def watch_arrivals(self):
+        """Start counting the cards that come into module 1 (self.arrivals), in the background.
+        A card counts when gate 1 sees one after it has been clear for config.MAULT_ARRIVAL_CLEAR
+        seconds, so a card wobbling at the sensor's edge doesn't count twice. Does nothing on
+        the other machines or while the gate sensors aren't ticked as wired (asked again every
+        couple of seconds). Safe to call more than once."""
+        if self._arrivals_thread is not None:
+            return
+        self._arrivals_thread = threading.Thread(target=self._count_arrivals, name="gate-1-arrivals", daemon=True)
+        self._arrivals_thread.start()
+
+    def _gate_1_sees(self, sensors) -> bool | None:
+        try:
+            with sensors.lock:
+                low = sensors._low(int(config.MAULT_GATE_PINS[1]))
+        except Exception:
+            return None
+        return low if config.BIN_FULL_ACTIVE_LOW else not low
+
+    def _count_arrivals(self, stop=None, sensors=None, clock=time.monotonic, sleep=time.sleep):
+        from . import bin_sensors
+        sensors = sensors or bin_sensors.shared()
+        poll = float(getattr(config, "MAULT_ARRIVAL_POLL", 0.03))
+        clear_for = float(getattr(config, "MAULT_ARRIVAL_CLEAR", 0.3))
+        active, asked = False, None
+        clear_since = None      # since when gate 1 has been clear (None: it sees a card, or not known yet)
+        while not (stop and stop()):
+            now = clock()
+            if asked is None or now - asked >= 2.0:      # the settings file: not read on every poll
+                asked = now
+                try:
+                    active = self.model() == "mault" and sensors.fitted()["full"]
+                except Exception:
+                    active = False
+                if not active:
+                    clear_since = None
+            if not active:
+                sleep(0.5)
+                continue
+            sees = self._gate_1_sees(sensors)
+            now = clock()
+            if sees is None:
+                clear_since = None
+            elif not sees:
+                if clear_since is None:
+                    clear_since = now
+            else:
+                if clear_since is not None and now - clear_since >= clear_for:
+                    self.arrivals += 1
+                clear_since = None
+            sleep(poll)
 
     def _wait_for_gate(self, module):
         """Give the card until config.MAULT_GATE_TIMEOUT to show up in this module's gate before
@@ -1188,7 +1301,8 @@ class Machine:
         servos = self.servos()
         pause = float(getattr(config, "MAULT_RECENTRE_PAUSE", 0.3))
         for m in range(1, self.mault_modules() + 1):
-            for part, position in ((f"m{m}_push", "centre"), (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
+            for part, position in ((f"m{m}_flapA", "down"), (f"m{m}_flapB", "down"), (f"m{m}_push", "centre"),
+                                   (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
                 if part in servos:
                     self.move(part, position)
                     time.sleep(pause)
@@ -1294,6 +1408,8 @@ class Machine:
             return float(getattr(config, "MK2_PUSH_SPEED", 45)) or None
         if model == "mault" and part in getattr(config, "MAULT_PUSHERS", ()):
             return float(getattr(config, "MAULT_PUSH_SPEED", 0)) or None
+        if model == "mault" and part in getattr(config, "MAULT_FLAPS", ()):
+            return float(getattr(config, "MAULT_FLAP_SPEED", 0)) or None    # never slammed up or down
         return None
 
     def _sweep(self, channel, a, b, speed=None):
@@ -1441,6 +1557,7 @@ class Machine:
                 "models": MODELS,
                 "gates": {str(k): v for k, v in self.gates().items()} if model == "mault" else None,
                 "modules": self.mault_modules() if model == "mault" else None,
+                "eject": self.mault_eject() if model == "mault" else None,
                 "camera_check": cam,
                 "pulse": list(self.pulse_range()),
                 "percent_ticks": list(getattr(config, "MAULT_PERCENT_TICKS", (120, 490))),
@@ -1584,6 +1701,8 @@ def add_machine_routes(app, machine: Machine, web_dir):
             return answer(lambda: machine.set_model(str(body["model"])), SAVING, guard="check")
         if "mault_modules" in body:
             return answer(lambda: machine.set_mault_modules(body["mault_modules"]), SAVING, guard="check")
+        if "mault_eject" in body:
+            return answer(lambda: machine.set_mault_eject(str(body["mault_eject"])), SAVING, guard="check")
         if "home_at_startup" in body:
             return answer(lambda: machine.set_home_at_startup(bool(body["home_at_startup"])), SAVING)
         if "wide_travel" in body:

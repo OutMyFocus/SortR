@@ -52,6 +52,10 @@ SURE_DISTANCE = 60     # this close, with this much margin, and the card is "sur
 SURE_MARGIN = 10
 LIKELY_DISTANCE = 75   # ...this close with at least LIKELY_MARGIN is "likely", else "unsure"
 LIKELY_MARGIN = 5
+# A saved card goes on the Check scans page (review.py) when it has look-alike printings and
+# their small details chose this one by less than this (0: only the fingerprint chose), or
+# when the match was only "likely".
+REVIEW_PRINTING_LEAD = 0.05
 CANDIDATE_DISTANCE = 90    # other cards no further than this are offered as alternatives
 # Scans learned in the Train tab come from your own camera, so they share its light
 # and background with every new scan, which can make unrelated cards look a little
@@ -85,6 +89,7 @@ BED_STILL_LEVEL = 6.0
 BED_STILL_SECONDS = 1.0   # a card only the bed box outlines is looked at this often
 # A card out of sight for this long (a hand over it is shorter) counts as taken away.
 GONE_SECONDS = 0.8
+PHONE_GONE_FRAMES = 2     # a phone's pictures in a row without the card (and GONE_SECONDS) = taken away
 # Cards are recognized in parallel; 0 means one thread per CPU core (at most 8).
 IDENTIFY_THREADS = 0
 # While the picture stands still (nothing moving, no card waiting to be recognized) the
@@ -233,11 +238,38 @@ SERVOS_MAULT = {
 # with one module first (2026-11-29): module 2's servos and bins 3 and 4 stay hidden until then,
 # and the end bin (5) is wherever a card goes when it drops through module 1's floor.
 MAULT_MODULES = 1
-SERVO_HOME_MAULT = {"m1_push": "centre", "m2_push": "centre", "m1_paddle": "closed", "m2_paddle": "closed",
+# Tilt-flap modules (Nic, 2026-12-08: "the pusher arms are the problem"): the pusher and the side
+# paddles are gone. Two flaps lie flat under the card, hinged at their outer edges; lifting one
+# tips the card off that side into its bin. Flap A (the right side, bin 2 / 4) is on the old
+# pusher servo, Flap B (the left side, bin 1 / 3) on the old side-paddle servo, so the channels
+# stay as they were. The Calibrate page's "Card ejector" switch picks these instead of
+# SERVOS_MAULT. Starting angles from the build guide: Flap A's crank goes on at 90 and turns
+# about 69 degrees, Flap B's at 35 and turns about 110 (Wider servo travel on). Set both on
+# the Calibrate page: what's saved there wins.
+SERVOS_MAULT_FLAPS = {
+    "m1_door":  (0, {"closed": 155, "open": 50}),
+    "m1_flapB": (1, {"down": 35, "up": 145}),     # module 1, left: bin 1
+    "m1_flapA": (2, {"down": 90, "up": 159}),     # module 1, right: bin 2
+    "m2_door":  (3, {"closed": 155, "open": 50}),
+    "m2_flapB": (4, {"down": 35, "up": 145}),     # module 2, left: bin 3
+    "m2_flapA": (5, {"down": 90, "up": 159}),     # module 2, right: bin 4
+}
+MAULT_EJECT = "flaps"          # "flaps" (the tilt-flap modules, built 2026-12-09) or "pusher", until the Calibrate page saves one
+MAULT_FLAP_FOR_SIDE = {"right": "flapA", "left": "flapB"}
+MAULT_FLAPS = ("m1_flapA", "m1_flapB", "m2_flapA", "m2_flapB")
+# A flap lifts slowly so the card slides off instead of being flicked (the design's tests: a
+# 1.5 s lift landed every card, a 0.8 s one left some behind), waits, and comes back down.
+MAULT_FLAP_UP_SECONDS = 1.5
+MAULT_FLAP_HOLD = 0.4
+MAULT_FLAP_DOWN_SECONDS = 0.8
+MAULT_FLAP_SPEED = 60          # degrees a second for any other flap move (Calibrate page, Home)
+SERVO_HOME_MAULT = {"m1_flapA": "down", "m1_flapB": "down", "m2_flapA": "down", "m2_flapB": "down",
+                    "m1_push": "centre", "m2_push": "centre", "m1_paddle": "closed", "m2_paddle": "closed",
                     "m1_door": "closed", "m2_door": "closed"}
 # The pushers hold too: let go after 1.5 s, a pusher is limp and its linkage, a card or a
 # hand drags it off the angle it was sent to, so "Go to" a saved angle looked wrong (2026-11-30).
-SERVO_KEEP_HOLDING_MAULT = ("m1_door", "m2_door", "m1_paddle", "m2_paddle", "m1_push", "m2_push")
+SERVO_KEEP_HOLDING_MAULT = ("m1_door", "m2_door", "m1_paddle", "m2_paddle", "m1_push", "m2_push",
+                            "m1_flapA", "m1_flapB", "m2_flapA", "m2_flapB")
 HOME_AT_STARTUP_MAULT = False  # as Mk2: guessed angles could push a part into the frame
 # Mault bins: number -> (module, side). Bin 5 is the end bin: the card goes through every trapdoor.
 SORT_BINS_MAULT = {1: (1, "left"), 2: (1, "right"), 3: (2, "left"), 4: (2, "right"), 5: (None, "end")}
@@ -313,6 +345,8 @@ MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo
 # as Mk2's bin sensors, moved. One looks into the hopper, one into each module's gate. They read
 # once "Bin-full sensors (TCRT5000) are wired" is on, on the Machine health page (as Mk2's did).
 MAULT_GATE_PINS = {"hopper": 16, 1: 20, 2: 21}
+MAULT_ARRIVAL_CLEAR = 0.3     # gate 1 clear this long, then a card in it = a new card (the scanner starts afresh)
+MAULT_ARRIVAL_POLL = 0.03     # how often gate 1 is read for that
 MAULT_GATE_TIMEOUT = 3.0      # wait this long at most for a card to reach its module's gate
 MAULT_FEED_MAX_SECONDS = 3.0  # "Feed to the gate" turns the feeder this long at most, waiting for gate 1 to see a card
 # Mault's own app sets its servos in percent: PCA9685 ticks 120 (0 %) to 490 (100 %) at 50 Hz
