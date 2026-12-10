@@ -13,9 +13,12 @@
     decks: '<rect x="9" y="4" width="10" height="14" rx="1.8" transform="rotate(12 14 11)" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="5" y="5" width="10" height="14" rx="1.8" transform="rotate(-8 10 12)" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     wishlist: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     offers: '<path d="M5 9h13l-3.5-3.5M19 15H6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    review: '<rect x="5" y="3.5" width="14" height="17" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8.500 12.500 2.500 2.500 4.500-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    places: '<path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5v-7Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m4 8.5 8 4.5 8-4.5M12 13v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     history: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     bins: '<path d="M3.5 9h17l-1.5 10.5h-14L3.5 9ZM8 9V5.5h8V9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 12v4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     calibrate: '<path d="M5 7h8m4 0h2M5 12h3m4 0h7M5 17h10m4 0h0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+    passes: '<path d="M4 7h9a4 4 0 0 1 0 8H7m0 0 3-3m-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 17h3M17 20h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     machine: '<path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     cards: '<circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15 15 5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     play: '<rect x="4" y="4" width="16" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/><circle cx="15" cy="15" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>',
@@ -47,10 +50,13 @@
     { key: "wishlist", href: "/wishlist", label: "Wishlist", desc: "Cards you want, and your trade binder" },
     { key: "news", href: "/news", label: "News", desc: "New sets, previews and ban announcements" },
     { key: "cards", href: "/cards", label: "Card lookup", desc: "Any Commander card, with Canadian prices" },
+    { key: "review", href: "/review", label: "Check scans", desc: "Cards the scanner wasn't sure about" },
+    { key: "places", href: "/places", label: "Places", desc: "Which box, binder or deck each card is in" },
     { key: "history", href: "/history", label: "Scan history", desc: "Past scanning sessions" },
     { key: "decks", href: "/decks", label: "Decks", desc: "Build decks, check them and find upgrades" },
     { key: "play", href: "/play", label: "Play", desc: "Life counter and the games log" },
     { key: "machine", href: "/machine", label: "Machine", desc: "Test the servos and feeder" },
+    { key: "passes", href: "/machine/passes", label: "Sort in passes", desc: "More piles than bins: every color, or A to Z" },
     { key: "calibrate", href: "/machine/calibrate", label: "Calibrate", desc: "Set up the Mault sorter's servos and sensors" },
     { key: "health", href: "/machine/health", label: "Machine health", desc: "Everything the sorter reports, live" },
     { key: "bins", href: "/bins", label: "Bins", desc: "What goes in each bin" },
@@ -60,8 +66,8 @@
   ];
   const LINKS = ["home", "scan", "collection", "decks", "cards", "offers", "play", "settings"];
   const GROUPS = [
-    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "history", "news"] },
-    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "calibrate", "health", "bins", "lights", "maintenance"] },
+    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "places", "review", "history", "news"] },
+    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "passes", "calibrate", "health", "bins", "lights", "maintenance"] },
   ];
   const TABS = LINKS.slice(0, 4);                       // the phone's tab bar
   const REST = LINKS.slice(4);                          // the sheet's first block
@@ -422,6 +428,15 @@
     // One page left in a group (a member's Machine has only the bins): no fold for one link.
     for (const s of side.querySelectorAll(".side-fold")) s.classList.toggle("lone", [...s.querySelectorAll("a")].filter(a => !a.hidden).length === 1);
   }
+  // How many saved cards wait on the Check scans page: a count on its link (and on More).
+  function markReview(n) {
+    for (const a of document.querySelectorAll('[data-key="review"]')) {
+      a.querySelector(".nav-count")?.remove();
+      if (n > 0) a.insertAdjacentHTML("beforeend", `<span class="nav-count" aria-label="${n} to check">${n > 99 ? "99+" : n}</span>`);
+    }
+  }
+  window.SortRReview = markReview;      // the Check scans page updates it as cards are checked
+  fetch("/api/review/count").then(r => r.ok ? r.json() : null).then(js => { if (js) markReview(js.count); }).catch(() => {});
   const healthCard = side.querySelector(".side-health");
   function markHealth(h) {
     const state = h.overall === "ok" || blocked.has("maintenance") ? "" : h.overall;

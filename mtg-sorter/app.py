@@ -45,12 +45,15 @@ from mtgscanner.exchange import load_rate
 from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
+from mtgscanner.places import add_places_routes
+from mtgscanner import review
 from mtgscanner.home import add_home_routes
 from mtgscanner.kindle import add_kindle_routes
 from mtgscanner.sets import add_sets_routes
 from mtgscanner.news import add_news_routes
 from mtgscanner.bins import add_bins_routes
 from mtgscanner.decks import add_deck_routes
+from mtgscanner.allocation import add_allocation_routes
 from mtgscanner.combos import add_combo_routes
 from mtgscanner.upgrades import add_upgrade_routes
 from mtgscanner.deck_ideas import add_idea_routes
@@ -69,9 +72,10 @@ from mtgscanner.remote_machine import RemoteCameraSource, RemoteLights, RemoteMa
 from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify_card, identify_filled,
                                   identify_outlines)
 from mtgscanner.sort_run import add_sort_run_routes
+from mtgscanner.passes import add_passes_routes
 from mtgscanner.sorting import card_price, choose_bin
 from mtgscanner.system import ON_PI, add_system_routes
-from mtgscanner.tracking import Track, free_number, is_piece, pair_up
+from mtgscanner.tracking import GONE_AFTER, Track, free_number, is_piece, pair_up
 from mtgscanner.training import forget_all, ready_to_learn, train
 from mtgscanner.vault_prices import VaultPrices
 
@@ -229,6 +233,13 @@ class Scanner:
         self.tracks: list[Track] = []  # the cards in view (see tracking.py)
         self._ids = itertools.count(1)
         self._table = 0   # goes up each time the tracks are forgotten (see process)
+        # The Mault sorter's count of cards come into module 1 (Machine.arrivals, read through
+        # card_arrivals on the Pi, sent along with each picture to the server). Each time it
+        # goes up the table starts afresh, so a copy of the card before it is a new card,
+        # not that card still lying there (Nic, 2026-12-09).
+        self.card_arrivals = None    # () -> int, for this computer's own camera
+        self._arrivals_seen = None   # the count the cards on the table belong to
+        self.arrivals_full = None    # and the one that goes with jpeg_full
         self.foil = False
         self.proxy = False  # every card saved is marked a proxy (scanning a proxy deck)
         self.auto = False
@@ -654,6 +665,7 @@ class Scanner:
                 self.forget_tracks()
         if new is not None:
             old, self.source = self.source, new
+            self._arrivals_seen = None
             self.started = False  # "Starting camera…" until the new one's first picture
             if hasattr(old, "release"):
                 old.release()
@@ -671,6 +683,7 @@ class Scanner:
                     self.stopped = True
             time.sleep(0.2)
             return
+        self._new_card_check()
         if self.rotate or self.crop:
             frame = view.apply(frame, self.rotate, self.crop)
         self._last_view = frame
@@ -700,6 +713,34 @@ class Scanner:
         self._seen = frame
         self.process(frame)
 
+    def _arrivals_now(self) -> int | None:
+        """How many cards the machine has fed into the camera's spot so far, for the picture
+        just read: the Pi's stream says so (RemoteCameraSource.arrivals), and on the Pi the
+        machine's gate sensor counts them. None when nothing counts them (a phone, a webcam)."""
+        counted = getattr(self.source, "arrivals", None)
+        if counted is not None:
+            return int(counted)
+        if self.card_arrivals is None or isinstance(self.source, (BrowserSource, RemoteCameraSource)):
+            return None
+        try:
+            return int(self.card_arrivals())
+        except Exception:
+            return None
+
+    def _new_card_check(self):
+        """A new card came in where the last one lay: forget what's on the table, so the card
+        gets a fresh look and is saved again even when it's another copy of the same card.
+        Before, a copy fed right after the first sat where that one had been and took over its
+        track (and its "saved" mark), so 2 or 3 copies fed back to back counted as one."""
+        now = self._arrivals_now()
+        if now is None:
+            return
+        if self._arrivals_seen is not None and now != self._arrivals_seen:
+            with self.lock:
+                self.forget_tracks()
+                self._last_small = None     # look at the next picture whatever it looks like
+        self._arrivals_seen = now
+
     def _still(self, frame) -> bool:
         """True when the picture is the same as the last one looked at and no card on the
         table is waiting for an answer, so the scanner can take it easy (SCAN_IDLE_FPS)."""
@@ -723,16 +764,18 @@ class Scanner:
         with self.lock:
             self.started = True
             self.frame_size = (frame.shape[1], frame.shape[0])
-            self.jpeg_full = full
+            self.jpeg_full, self.arrivals_full = full, self._arrivals_seen
 
     def process(self, frame):
         """Find every card in one camera picture and update what's known about each."""
         t0 = time.perf_counter()
+        # Read before looking at the picture: when the table is forgotten meanwhile (a sort
+        # run starting its next card), this picture may still show the card before it.
+        table = self._table
         cards, numbers = self._find(frame)
         t1 = time.perf_counter()
         now = time.monotonic()
         with self.lock:
-            table = self._table
             matched, new, gone = pair_up(self.tracks, cards)
             # A card held only by the bed box is looked at again soon: with no edge of its
             # own, the camera can't tell by its outline that it's been taken away.
@@ -798,11 +841,16 @@ class Scanner:
                 t.filled = isinstance(outlines, FilledFrame)
                 self.tracks.append(t)
                 self._update(t, outlines, result, frame)
+            # A phone sends a few pictures a second, so GONE_AFTER pictures took it 2-4 s to
+            # see a card was taken away, and a copy of it put down sooner took over its saved
+            # mark (2026-12-09). The time (config.GONE_SECONDS) still keeps a passing hand out.
+            gone_frames = (config.PHONE_GONE_FRAMES if isinstance(self.source, BrowserSource)
+                           else GONE_AFTER)
             for t in gone:
                 if not t.missing:
                     t.missing_since = now
                 t.missing += 1
-                if t.gone(now) and t in self.tracks:  # card taken away
+                if t.gone(now, gone_frames) and t in self.tracks:  # card taken away
                     self.finish_capture(t)
                     self.tracks.remove(t)
             self._note_speed(t0, t1, t2)
@@ -841,6 +889,7 @@ class Scanner:
             card = t.card
         elif card is not None:
             t.printing_lead = result.printing_lead
+            t.lookalikes = tuple(result.lookalikes or ())
         t.corners, t.distance, t.margin = result.corners, result.distance, result.margin
         t.seen = np.asarray(outlines[0], np.float32)
         t.piece = card is not None and is_piece(t.seen, t.corners)
@@ -890,7 +939,7 @@ class Scanner:
             )  # a guess, with the alternatives, never auto-saved
         else:
             t.status, t.confidence = "locked", t.streak_conf
-        if self.auto and t.status == "locked" and not t.saved:
+        if self.auto and t.status == "locked" and not t.saved and not getattr(self, "hold_saves", False):
             self._save(shown, self.foil, t, auto=True)
 
     def collection(self):
@@ -907,7 +956,8 @@ class Scanner:
         price = card_price(card, foil, self.vault, self.live)
         with accounts.acting_as(self.account):   # before it's saved: then it isn't missing any more
             needed = needed_for(card.name)
-        scanned_at = add_card(path, card, foil, bin_label, price, self.owner, proxy=self.proxy)
+        scanned_at = add_card(path, card, foil, bin_label, price, self.owner, proxy=self.proxy,
+                              check=review.doubt(track, card))
         with accounts.acting_as(self.account):   # their own alerts and wishlist
             special = not self.proxy and self._special(card, price[0], needed)
         self._light("valuable" if special else "saved")
@@ -1190,17 +1240,21 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     watcher = add_feed_watch_routes(app, scanner, machine)  # Feed one card, watching the camera
     add_tuning_routes(app, watcher, machine)               # the tuning run round the bins
     run = add_sort_run_routes(app, watcher, scanner, machine)   # Start sorting: the machine on its own
+    add_passes_routes(app, machine, WEB)                    # /machine/passes: more piles than bins
     add_health_routes(app, scanner, machine, WEB, run)      # the /machine/health page: everything it reports
     add_kindle_routes(app, machine, run)                    # /kindle: the sorter's panel for a Kindle's browser
     add_lights_routes(app, scanner.lights, WEB)  # the /lights page
     add_system_routes(app, scanner, machine, WEB)  # the /maintenance page
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
+    add_allocation_routes(app, scanner)  # which deck uses which copy, and what's still to buy
     add_upgrade_routes(app, scanner)  # the deck builder's upgrade path (EDHREC)
     add_combo_routes(app, scanner)  # the deck builder's combos (Commander Spellbook)
     add_idea_routes(app, scanner)  # deck ideas from your own cards
     add_bins_routes(app, scanner, WEB)  # the /bins page
     add_history_routes(app, scanner, WEB)  # the /history page
+    add_places_routes(app, scanner, WEB)  # the /places page: which box each card is in
+    review.add_review_routes(app, scanner, WEB)  # the /review page: scans the scanner wasn't sure of
     add_wishlist_routes(app, scanner, WEB)  # the /wishlist page and alerts
     offers.install(app, scanner, WEB)  # trades between members (the /offers page)
     push.add_push_routes(app, scanner, WEB)  # notifications on phones (Settings)
@@ -1315,6 +1369,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             try:
                 while not sc.stopped:
                     jpeg = sc.jpeg_full if full else sc.jpeg
+                    arrivals = sc.arrivals_full if full else None
                     picture = jpeg if jpeg is not None else last
                     now = time.monotonic()
                     if picture is None:
@@ -1322,8 +1377,11 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                             return
                     elif picture is not last or now - sent_at >= STREAM_RESEND_SECONDS:
                         last, sent_at = picture, now
+                        # The server's scanner learns from this when the machine fed a new card
+                        # (Scanner._new_card_check); a page's <img> ignores it.
+                        count = b"" if arrivals is None else b"X-Card-Arrivals: %d\r\n" % arrivals
                         yield (
-                            b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + picture + b"\r\n"
+                            b"--frame\r\nContent-Type: image/jpeg\r\n" + count + b"\r\n" + picture + b"\r\n"
                         )
                     time.sleep(0.04)
             finally:
@@ -2086,6 +2144,11 @@ def main():
         # Mk2: the relay gives the servos, feeder and lights their 5 V (MK2.md, Power)
         print("Machine: the power relay is on.")
         time.sleep(0.3)   # let the 5 V settle before the light bars are sent their colour
+    if isinstance(machine, Machine):
+        # The Mault sorter's gate 1 counts the cards fed in; each one starts the table afresh,
+        # so copies of one card fed back to back each count (Scanner._new_card_check).
+        machine.watch_arrivals()
+        scanner.card_arrivals = lambda: machine.arrivals
     scanner.lights = make_lights()
     scanner.lights.start()  # shows the saved color (nothing happens without light bars)
     threading.Thread(target=scanner.run, daemon=True).start()

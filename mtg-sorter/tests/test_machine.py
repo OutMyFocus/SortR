@@ -1341,6 +1341,18 @@ def test_a_fresh_install_drives_the_mault_sorter(client, monkeypatch):
     assert "First machine" not in page and "data-model" not in page
 
 
+def test_a_fresh_install_drives_the_tilt_flaps(client, monkeypatch):
+    # Nic, 2026-12-09: the tilt-flap modules are built, so a fresh install drives the flaps
+    from conftest import SHIPPED_MAULT_EJECT
+    assert SHIPPED_MAULT_EJECT == "flaps"
+    monkeypatch.setattr(config, "MACHINE_MODEL", "mault")
+    monkeypatch.setattr(config, "MAULT_EJECT", SHIPPED_MAULT_EJECT)
+    state = client.get("/api/machine").get_json()
+    assert state["eject"] == "flaps"
+    assert sorted(state["parts"]) == ["m1_door", "m1_flapA", "m1_flapB"]
+    assert state["parts"]["m1_flapA"]["channel"] == 2 and state["parts"]["m1_flapB"]["channel"] == 1
+
+
 def test_reset_keeps_which_machine_it_is(client, mk2):
     client.post("/api/machine/save", json={"part": "stop", "position": "down", "angle": 112})
     state = client.post("/api/machine/reset", json={}).get_json()
@@ -1492,6 +1504,67 @@ def test_mault_has_two_modules_on_the_build_guides_channels(client, mault):
     assert mault["bins"] == [1, 2, 3, 4, 5]
     assert mault["home_at_startup"] is False
     assert mault["feeder"]["ok"] is True          # the feeder is a servo on the same board
+
+
+@pytest.fixture
+def flaps(client, mault, monkeypatch):
+    """The tilt-flap modules (2026-12-08), with every wait cut short."""
+    for name in ("MAULT_FLAP_UP_SECONDS", "MAULT_FLAP_HOLD", "MAULT_FLAP_DOWN_SECONDS"):
+        monkeypatch.setattr(config, name, 0.01)
+    state = client.post("/api/machine/save", json={"mault_eject": "flaps"}).get_json()
+    assert state["eject"] == "flaps", state
+    return state
+
+
+def test_mault_tilt_flaps_take_the_pusher_and_side_paddle_channels(client, flaps):
+    assert {p: v["channel"] for p, v in flaps["parts"].items()} == {
+        "m1_door": 0, "m1_flapB": 1, "m1_flapA": 2, "m2_door": 3, "m2_flapB": 4, "m2_flapA": 5}
+    assert flaps["parts"]["m1_flapA"]["positions"] == {"down": 90, "up": 159}
+    assert flaps["bins"] == [1, 2, 3, 4, 5]
+    back = client.post("/api/machine/save", json={"mault_eject": "pusher"}).get_json()
+    assert back["eject"] == "pusher" and "m1_push" in back["parts"] and "m1_flapA" not in back["parts"]
+    assert client.post("/api/machine/save", json={"mault_eject": "sideways"}).status_code != 200
+
+
+def test_mault_tilt_flap_positions_save_like_any_other(client, flaps):
+    r = client.post("/api/machine/save", json={"part": "m1_flapA", "position": "up", "angle": 150})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["parts"]["m1_flapA"]["positions"]["up"] == 150
+
+
+def _flap_angles(machine, monkeypatch):
+    sent = []
+    real = machine.set_angle
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a, *k, **kw: (sent.append((ch, a)), real(ch, a, *k, **kw))[1])
+    return sent
+
+
+@pytest.mark.parametrize("bin_no,flap,other", [(2, "m1_flapA", "m1_flapB"), (1, "m1_flapB", "m1_flapA")])
+def test_mault_tilt_flap_lifts_slowly_and_comes_back_down(client, machine, flaps, monkeypatch, bin_no, flap, other):
+    sent = _flap_angles(machine, monkeypatch)
+    r = client.post("/api/machine/drop", json={"bin": bin_no})
+    assert r.status_code == 200, r.get_json()
+    ch, pos = flaps["parts"][flap]["channel"], flaps["parts"][flap]["positions"]
+    angles = [a for c, a in sent if c == ch]
+    assert max(angles) == pytest.approx(max(pos["up"], pos["down"])) and angles[-1] == pytest.approx(pos["down"])
+    assert max(abs(b - a) for a, b in zip(angles, angles[1:])) <= 2.5      # glided, never flicked
+    still = flaps["parts"][other]
+    assert {a for c, a in sent if c == still["channel"]} <= {still["positions"]["down"]}
+    assert not [a for c, a in sent if c == flaps["parts"]["m1_door"]["channel"]
+                and a == flaps["parts"]["m1_door"]["positions"]["open"]]
+
+
+def test_mault_tilt_flaps_turn_the_pusher_camera_check_off(client, machine, flaps):
+    assert machine.camera_check() == {"on": False, "ref": {}, "trim": {}}
+
+
+def test_mault_module_2_tilt_flap_bin_lets_the_card_through_module_1_first(client, logged, machine, flaps, monkeypatch):
+    sent = _flap_angles(machine, monkeypatch)
+    assert client.post("/api/machine/drop", json={"bin": 3}).status_code == 200
+    m = moves(logged)
+    assert ("m1_door", "open") in m and ("m2_door", "open") not in m
+    up = flaps["parts"]["m2_flapB"]["positions"]["up"]
+    assert up in [a for c, a in sent if c == flaps["parts"]["m2_flapB"]["channel"]]
 
 
 def test_mault_module_1_bin_opens_the_paddle_before_the_pusher_and_no_trapdoor(client, logged, mault):
@@ -1924,3 +1997,119 @@ def test_feed_to_the_gate_without_sensors_is_a_timed_push(client, machine, mault
 def test_feed_to_the_gate_is_for_the_mault_sorter_only(client):
     client.post("/api/machine/save", json={"model": "mk2"})
     assert client.post("/api/machine/feed_gate", json={}).status_code == 400
+
+
+def test_gate_1_counts_each_card_fed_in(monkeypatch):
+    """Mault: a card in gate 1 after it was clear for MAULT_ARRIVAL_CLEAR is a new card; a
+    flicker at the sensor's edge isn't. The scanner starts afresh on each (Scanner._new_card_check)."""
+    import threading
+    from mtgscanner.machine import Machine
+    monkeypatch.setattr(config, "MACHINE_MODEL", "mault")
+    monkeypatch.setattr(config, "MAULT_ARRIVAL_CLEAR", 0.05)
+    monkeypatch.setattr(config, "MAULT_ARRIVAL_POLL", 0.0)
+    clock = {"t": 0.0}
+    m = Machine()
+    monkeypatch.setattr(m, "model", lambda: "mault")
+    # (time, gate 1 sees a card): clear, card 1, a flicker, gone, card 2, gone, card 3
+    script = [(0.0, False), (0.1, True), (0.11, False), (0.12, True), (0.5, False),
+              (0.6, True), (0.9, False), (1.0, True), (1.1, True)]
+    steps = iter(script)
+
+    class Sensors:
+        lock = threading.Lock()
+
+        def fitted(self):
+            return {"full": True}
+
+    state = {"done": False}
+
+    def sees(_sensors):
+        try:
+            clock["t"], seen = next(steps)
+        except StopIteration:
+            state["done"] = True
+            return None
+        return seen
+
+    monkeypatch.setattr(m, "_gate_1_sees", sees)
+    m._count_arrivals(stop=lambda: state["done"], sensors=Sensors(), clock=lambda: clock["t"], sleep=lambda s: None)
+    assert m.arrivals == 3
+
+
+# --- Sorting again without saving, and sorting in passes (passes.py) --------------------
+
+def test_sort_run_can_sort_cards_again_without_saving_them(watched, quick_sort, db):
+    client, scanner, machine, cams = watched
+    scanner.auto = True                       # the scanner's own Auto-save keeps out of it too
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))     # Card 1, $4.50 -> bin 2
+    r = client.post("/api/machine/sort", json={"max_cards": 2, "speed": 0.8, "save": False})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert d["save"] is False
+    assert [(c["status"], c["bin"], c.get("resort")) for c in d["cards"]] == [("saved", 2, True)] * 2
+    assert d["cards"][0]["price"] == pytest.approx(4.5 * config.USD_TO_CAD, abs=0.01)
+    assert scanner.session == [] and not config.COLLECTION_CSV.exists()     # nothing was saved
+    assert scanner.hold_saves is False        # and the scanner saves again afterwards
+
+
+def test_sorting_in_passes_runs_one_step_of_the_plan(watched, quick_sort, db):
+    """The first machine has bins 1 to 3: piles go into bins 1 and 2, bin 3 is kept for
+    unread cards. Six rarity piles: step 1 splits them 3 and 3, step 2 takes bin 1 again."""
+    from mtgscanner import passes
+    from mtgscanner.library import read_rows
+    client, scanner, machine, cams = watched
+    js = client.get("/api/machine/passes?by=rarity").get_json()
+    assert js["bins"] == [1, 2] and js["unread"] == 3
+    steps = js["plan"]["steps"]
+    assert steps[0]["bins"][0]["piles"] == ["Mythics", "Rares", "Uncommons"] and steps[0]["bins"][0]["next"] == 2
+    assert steps[1]["load"] == {"step": 1, "bin": 1, "label": "Mythics + Rares + Uncommons"}
+    assert [b["piles"] for b in steps[1]["bins"]] == [["Mythics"], ["Rares", "Uncommons"]]
+    # every pile ends up alone in a bin of some step
+    final = sorted(p for s in steps for b in s["bins"] if b["final"] for p in b["piles"])
+    assert final == sorted(p["label"] for p in passes.piles("rarity"))
+    assert client.get("/api/machine/passes?by=nonsense").status_code == 400
+    assert client.post("/api/machine/sort", json={"pass": {"by": "rarity", "step": 99}}).status_code == 400
+
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))     # a rare
+    r = client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "pass": {"by": "rarity", "step": 1}})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert [(c["bin"], c["bin_label"]) for c in d["cards"]] == [(1, "Mythics + Rares + Uncommons")]
+    assert d["save"] is True and len(scanner.session) == 1       # step 1 saves new cards
+    # the saved row says the bin it really dropped into (the Places page asks about bins)
+    assert [r["Bin"] for r in read_rows(config.COLLECTION_CSV)] == ["Mythics + Rares + Uncommons"]
+
+    r = client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "pass": {"by": "rarity", "step": 2}})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert [(c["bin"], c["bin_label"]) for c in d["cards"]] == [(2, "Rares + Uncommons")]
+    assert d["save"] is False and len(scanner.session) == 1      # later steps never save again
+
+
+def test_a_pass_plan_uses_as_few_runs_as_it_can():
+    from mtgscanner import passes
+    p = passes.plan("color", [1, 2, 3, 4], 5)
+    assert p["piles"] == 8 and len(p["steps"]) == 3 and p["rounds"] == 2
+    assert [b["piles"] for b in p["steps"][0]["bins"]] == [["Lands"], ["White"], ["Blue", "Black", "Red"],
+                                                           ["Green", "Multicolor", "Colorless"]]
+    letters = passes.plan("letter", [1, 2, 3, 4], 5)
+    assert letters["piles"] == 27 and len(letters["steps"]) == 9 and letters["rounds"] == 3
+    # the end bin (a tray no rule can name) is the run's unread bin
+    rules = passes.rules_for("color", 1, [1, 2, 3, 4], 5)
+    assert rules["unread"] == 5 and rules["names"]["5"] == rules["names"]["0"] and rules["fallback"] == 0
+    assert rules["names"]["3"] == "Blue + Black + Red"
+    # without a spare tray the last bin is kept for unread cards
+    rules = passes.rules_for("color", 1, [1, 2, 3], 4)
+    assert "unread" not in rules and rules["fallback"] == 4
+
+
+def test_a_runs_own_unread_bin_takes_unread_cards(monkeypatch):
+    from mtgscanner import sort_rules
+    from mtgscanner.sort_run import SortRun
+    monkeypatch.setattr(sort_rules, "trays", lambda: config.SORT_BINS_MAULT)
+    rules = sort_rules.clean({**sort_rules.default_rules(), "unread": 5})
+    assert SortRun.unread_tray(rules) == 5 and SortRun.tray_for(rules, 0) == 5 and SortRun.tray_for(rules, 2) == 2
+    monkeypatch.setattr(sort_rules, "trays", lambda: config.SORT_BINS)       # a sorter with no bin 5
+    assert SortRun.unread_tray(rules) == config.SORT_FALLBACK_BIN

@@ -101,6 +101,69 @@ def public(o: dict, me: str) -> dict:
                 "give_value": value(o["give"]), "get_value": value(o["get"])}
 
 
+MATCH_CARDS = 40       # cards shown on each side of one suggested trade
+
+
+def _spare(scanner, username: str) -> tuple[list[dict], dict[str, list[str]]]:
+    """What a member could part with, and what they're after.
+
+    Could part with: every real card in their trade binder, and copies of a card past what
+    their own decks use (never a card they still want themselves). Each card comes with
+    "qty" (how many are free) and "for_trade". After: {name key: [why]}, why being
+    "wishlist" or a deck's name."""
+    from . import allocation, decks, play, wishlist
+    with accounts.acting_as(username):
+        cards = list(_cards_of(scanner, username).values())
+        binder = {play._binder_key(c) for c in play.load_binder()}
+        wants: dict[str, list[str]] = {k: ["wishlist"] for k in wishlist.wanted_names()}
+        for key, names in decks.deck_needs().items():
+            wants.setdefault(key, []).extend(names)
+        with scanner.lock:
+            rows = read_rows(accounts.collection_csv(username))
+        used = {k: u["need"] for k, u in allocation.uses(decks.load_decks(), rows).items()}
+    owned: dict[str, int] = {}
+    for c in cards:
+        if not c["proxy"]:
+            owned[decks.name_key(c["name"])] = owned.get(decks.name_key(c["name"]), 0) + c["qty"]
+    out = []
+    for c in sorted(cards, key=lambda c: -(c["price"] or 0)):
+        if c["proxy"]:
+            continue
+        key = decks.name_key(c["name"])
+        for_trade = play._binder_key(c) in binder
+        free = c["qty"] if for_trade else 0 if key in wants else min(c["qty"], owned[key] - used.get(key, 0))
+        if free > 0:
+            owned[key] -= 0 if for_trade else free        # two printings never share one spare copy
+            out.append({"key": c["key"], "qty": free, "name": c["name"], "set": c["set"], "number": c["number"],
+                        "foil": c["foil"], "price": c["price"], "image": c.get("image", ""), "for_trade": for_trade})
+    return out, wants
+
+
+def matches(scanner, me: str) -> list[dict]:
+    """Trades that would work, one entry per member: their spare cards you're after ("get")
+    and your spare cards they're after ("give"). Members with nothing either way are left
+    out; the ones where both sides gain come first."""
+    def side(spare, wants):
+        hits = [c | {"why": wants[k]} for c in spare if (k := name_key(c["name"])) in wants]
+        hits.sort(key=lambda c: (not c["for_trade"], -(c["price"] or 0)))
+        return hits
+
+    from .decks import name_key
+    mine, my_wants = _spare(scanner, me)
+    out = []
+    for u in accounts.usernames():
+        if u == me:
+            continue
+        theirs, their_wants = _spare(scanner, u)
+        get, give = side(theirs, my_wants), side(mine, their_wants)
+        if get or give:
+            out.append({"username": u, "name": name_of(u), "get": get[:MATCH_CARDS], "give": give[:MATCH_CARDS],
+                        "get_count": len(get), "give_count": len(give),
+                        "get_value": value(get), "give_value": value(give)})
+    out.sort(key=lambda m: (not (m["get"] and m["give"]), -(m["get_value"] + m["give_value"])))
+    return out
+
+
 def send(scanner, me: str, to: str, give, get, note="", counter_of="") -> dict:
     to = str(to or "").strip().lower()
     if to == me:
@@ -226,6 +289,13 @@ def install(app, scanner, web_dir):
         from . import decks, wishlist
         return jsonify({"user": accounts.current(), "wishlist": sorted(wishlist.wanted_names()),
                         "decks": decks.deck_needs()})
+
+    @app.get("/api/offers/matches")
+    def offers_matches():
+        """Trades that would work between you and each member (see matches())."""
+        if not accounts.enabled() or not accounts.current():
+            return jsonify({"matches": []})
+        return jsonify({"matches": matches(scanner, accounts.current())})
 
     @app.get("/offers")
     def offers_page():
