@@ -180,7 +180,7 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
     for r in rows:
         key = row_key(r)
         g = groups.setdefault(key, {"rows": [], "qty": 0, "paid_sum": 0.0, "paid_n": 0, "bought_sum": 0.0,
-                                    "bought_n": 0, "cond": {}, "lang": {}, "tags": set()})
+                                    "bought_n": 0, "cond": {}, "lang": {}, "tags": set(), "where": {}})
         g["rows"].append(r)
         g["qty"] += qty(r)
         if (p := _float(r.get("Price CAD"))) is not None:   # the price of each copy in the row
@@ -193,6 +193,9 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
         g["cond"][c] = g["cond"].get(c, 0) + qty(r)
         g["lang"][lang] = g["lang"].get(lang, 0) + qty(r)
         g["tags"].update(row_tags(r))
+        place = (r.get("Location") or "").strip()
+        w = g["where"].setdefault(place.lower(), [place, 0])
+        w[1] += qty(r)
 
     rules = sort_rules.load()   # once, not once a card
     counting = sort_rules.uses(rules, "copies")
@@ -252,6 +255,13 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
             "bin": bin_no,
             "bin_label": bin_label,
             "sorted_into": last.get("Bin", ""),
+            # Where the copies are kept (the Places page): [{place, qty}], named places first.
+            # "place" is the first of them ("" when none has been put away), "loose" the
+            # copies with no place yet.
+            "places": [{"place": w[0], "qty": w[1]} for w in
+                       sorted((w for k, w in g["where"].items() if k), key=lambda w: (-w[1], w[0].lower()))],
+            "place": max((w for k, w in g["where"].items() if k), key=lambda w: w[1], default=["", 0])[0],
+            "loose": g["where"].get("", ["", 0])[1],
             "first": min(times) if times else "",
             "last": max(times) if times else "",
             "image": f"https://api.scryfall.com/cards/{card_id}?format=image&version=normal" if known or
@@ -505,6 +515,7 @@ def set_quantity(path: Path, key: str, count: int) -> bool:
             extra = dict(rows[found[-1]])
             extra["Quantity"] = str(count - have)
             extra["Scanned at"] = datetime.now().isoformat(timespec="seconds")
+            extra["Check"] = ""     # copies added by hand were never in doubt
             rows.append(extra)
         else:
             drop = have - count
@@ -576,11 +587,12 @@ def take_copies(rows: list[dict], want: dict[str, int]) -> tuple[list[dict], lis
 
 def set_details(path: Path, keys: list[str], condition: str | None = None, language: str | None = None,
                 paid: float | None | bool = False, tags: list[str] | None = None,
-                add_tag: str = "", remove_tag: str = "", proxy: bool | None = None) -> int:
+                add_tag: str = "", remove_tag: str = "", proxy: bool | None = None,
+                location: str | None = None) -> int:
     """Change every copy of these printings at once: their condition, language, the price
     paid for each (None clears it; False leaves it), their tags (a whole new list), add
-    or take off one tag, or mark them proxies (proxy True) or real cards (False). Returns
-    how many printings were found."""
+    or take off one tag, or mark them proxies (proxy True) or real cards (False), or say where
+    they're kept (location, "" for nowhere yet). Returns how many printings were found."""
     wanted = set()
     for key in keys:
         wanted.add(split_key(key))
@@ -606,6 +618,8 @@ def set_details(path: Path, keys: list[str], condition: str | None = None, langu
                 r["Tags"] = ", ".join(have[:MAX_TAGS])
             if proxy is not None:
                 r["Proxy"] = "yes" if proxy else ""
+            if location is not None:
+                r["Location"] = location
         if found:
             write_rows(path, rows)
     return len(found)
@@ -798,6 +812,11 @@ def lookup(scanner, card_id: str) -> Card | None:
 
 # --- Web routes ---------------------------------------------------------------------------
 
+def _place_names() -> list[str]:
+    from . import places
+    return [p["name"] for p in places.load_places()]
+
+
 def add_collection_routes(app, scanner, web_dir):
     """The Collection page and its API, added to the scanner app."""
     refresh = {"running": False, "done": 0, "total": 0, "updated": 0, "error": ""}
@@ -826,6 +845,7 @@ def add_collection_routes(app, scanner, web_dir):
             # As [code, name] lists: jsonify would put a dict's keys in A-Z order
             "conditions": list(CONDITIONS.items()),
             "languages": list(LANGUAGES.items()),
+            "places": _place_names(),
         })
 
     def body() -> dict:
@@ -976,6 +996,15 @@ def add_collection_routes(app, scanner, web_dir):
             if not isinstance(js["proxy"], bool):
                 return jsonify({"error": "proxy is true or false"}), 400
             change["proxy"] = js["proxy"]
+        if js.get("location") is not None:
+            from . import places   # (places.py reads rows with this module)
+            where = places.clean_name(js["location"])
+            if where:
+                try:
+                    where = places.add_place(where)["name"]   # a new name joins the list of places
+                except ValueError as e:
+                    return jsonify({"error": str(e)}), 400
+            change["location"] = where
         if not change:
             return jsonify({"error": "Nothing to change"}), 400
         try:
