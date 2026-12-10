@@ -211,7 +211,9 @@
       <label class="inline">Cards <input type="number" id="sortMax" min="0" max="1000" value="0" title="0 = until the hopper is empty"></label>
       <button class="btn primary" id="sortStart">Start sorting</button>
       <button class="btn ghost" id="sortStop">Stop</button>
+      <label class="inline" title="For cards that are in your collection already: they're read and dropped into their bins, and not saved a second time"><input type="checkbox" id="sortNoSave"> Already in my collection (sort only)</label>
     </div>
+    <p class="sub">More piles than bins (every color, A to Z)? <a href="/machine/passes">Sort in passes</a>.</p>
     <p class="sub" id="sortStatus"></p>
     <div class="row" id="sortWait" hidden>
       <span class="sub" id="sortWaitText"></span>
@@ -547,7 +549,7 @@ function showSort(d) {
   if (d.error) { $("sortStatus").textContent = d.error; return; }
   const cards = d.cards || [], c = d.counts || {};
   const where = d.running ? "Sorting" : (d.done ? `Done: ${d.done}` : "Not started");
-  $("sortStatus").textContent = `${where}. ${cards.length} card${cards.length === 1 ? "" : "s"}: ${c.saved || 0} saved (${money(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unknown. Speed ${d.speed ?? "-"}.`;
+  $("sortStatus").textContent = `${where}. ${cards.length} card${cards.length === 1 ? "" : "s"}: ${c.saved || 0} ${d.save === false ? "sorted, not saved again" : "saved"} (${money(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unknown. Speed ${d.speed ?? "-"}.`;
   const wanted = d.wanted ? ` · Wanted cards: ${d.wanted.found} of ${d.wanted.cards} pulled into bin ${d.wanted.bin}` : "";
   $("sortTally").textContent = (d.tally || []).map((t) => `Bin ${t.bin} (${t.label}): ${t.cards}`).join(" · ") + wanted + (d.warning ? ` — ${d.warning}` : "");
   $("sortTable").hidden = cards.length === 0;
@@ -563,7 +565,7 @@ function showSort(d) {
   if (!d.running && sortTimer) { clearInterval(sortTimer); sortTimer = null; }
 }
 scanFor($("scanForRow"), $("scanFor"), { note: $("scanForNote"), toast });
-$("sortStart").onclick = async () => showSort(await tuneApi("/api/machine/sort", { max_cards: +$("sortMax").value, speed: +$("feedSpeed").value }));
+$("sortStart").onclick = async () => showSort(await tuneApi("/api/machine/sort", { max_cards: +$("sortMax").value, speed: +$("feedSpeed").value, ...($("sortNoSave").checked ? { save: false } : {}) }));
 $("sortStop").onclick = async () => showSort(await tuneApi("/api/machine/sort/stop", {}));
 for (const b of document.querySelectorAll("[data-decide]"))
   b.onclick = async () => showSort(await tuneApi("/api/machine/sort/decide", { action: b.dataset.decide }));

@@ -60,3 +60,6 @@
 .off-side .search { flex: 0 0 auto; }
 .wanted { color: var(--good); font-style: normal; font-weight: 600; }
 .off-side select.field { width: 100%; }
+.off-match .trade-match { border-style: dashed; }
+.off-card.ft { border-color: color-mix(in oklab, var(--accent) 55%, var(--line)); }
+.off-cards .more { align-self: center; }
