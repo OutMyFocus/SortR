@@ -2034,3 +2034,82 @@ def test_gate_1_counts_each_card_fed_in(monkeypatch):
     monkeypatch.setattr(m, "_gate_1_sees", sees)
     m._count_arrivals(stop=lambda: state["done"], sensors=Sensors(), clock=lambda: clock["t"], sleep=lambda s: None)
     assert m.arrivals == 3
+
+
+# --- Sorting again without saving, and sorting in passes (passes.py) --------------------
+
+def test_sort_run_can_sort_cards_again_without_saving_them(watched, quick_sort, db):
+    client, scanner, machine, cams = watched
+    scanner.auto = True                       # the scanner's own Auto-save keeps out of it too
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))     # Card 1, $4.50 -> bin 2
+    r = client.post("/api/machine/sort", json={"max_cards": 2, "speed": 0.8, "save": False})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert d["save"] is False
+    assert [(c["status"], c["bin"], c.get("resort")) for c in d["cards"]] == [("saved", 2, True)] * 2
+    assert d["cards"][0]["price"] == pytest.approx(4.5 * config.USD_TO_CAD, abs=0.01)
+    assert scanner.session == [] and not config.COLLECTION_CSV.exists()     # nothing was saved
+    assert scanner.hold_saves is False        # and the scanner saves again afterwards
+
+
+def test_sorting_in_passes_runs_one_step_of_the_plan(watched, quick_sort, db):
+    """The first machine has bins 1 to 3: piles go into bins 1 and 2, bin 3 is kept for
+    unread cards. Six rarity piles: step 1 splits them 3 and 3, step 2 takes bin 1 again."""
+    from mtgscanner import passes
+    from mtgscanner.library import read_rows
+    client, scanner, machine, cams = watched
+    js = client.get("/api/machine/passes?by=rarity").get_json()
+    assert js["bins"] == [1, 2] and js["unread"] == 3
+    steps = js["plan"]["steps"]
+    assert steps[0]["bins"][0]["piles"] == ["Mythics", "Rares", "Uncommons"] and steps[0]["bins"][0]["next"] == 2
+    assert steps[1]["load"] == {"step": 1, "bin": 1, "label": "Mythics + Rares + Uncommons"}
+    assert [b["piles"] for b in steps[1]["bins"]] == [["Mythics"], ["Rares", "Uncommons"]]
+    # every pile ends up alone in a bin of some step
+    final = sorted(p for s in steps for b in s["bins"] if b["final"] for p in b["piles"])
+    assert final == sorted(p["label"] for p in passes.piles("rarity"))
+    assert client.get("/api/machine/passes?by=nonsense").status_code == 400
+    assert client.post("/api/machine/sort", json={"pass": {"by": "rarity", "step": 99}}).status_code == 400
+
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))     # a rare
+    r = client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "pass": {"by": "rarity", "step": 1}})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert [(c["bin"], c["bin_label"]) for c in d["cards"]] == [(1, "Mythics + Rares + Uncommons")]
+    assert d["save"] is True and len(scanner.session) == 1       # step 1 saves new cards
+    # the saved row says the bin it really dropped into (the Places page asks about bins)
+    assert [r["Bin"] for r in read_rows(config.COLLECTION_CSV)] == ["Mythics + Rares + Uncommons"]
+
+    r = client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "pass": {"by": "rarity", "step": 2}})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert [(c["bin"], c["bin_label"]) for c in d["cards"]] == [(2, "Rares + Uncommons")]
+    assert d["save"] is False and len(scanner.session) == 1      # later steps never save again
+
+
+def test_a_pass_plan_uses_as_few_runs_as_it_can():
+    from mtgscanner import passes
+    p = passes.plan("color", [1, 2, 3, 4], 5)
+    assert p["piles"] == 8 and len(p["steps"]) == 3 and p["rounds"] == 2
+    assert [b["piles"] for b in p["steps"][0]["bins"]] == [["Lands"], ["White"], ["Blue", "Black", "Red"],
+                                                           ["Green", "Multicolor", "Colorless"]]
+    letters = passes.plan("letter", [1, 2, 3, 4], 5)
+    assert letters["piles"] == 27 and len(letters["steps"]) == 9 and letters["rounds"] == 3
+    # the end bin (a tray no rule can name) is the run's unread bin
+    rules = passes.rules_for("color", 1, [1, 2, 3, 4], 5)
+    assert rules["unread"] == 5 and rules["names"]["5"] == rules["names"]["0"] and rules["fallback"] == 0
+    assert rules["names"]["3"] == "Blue + Black + Red"
+    # without a spare tray the last bin is kept for unread cards
+    rules = passes.rules_for("color", 1, [1, 2, 3], 4)
+    assert "unread" not in rules and rules["fallback"] == 4
+
+
+def test_a_runs_own_unread_bin_takes_unread_cards(monkeypatch):
+    from mtgscanner import sort_rules
+    from mtgscanner.sort_run import SortRun
+    monkeypatch.setattr(sort_rules, "trays", lambda: config.SORT_BINS_MAULT)
+    rules = sort_rules.clean({**sort_rules.default_rules(), "unread": 5})
+    assert SortRun.unread_tray(rules) == 5 and SortRun.tray_for(rules, 0) == 5 and SortRun.tray_for(rules, 2) == 2
+    monkeypatch.setattr(sort_rules, "trays", lambda: config.SORT_BINS)       # a sorter with no bin 5
+    assert SortRun.unread_tray(rules) == config.SORT_FALLBACK_BIN

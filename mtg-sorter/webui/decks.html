@@ -96,6 +96,18 @@ The deck builder (checks, mana curve, test hands) appears below for any deck of 
       </div>
     </section>
 
+    <section class="panel alloc" id="alloc" hidden aria-labelledby="allocTitle">
+      <div class="panel-head">
+        <div><h3 id="allocTitle">Cards your decks share</h3><p class="sub" id="allocSub"></p></div>
+        <div class="seg small" id="allocSeg" role="group" aria-label="Show">
+          <button data-a="shared" aria-pressed="true">Shared cards</button><button data-a="buy" aria-pressed="false">Still to buy</button>
+        </div>
+      </div>
+      <div class="alloc-tiles" id="allocTiles"></div>
+      <div class="alloc-list" id="allocList"></div>
+      <div class="alloc-foot"><button class="btn ghost" id="allocCopy" hidden><svg><use href="#i-copy" /></svg>Copy the list to buy</button><button class="btn ghost" id="allocMore" hidden>Show all</button></div>
+    </section>
+
     <section class="builder vault" id="builder" hidden>
       <div class="builder-head">
         <div class="panel">
@@ -214,5 +226,6 @@ The deck builder (checks, mana curve, test hands) appears below for any deck of 
   <script src="/static/upgrades.js"></script>
   <script src="/static/combos.js"></script>
   <script src="/static/ideas.js"></script>
+  <script src="/static/alloc.js"></script>
 </body>
 </html>
