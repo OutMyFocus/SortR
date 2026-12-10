@@ -45,12 +45,15 @@ from mtgscanner.exchange import load_rate
 from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
+from mtgscanner.places import add_places_routes
+from mtgscanner import review
 from mtgscanner.home import add_home_routes
 from mtgscanner.kindle import add_kindle_routes
 from mtgscanner.sets import add_sets_routes
 from mtgscanner.news import add_news_routes
 from mtgscanner.bins import add_bins_routes
 from mtgscanner.decks import add_deck_routes
+from mtgscanner.allocation import add_allocation_routes
 from mtgscanner.combos import add_combo_routes
 from mtgscanner.upgrades import add_upgrade_routes
 from mtgscanner.deck_ideas import add_idea_routes
@@ -69,6 +72,7 @@ from mtgscanner.remote_machine import RemoteCameraSource, RemoteLights, RemoteMa
 from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify_card, identify_filled,
                                   identify_outlines)
 from mtgscanner.sort_run import add_sort_run_routes
+from mtgscanner.passes import add_passes_routes
 from mtgscanner.sorting import card_price, choose_bin
 from mtgscanner.system import ON_PI, add_system_routes
 from mtgscanner.tracking import GONE_AFTER, Track, free_number, is_piece, pair_up
@@ -885,6 +889,7 @@ class Scanner:
             card = t.card
         elif card is not None:
             t.printing_lead = result.printing_lead
+            t.lookalikes = tuple(result.lookalikes or ())
         t.corners, t.distance, t.margin = result.corners, result.distance, result.margin
         t.seen = np.asarray(outlines[0], np.float32)
         t.piece = card is not None and is_piece(t.seen, t.corners)
@@ -934,7 +939,7 @@ class Scanner:
             )  # a guess, with the alternatives, never auto-saved
         else:
             t.status, t.confidence = "locked", t.streak_conf
-        if self.auto and t.status == "locked" and not t.saved:
+        if self.auto and t.status == "locked" and not t.saved and not getattr(self, "hold_saves", False):
             self._save(shown, self.foil, t, auto=True)
 
     def collection(self):
@@ -951,7 +956,8 @@ class Scanner:
         price = card_price(card, foil, self.vault, self.live)
         with accounts.acting_as(self.account):   # before it's saved: then it isn't missing any more
             needed = needed_for(card.name)
-        scanned_at = add_card(path, card, foil, bin_label, price, self.owner, proxy=self.proxy)
+        scanned_at = add_card(path, card, foil, bin_label, price, self.owner, proxy=self.proxy,
+                              check=review.doubt(track, card))
         with accounts.acting_as(self.account):   # their own alerts and wishlist
             special = not self.proxy and self._special(card, price[0], needed)
         self._light("valuable" if special else "saved")
@@ -1234,17 +1240,21 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     watcher = add_feed_watch_routes(app, scanner, machine)  # Feed one card, watching the camera
     add_tuning_routes(app, watcher, machine)               # the tuning run round the bins
     run = add_sort_run_routes(app, watcher, scanner, machine)   # Start sorting: the machine on its own
+    add_passes_routes(app, machine, WEB)                    # /machine/passes: more piles than bins
     add_health_routes(app, scanner, machine, WEB, run)      # the /machine/health page: everything it reports
     add_kindle_routes(app, machine, run)                    # /kindle: the sorter's panel for a Kindle's browser
     add_lights_routes(app, scanner.lights, WEB)  # the /lights page
     add_system_routes(app, scanner, machine, WEB)  # the /maintenance page
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
+    add_allocation_routes(app, scanner)  # which deck uses which copy, and what's still to buy
     add_upgrade_routes(app, scanner)  # the deck builder's upgrade path (EDHREC)
     add_combo_routes(app, scanner)  # the deck builder's combos (Commander Spellbook)
     add_idea_routes(app, scanner)  # deck ideas from your own cards
     add_bins_routes(app, scanner, WEB)  # the /bins page
     add_history_routes(app, scanner, WEB)  # the /history page
+    add_places_routes(app, scanner, WEB)  # the /places page: which box each card is in
+    review.add_review_routes(app, scanner, WEB)  # the /review page: scans the scanner wasn't sure of
     add_wishlist_routes(app, scanner, WEB)  # the /wishlist page and alerts
     offers.install(app, scanner, WEB)  # trades between members (the /offers page)
     push.add_push_routes(app, scanner, WEB)  # notifications on phones (Settings)

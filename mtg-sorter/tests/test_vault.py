@@ -818,3 +818,71 @@ def test_manabox_proxies_come_in_marked(db):  # noqa: F811
     text = "Name,Set code,Collector number,Foil,Quantity,Proxy\nSol Ring,C21,263,normal,1,true\nIsland,FDN,1,normal,1,false\n"
     client.post("/api/sources/manabox", json={"csv": text, "name": "Deck"})
     assert [(r["Name"], r["Proxy"]) for r in rows()] == [("Sol Ring", "yes"), ("Island", "")]
+
+
+MOXFIELD_CSV = '''"Count","Tradelist Count","Name","Edition","Condition","Language","Foil","Tags","Last Modified","Collector Number","Alter","Proxy","Purchase Price"
+"2","0","Sol Ring","c21","Near Mint","English","","","2026-01-01","263","False","False",""
+"1","1","Ajani, Caller of the Pride","m13","Lightly Played","Japanese","foil","","2026-01-01","1","False","True",""
+'''
+DECKBOX = '''Count,Tradelist Count,Name,Edition,Card Number,Condition,Language,Foil,Signed,Artist Proof,Altered Art,Misprint,Promo,Textless,My Price
+3,0,Sol Ring,Commander 2021,263,Near Mint,English,foil,,,,,,,$1.50
+'''
+DRAGON = '''"sep=,"
+Folder Name,Quantity,Trade Quantity,Card Name,Set Code,Set Name,Card Number,Condition,Printing,Language,Price Bought,Date Bought
+Binder,4,0,Sol Ring,C21,Commander 2021,263,NearMint,Foil,English,1.00,2026-01-01
+'''
+TCG = '''Quantity,Name,Simple Name,Set,Card Number,Set Code,Printing,Condition,Language,Rarity,Product ID,SKU
+1,Sol Ring,Sol Ring,Commander 2021,263,C21,Normal,Near Mint,English,Uncommon,1,2
+'''
+HELVAULT = '''collector_number,extras,language,name,oracle_id,quantity,scryfall_id,set_code,set_name
+263,foil,en,Sol Ring,x,2,0afa0e33-4804-4b00-b625-c2d6b61090fc,c21,Commander 2021
+'''
+DELVER = '''QuantityX,Name,Edition code,Collector's number,Foil
+2x,Sol Ring,C21,263,
+'''
+CARD_LIST = '''// my pile
+Commander
+1 Ajani, Caller of the Pride (M13) 1 *F*
+
+Deck
+4x Lightning Bolt
+Sol Ring [C21]
+2 Fire // Ice (MH2) 290
+'''
+
+
+def test_other_apps_files_are_read():
+    from mtgscanner import vault
+    cards, app_name = vault.read_import(MOXFIELD_CSV)
+    assert app_name == "Moxfield"
+    assert [(c["n"], c["q"], c["set"], c["cn"], c["f"]) for c in cards] == [
+        ("Sol Ring", 2, "c21", "263", 0), ("Ajani, Caller of the Pride", 1, "m13", "1", 1)]
+    assert cards[1]["cond"] == "LP" and cards[1]["lang"] == "JA" and cards[1]["px"] == 1
+    cards, app_name = vault.read_import(DECKBOX)
+    assert app_name == "Deckbox"                       # its Edition is a set's name: found by name
+    assert (cards[0]["q"], cards[0]["set"], cards[0]["f"]) == (3, "", 1)
+    cards, app_name = vault.read_import(DRAGON)
+    assert app_name == "Dragon Shield" and (cards[0]["n"], cards[0]["q"], cards[0]["set"], cards[0]["f"]) == ("Sol Ring", 4, "C21", 1)
+    cards, app_name = vault.read_import(TCG)
+    assert app_name == "TCGplayer" and (cards[0]["set"], cards[0]["cn"], cards[0]["f"]) == ("C21", "263", 0)
+    cards, app_name = vault.read_import(HELVAULT)
+    assert app_name == "Helvault" and cards[0]["sid"] == "0afa0e33-4804-4b00-b625-c2d6b61090fc" and cards[0]["f"] == 1
+    cards, app_name = vault.read_import(DELVER)
+    assert app_name == "Delver Lens" and (cards[0]["q"], cards[0]["cn"]) == (2, "263")
+    assert vault.read_import(MANABOX)[1] == "ManaBox"
+
+
+def test_a_pasted_list_is_read(db):  # noqa: F811
+    from mtgscanner import vault
+    cards, app_name = vault.read_import(CARD_LIST)
+    assert app_name == "a list of cards"
+    assert [(c["n"], c["q"], c["set"], c["cn"], c["f"]) for c in cards] == [
+        ("Ajani, Caller of the Pride", 1, "M13", "1", 1), ("Lightning Bolt", 4, "", "", 0),
+        ("Sol Ring", 1, "C21", "", 0), ("Fire // Ice", 2, "MH2", "290", 0)]
+    _, client = make(db)
+    p = client.post("/api/sources/manabox", json={"csv": CARD_LIST, "preview": True}).get_json()
+    assert (p["cards"], p["rows"], p["app"]) == (8, 4, "a list of cards")
+    js = client.post("/api/sources/manabox", json={"csv": "2 Sol Ring", "name": "Pasted list"}).get_json()
+    assert js["source"] == "Pasted list" and js["cards"] == 2
+    assert client.post("/api/sources/manabox", json={"csv": "a,b,c,d,e\n1,2,3,4,5"}).status_code == 400
+    assert client.post("/api/sources/manabox", json={"csv": "   "}).status_code == 400

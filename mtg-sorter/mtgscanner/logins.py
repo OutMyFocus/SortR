@@ -33,7 +33,7 @@ POST_NEEDS = {
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
              "/api/decks/save", "/api/decks/delete",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
-             "/api/history/delete", "/api/vault/import", "/api/offers/"],
+             "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/"],
     "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
     "admin": ["/api/system/", "/api/accounts", "/api/vault/run", "/api/lock/"],
 }
