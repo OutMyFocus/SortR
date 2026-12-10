@@ -52,6 +52,10 @@ SURE_DISTANCE = 60     # this close, with this much margin, and the card is "sur
 SURE_MARGIN = 10
 LIKELY_DISTANCE = 75   # ...this close with at least LIKELY_MARGIN is "likely", else "unsure"
 LIKELY_MARGIN = 5
+# A saved card goes on the Check scans page (review.py) when it has look-alike printings and
+# their small details chose this one by less than this (0: only the fingerprint chose), or
+# when the match was only "likely".
+REVIEW_PRINTING_LEAD = 0.05
 CANDIDATE_DISTANCE = 90    # other cards no further than this are offered as alternatives
 # Scans learned in the Train tab come from your own camera, so they share its light
 # and background with every new scan, which can make unrelated cards look a little

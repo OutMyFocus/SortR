@@ -309,6 +309,28 @@ No webcam yet? Scan photos from your phone instead:
 python scan.py --image card1.jpg card2.jpg --save
 ```
 
+## Where cards are, sorting in passes, checking scans
+
+- **Places** (`/places`): name your boxes, binders and deck boxes. After a sort run (or a
+  session by hand), say which box each bin was emptied into, and every card from that bin
+  remembers it. "Where is this card?" then answers with the box. The Collection page can
+  filter by place and move picked cards. Each copy's place is the `Location` column of
+  `collection.csv`.
+- **Sort in passes** (`/machine/passes`): more piles than the sorter has bins. Pick a way to
+  sort (by color, card type, A to Z, price, mana value or rarity) and the page draws the
+  plan: which stack goes in the hopper for each run and which piles land in which bin. Bins
+  that hold more than one pile go round again. Eight color piles take three runs on four
+  bins. Unread cards drop into a bin of their own. From the second run on (or with "already
+  in my collection" ticked, also on the Machine page) cards are sorted but not saved twice.
+- **Check scans** (`/review`): cards the scanner saved without being sure (a printing with
+  look-alikes it couldn't tell apart, or a match that was only "likely"). Each is shown next
+  to the other cards it could be: tap the right one and that copy is fixed and priced again.
+  The doubt is the `Check` column of `collection.csv`, so it comes along from the Pi.
+- **Cards your decks share** (Decks page): which saved decks list the same card, whether you
+  own a copy for each, and what is still to buy for real (missing, or a proxy stands in).
+- **Wanted cards** (Bins page) can be filled from what a deck is still missing, or from the
+  cards you give in an open trade.
+
 ## Accounts: everyone has their own cards
 
 Settings, **Accounts**, Turn on accounts. You become the owner: an admin with every

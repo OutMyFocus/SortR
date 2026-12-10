@@ -108,6 +108,7 @@
         <select id="fSet" aria-label="Set"><option value="">All sets</option></select>
         <select id="fBin" aria-label="Bin"><option value="">All bins</option></select>
         <select id="fTag" aria-label="Tag"><option value="">All tags</option></select>
+        <select id="fPlace" aria-label="Where it's kept" hidden><option value="">Any place</option></select>
         <select id="fCond" aria-label="Condition"><option value="">Any condition</option></select>
         <select id="fLang" aria-label="Language"><option value="">Any language</option></select>
         <select id="fFoil" aria-label="Finish">
@@ -207,6 +208,8 @@
             <div class="paid-row"><label class="paid">$<input id="dPaid" type="number" min="0" step="0.01" inputmode="decimal" placeholder="each" aria-label="What you paid for each copy"></label><small id="dGain"></small></div>
             <span class="cd-label">Tags</span>
             <div class="tag-edit"><span id="dTags"></span><input id="dTagInput" list="tagList" placeholder="Add a tag" aria-label="Add a tag" maxlength="30" enterkeyhint="done"></div>
+            <span class="cd-label">Kept in</span>
+            <div class="tag-edit"><span id="dPlaces"></span><input id="dPlaceInput" list="placeList" placeholder="A box, binder or deck" aria-label="Where these copies are kept" maxlength="40" enterkeyhint="done"></div>
           </div>
           <div class="detail-acts">
             <button class="toggle" id="dFoil" aria-pressed="false"><svg><use href="#i-sparkle" /></svg>Foil</button>
@@ -225,6 +228,7 @@
   </div>
 
   <datalist id="tagList"></datalist>
+  <datalist id="placeList"></datalist>
 
   <!-- change the picked cards (Select) -->
   <div class="modal" id="bulk" hidden>
@@ -238,6 +242,8 @@
         <div class="bulk-row"><input class="field" id="bTagInput" list="tagList" placeholder="Like Binder 2, Cube or To sell" maxlength="30" aria-label="Tag to add"><button class="btn primary" id="bTagAdd">Add</button></div>
         <span class="cd-label" id="bTagsLabel">Take a tag off</span>
         <div class="bulk-row" id="bTags"></div>
+        <span class="cd-label">Kept in</span>
+        <div class="bulk-row"><input class="field" id="bPlaceInput" list="placeList" placeholder="Like Box A or Trade binder" maxlength="40" aria-label="Where the picked cards are kept"><button class="btn primary" id="bPlaceSet">Put them there</button><button class="link-btn" id="bPlaceClear">No place</button></div>
         <span class="cd-label">Proxy or real</span>
         <div class="bulk-row"><button class="btn ghost" id="bProxyOn"><svg><use href="#i-proxy" /></svg>Mark as proxies</button><button class="btn ghost" id="bProxyOff">Mark as real cards</button></div>
         <span class="cd-label">Condition</span>
