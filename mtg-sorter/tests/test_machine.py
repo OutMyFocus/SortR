@@ -1341,6 +1341,18 @@ def test_a_fresh_install_drives_the_mault_sorter(client, monkeypatch):
     assert "First machine" not in page and "data-model" not in page
 
 
+def test_a_fresh_install_drives_the_tilt_flaps(client, monkeypatch):
+    # Nic, 2026-12-09: the tilt-flap modules are built, so a fresh install drives the flaps
+    from conftest import SHIPPED_MAULT_EJECT
+    assert SHIPPED_MAULT_EJECT == "flaps"
+    monkeypatch.setattr(config, "MACHINE_MODEL", "mault")
+    monkeypatch.setattr(config, "MAULT_EJECT", SHIPPED_MAULT_EJECT)
+    state = client.get("/api/machine").get_json()
+    assert state["eject"] == "flaps"
+    assert sorted(state["parts"]) == ["m1_door", "m1_flapA", "m1_flapB"]
+    assert state["parts"]["m1_flapA"]["channel"] == 2 and state["parts"]["m1_flapB"]["channel"] == 1
+
+
 def test_reset_keeps_which_machine_it_is(client, mk2):
     client.post("/api/machine/save", json={"part": "stop", "position": "down", "angle": 112})
     state = client.post("/api/machine/reset", json={}).get_json()

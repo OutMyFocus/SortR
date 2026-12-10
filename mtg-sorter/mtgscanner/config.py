@@ -250,7 +250,7 @@ SERVOS_MAULT_FLAPS = {
     "m2_flapB": (4, {"down": 35, "up": 145}),     # module 2, left: bin 3
     "m2_flapA": (5, {"down": 90, "up": 159}),     # module 2, right: bin 4
 }
-MAULT_EJECT = "pusher"         # "pusher" (pusher + side paddles) or "flaps", until the Calibrate page saves one
+MAULT_EJECT = "flaps"          # "flaps" (the tilt-flap modules, built 2026-12-09) or "pusher", until the Calibrate page saves one
 MAULT_FLAP_FOR_SIDE = {"right": "flapA", "left": "flapB"}
 MAULT_FLAPS = ("m1_flapA", "m1_flapB", "m2_flapA", "m2_flapB")
 # A flap lifts slowly so the card slides off instead of being flicked (the design's tests: a
