@@ -29,7 +29,7 @@ Rather than typing the fields: copy [`unraid/mtg-sorter.xml`](unraid/mtg-sorter.
 the template dropdown of Add Container.
 
 > If the pull fails with "denied", the image is still private on GitHub. On
-> github.com/OutMyFocus/HomeLab, open **Packages → mtg-sorter → Package settings → Change
+> github.com/OutMyFocus/SortR, open **Packages → mtg-sorter → Package settings → Change
 > visibility → Public** (needed once). The image is built by the `mtg-sorter image` workflow
 > every time `mtg-sorter/` changes on `main`.
 
