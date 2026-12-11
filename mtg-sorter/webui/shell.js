@@ -1,7 +1,8 @@
-// SortR's frame, the same on every page. On a computer: a sidebar with every page in its
-// group, and a bar along the top with the page's name, search (Ctrl K), the light/dark
-// switch and who's logged in. On a phone: the page's name at the top and a tab bar along the
-// bottom (Home, Scanner, Cards, Decks, More), the groups rising as a sheet.
+// SortR's frame, the same on every page. On a computer: a sidebar with the pages used every
+// day, the rest folded away under More and Machine, and a bar along the top with the page's
+// name, search (Ctrl K), the light/dark switch and who's logged in. On a phone: the page's
+// name at the top and a tab bar along the bottom (Home, Scanner, Collection, Decks, More),
+// More rising as a sheet with every other page.
 // Also: a dot on Maintenance when the Pi's check-up finds a problem, and the search palette
 // that jumps to any page, any card you own or an action. Load it right after the header.
 (() => {
@@ -11,8 +12,13 @@
     collection: '<rect x="7" y="3.5" width="12" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 7v11.5A2.5 2.5 0 0 0 7.5 21H15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     decks: '<rect x="9" y="4" width="10" height="14" rx="1.8" transform="rotate(12 14 11)" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="5" y="5" width="10" height="14" rx="1.8" transform="rotate(-8 10 12)" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     wishlist: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
+    offers: '<path d="M5 9h13l-3.5-3.5M19 15H6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    review: '<rect x="5" y="3.5" width="14" height="17" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8.500 12.500 2.500 2.500 4.500-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    places: '<path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5v-7Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m4 8.5 8 4.5 8-4.5M12 13v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     history: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     bins: '<path d="M3.5 9h17l-1.5 10.5h-14L3.5 9ZM8 9V5.5h8V9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 12v4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    calibrate: '<path d="M5 7h8m4 0h2M5 12h3m4 0h7M5 17h10m4 0h0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+    passes: '<path d="M4 7h9a4 4 0 0 1 0 8H7m0 0 3-3m-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 17h3M17 20h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     machine: '<path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     cards: '<circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15 15 5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     play: '<rect x="4" y="4" width="16" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/><circle cx="15" cy="15" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>',
@@ -32,33 +38,39 @@
     enter: '<path d="M19 6v5a3 3 0 0 1-3 3H6m0 0 4-4m-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
     side: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.7"/>',
   };
-  // Every page, then the few groups the menu shows them in. Home and Scanner are links of
-  // their own; the rest sit under Cards, Decks, Machine and the gear (Settings).
+  // Every page, then where the menu shows them. The pages used every day are links of their
+  // own; the rest fold away under More and Machine. The first four links are the phone's
+  // tab bar, with everything else in its More sheet.
   const PAGES = [
     { key: "home", href: "/", label: "Home", desc: "Everything at a glance" },
     { key: "scan", href: "/scan", label: "Scanner", desc: "Scan cards with the camera or photos" },
     { key: "collection", href: "/collection", label: "Collection", desc: "Every card you've saved, stats and exports" },
     { key: "sets", href: "/sets", label: "Sets", desc: "How complete each set is, and spares to trade" },
+    { key: "offers", href: "/offers", label: "Trades", desc: "Look at members' cards and trade with them" },
     { key: "wishlist", href: "/wishlist", label: "Wishlist", desc: "Cards you want, and your trade binder" },
     { key: "news", href: "/news", label: "News", desc: "New sets, previews and ban announcements" },
     { key: "cards", href: "/cards", label: "Card lookup", desc: "Any Commander card, with Canadian prices" },
+    { key: "review", href: "/review", label: "Check scans", desc: "Cards the scanner wasn't sure about" },
+    { key: "places", href: "/places", label: "Places", desc: "Which box, binder or deck each card is in" },
     { key: "history", href: "/history", label: "Scan history", desc: "Past scanning sessions" },
     { key: "decks", href: "/decks", label: "Decks", desc: "Build decks, check them and find upgrades" },
     { key: "play", href: "/play", label: "Play", desc: "Life counter and the games log" },
     { key: "machine", href: "/machine", label: "Machine", desc: "Test the servos and feeder" },
+    { key: "passes", href: "/machine/passes", label: "Sort in passes", desc: "More piles than bins: every color, or A to Z" },
+    { key: "calibrate", href: "/machine/calibrate", label: "Calibrate", desc: "Set up the Mault sorter's servos and sensors" },
     { key: "health", href: "/machine/health", label: "Machine health", desc: "Everything the sorter reports, live" },
     { key: "bins", href: "/bins", label: "Bins", desc: "What goes in each bin" },
     { key: "lights", href: "/lights", label: "Lights", desc: "Color of the light strip" },
     { key: "settings", href: "/settings", label: "Settings", desc: "Accounts, alerts, PIN lock and the look" },
     { key: "maintenance", href: "/maintenance", label: "Maintenance", desc: "Health, updates, backups" },
   ];
-  const LINKS = ["home", "scan"];
+  const LINKS = ["home", "scan", "collection", "decks", "cards", "offers", "play", "settings"];
   const GROUPS = [
-    { key: "g-cards", label: "Cards", icon: "collection", pages: ["collection", "sets", "wishlist", "news", "cards", "history"] },
-    { key: "g-decks", label: "Decks", icon: "decks", pages: ["decks", "play"] },
-    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "health", "bins", "lights"] },
-    { key: "g-system", label: "Settings", icon: "settings", pages: ["settings", "maintenance"] },
+    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "places", "review", "history", "news"] },
+    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "passes", "calibrate", "health", "bins", "lights", "maintenance"] },
   ];
+  const TABS = LINKS.slice(0, 4);                       // the phone's tab bar
+  const REST = LINKS.slice(4);                          // the sheet's first block
   const LOOK_KEY = "mtg-scanner-look";
   const page = k => PAGES.find(p => p.key === k);
   const here = location.pathname.replace(/\/+$/, "") || "/";
@@ -92,7 +104,7 @@
     <button type="button" class="side-search" data-palette title="Search (${isMac ? "⌘" : "Ctrl"} K)">${icon("search")}<span>Search</span><kbd>${isMac ? "⌘" : "Ctrl"} K</kbd></button>
     <nav class="side-nav" aria-label="Pages">
       <div class="side-sec">${LINKS.map(k => link(page(k))).join("")}</div>
-      ${GROUPS.map(g => `<div class="side-sec" data-group="${g.key}"><h4>${esc(g.label)}</h4>${g.pages.map(k => link(page(k))).join("")}</div>`).join("")}
+      ${GROUPS.map(g => `<div class="side-sec side-fold" data-group="${g.key}"><button type="button" class="fold-btn" aria-expanded="false" aria-controls="fold-${g.key}">${icon(g.icon)}<span>${esc(g.label)}</span><svg class="fold-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="fold-body" id="fold-${g.key}">${g.pages.map(k => link(page(k))).join("")}</div></div>`).join("")}
     </nav>
     <div class="side-foot">
       <div class="side-who" hidden></div>
@@ -118,6 +130,24 @@
     target.focus();
   };
   document.body.prepend(skip);
+  // More and Machine fold: shut until opened, and each stays the way it was left. The one
+  // holding the page you're on is always open.
+  let folds = {};
+  try { folds = JSON.parse(localStorage.getItem("sortr-folds") || "{}") || {}; } catch (e) {}
+  function setFold(sec, open) {
+    sec.classList.toggle("open", open);
+    sec.querySelector(".fold-btn").setAttribute("aria-expanded", open);
+  }
+  for (const sec of side.querySelectorAll(".side-fold")) {
+    const g = GROUPS.find(x => x.key === sec.dataset.group);
+    setFold(sec, !!folds[g.key] || inGroup(g));
+    sec.querySelector(".fold-btn").onclick = () => {
+      const open = !sec.classList.contains("open");
+      setFold(sec, open);
+      folds[g.key] = open;
+      try { localStorage.setItem("sortr-folds", JSON.stringify(folds)); } catch (e) {}
+    };
+  }
   try { if (localStorage.getItem("sortr-side") === "mini") root.classList.add("side-mini"); } catch (e) {}
   side.querySelector("[data-collapse]").onclick = () => {
     const mini = root.classList.toggle("side-mini");
@@ -139,8 +169,10 @@
   header.append(tools);
 
   // ---------- the tab bar (a phone) ----------
-  const BAR = [...LINKS.map(k => ({ ...page(k), link: true })), GROUPS[0], GROUPS[1],
-    { key: "g-more", label: "More", icon: "more", pages: [...GROUPS[2].pages, ...GROUPS[3].pages], sections: [GROUPS[2], GROUPS[3]] }];
+  const MORE = { key: "g-more", label: "More", icon: "more",
+    get pages() { return [...REST, ...GROUPS.flatMap(g => g.pages)]; },
+    get sections() { return [{ label: "", pages: [...REST.filter(k => k !== "settings"), ...GROUPS[0].pages, "settings"] }, GROUPS[1]]; } };
+  const BAR = [...TABS.map(k => ({ ...page(k), link: true })), MORE];
   const bar = document.createElement("nav");
   bar.className = "tab-bar"; bar.setAttribute("aria-label", "Pages");
   bar.innerHTML = BAR.map(b => b.link
@@ -148,9 +180,23 @@
     : `<button type="button" class="menu-btn" data-group="${b.key}" aria-haspopup="true" aria-expanded="false"${inGroup(b) ? ' aria-current="page"' : ""}>${icon(b.icon)}<span>${b.label}</span></button>`).join("");
   document.body.append(bar);
   root.classList.add("has-tab-bar");
+  // Scrolling down a page tucks the tab bar away so there's more to read; scrolling up, or
+  // reaching the bottom of the page, brings it back.
+  let lastY = scrollY, barTick = false;
+  addEventListener("scroll", () => {
+    if (barTick) return; barTick = true;
+    requestAnimationFrame(() => {
+      barTick = false;
+      const y = scrollY, dy = y - lastY;
+      if (Math.abs(dy) < 6) return;
+      const atEnd = innerHeight + y >= document.documentElement.scrollHeight - 4;
+      bar.classList.toggle("away", dy > 0 && y > 80 && !atEnd && sheet.hidden);
+      lastY = y;
+    });
+  }, { passive: true });
 
   // The sheet that rises from the tab bar with a group's pages.
-  const groupOf = k => GROUPS.find(g => g.key === k) || BAR.find(b => b.key === k) || { sections: [{ label: "Start", pages: LINKS }, ...GROUPS] };
+  const groupOf = k => BAR.find(b => b.key === k) || GROUPS.find(g => g.key === k) || MORE;
   const item = p => `<a href="${p.href}" data-key="${p.key}"${cur(p)}>${icon(p.key)}<span><b>${p.label}</b><small>${p.desc}</small></span></a>`;
   const sheet = document.createElement("div");
   sheet.className = "more-sheet"; sheet.hidden = true;
@@ -161,8 +207,9 @@
   let opener = null, openKey = null;
   function fill(g) {
     const secs = g.sections || [g];
-    list.innerHTML = secs.map(s => `<div class="menu-sec"><h4>${s.label}</h4>${s.pages.map(k => item(page(k))).join("")}</div>`).join("");
+    list.innerHTML = secs.map(s => `<div class="menu-sec">${s.label ? `<h4>${s.label}</h4>` : ""}${s.pages.map(k => item(page(k))).join("")}</div>`).join("");
     hideBlocked(list);
+    for (const sec of list.querySelectorAll(".menu-sec")) sec.hidden = [...sec.querySelectorAll("a")].every(a => a.hidden);
     if (window.MTGHealth) markHealth(window.MTGHealth);
   }
   function setMenu(key, btn) {
@@ -378,7 +425,18 @@
     }
     for (const b of menuBtns()) b.hidden = groupOf(b.dataset.group).pages.every(k => blocked.has(k));
     for (const s of side.querySelectorAll(".side-sec[data-group]")) s.hidden = [...s.querySelectorAll("a")].every(a => a.hidden);
+    // One page left in a group (a member's Machine has only the bins): no fold for one link.
+    for (const s of side.querySelectorAll(".side-fold")) s.classList.toggle("lone", [...s.querySelectorAll("a")].filter(a => !a.hidden).length === 1);
   }
+  // How many saved cards wait on the Check scans page: a count on its link (and on More).
+  function markReview(n) {
+    for (const a of document.querySelectorAll('[data-key="review"]')) {
+      a.querySelector(".nav-count")?.remove();
+      if (n > 0) a.insertAdjacentHTML("beforeend", `<span class="nav-count" aria-label="${n} to check">${n > 99 ? "99+" : n}</span>`);
+    }
+  }
+  window.SortRReview = markReview;      // the Check scans page updates it as cards are checked
+  fetch("/api/review/count").then(r => r.ok ? r.json() : null).then(js => { if (js) markReview(js.count); }).catch(() => {});
   const healthCard = side.querySelector(".side-health");
   function markHealth(h) {
     const state = h.overall === "ok" || blocked.has("maintenance") ? "" : h.overall;
@@ -389,13 +447,16 @@
     for (const b of menuBtns()) {
       if (state && groupOf(b.dataset.group).pages.includes("maintenance")) b.dataset.state = state; else delete b.dataset.state;
     }
+    // Folded away, the Machine row carries the dot instead.
+    const foldBtn = side.querySelector('.fold-body [data-key="maintenance"]')?.closest(".side-fold")?.querySelector(".fold-btn");
+    if (foldBtn) { if (state) foldBtn.dataset.state = state; else delete foldBtn.dataset.state; }
     if (!blocked.has("maintenance")) {
       const p = h.problems || [];
       healthCard.hidden = false;
       healthCard.dataset.state = h.overall;
       healthCard.title = tip || "Everything checks out";
-      healthCard.querySelector("b").textContent = h.overall === "ok" ? "All systems good" : p.length === 1 ? p[0].label : `${p.length} things to check`;
-      healthCard.querySelector("small").textContent = h.overall === "ok" ? "SortR health" : (p.length === 1 ? p[0].summary : "Open Maintenance");
+      healthCard.querySelector("b").textContent = h.overall === "ok" ? "All systems good" : p.length === 1 ? p[0].label : `${p.length} to check`;
+      healthCard.querySelector("small").textContent = h.overall === "ok" ? "SortR health" : (p.length === 1 ? p[0].summary : "In Maintenance");
     }
   }
 
@@ -432,6 +493,7 @@
     try {
       const r = await realFetch(...a);
       if (r.status === 502 || r.status === 503 || r.status === 504) { if (++fails >= 2) net.hidden = false; } else { fails = 0; net.hidden = true; }
+      sawVersion(r.headers.get("X-SortR-Version"));
       return r;
     } catch (e) {
       if (++fails >= 2 && !(e && e.name === "AbortError")) net.hidden = false;
@@ -441,11 +503,68 @@
   addEventListener("offline", () => { net.hidden = false; });
   addEventListener("online", () => { fails = 0; net.hidden = true; });
 
+  // ---------- a new version of SortR ----------
+  // Every answer says which version of the app sent it. When that changes, this page was
+  // loaded from the one before: it loads again by itself the next time it's out of sight
+  // (another tab, the phone locked, the app in the background), so nobody is interrupted.
+  // Until then a small bar offers to do it now. A page with changes not saved yet (the Bins
+  // page says so through MTGUnsaved) is never reloaded by itself.
+  let loadedVersion = null, newVersion = false, awaySince = document.hidden ? Date.now() : 0, awayT;
+  const fresh = document.createElement("div");
+  fresh.className = "fresh-bar"; fresh.hidden = true; fresh.setAttribute("role", "status");
+  fresh.innerHTML = `<span>SortR was updated</span><button type="button">Reload</button>`;
+  fresh.querySelector("button").onclick = () => location.reload();
+  document.body.append(fresh);
+  const canReload = () => newVersion && !window.MTGUnsaved?.() && !root.classList.contains("tm-on");
+  function sawVersion(v) {
+    if (!v || newVersion) return;
+    if (loadedVersion === null) { loadedVersion = v; return; }
+    if (v === loadedVersion) return;
+    newVersion = true;
+    fresh.hidden = false;
+    if (document.hidden) awayT = setTimeout(() => { if (canReload()) location.reload(); }, 15000);
+  }
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(awayT);
+    if (document.hidden) {
+      awaySince = Date.now();
+      if (newVersion) awayT = setTimeout(() => { if (canReload()) location.reload(); }, 15000);
+    } else if (awaySince && Date.now() - awaySince > 15000 && canReload()) location.reload();
+  });
+  // A page nobody touches still asks now and then (most pages do already, for their own data).
+  if (here !== "/lock") setInterval(() => { if (!document.hidden && !newVersion) fetch("/api/me").catch(() => {}); }, 10 * 60000);
+
   // ---------- who's logged in ----------
-  const NEEDS = { machine: "machine", health: "machine", lights: "machine", maintenance: "admin" };
+  const NEEDS = { machine: "machine", calibrate: "machine", health: "machine", lights: "machine", maintenance: "admin" };
   fetch("/api/me").then(r => r.ok ? r.json() : null).then(s => {
+    if (s && s.demo) {   // the public demo (demo.py): no machine or server pages, and a bar saying so
+      blocked = new Set([...Object.keys(NEEDS), "passes"]);
+      document.documentElement.classList.add("demo");
+      hideBlocked();
+      healthCard.hidden = true;
+      window.MTGMe = s;
+      const bar = document.createElement("div");
+      bar.className = "demo-bar";
+      bar.innerHTML = 'Demo with sample cards: look around, changes are off. ' +
+        '<a href="https://github.com/OutMyFocus/SortR#try-it" target="_blank" rel="noopener">Get SortR free</a>';
+      document.body.prepend(bar);
+      return;
+    }
     if (!s || !s.accounts) return;
     blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => !s.perms[perm]).map(([key]) => key));
+    if (!s.perms.machine) {
+      // No sorter to set up: the Bins page is this member's own scanning piles, kept under More.
+      const b = page("bins");
+      b.label = "Scan piles"; b.desc = "Where each card goes when you scan";
+      GROUPS[1].pages = GROUPS[1].pages.filter(k => k !== "bins");
+      GROUPS[0].pages.unshift("bins");
+      const a = side.querySelector('.fold-body a[data-key="bins"]');
+      if (a) {
+        a.title = b.label; a.querySelector("span").textContent = b.label;
+        side.querySelector('[data-group="g-extra"] .fold-body').prepend(a);
+        if (current === "bins") setFold(side.querySelector('[data-group="g-extra"]'), true);
+      }
+    }
     hideBlocked();
     window.MTGMe = s;
     if (window.MTGHealth) markHealth(window.MTGHealth);

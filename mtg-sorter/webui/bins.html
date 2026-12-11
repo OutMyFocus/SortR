@@ -43,11 +43,15 @@
 
   <main class="coll">
     <section class="panel bins-intro">
-      <h3>What goes in each bin</h3>
-      <p><span id="trayNote"></span>Build a rule for anything: lands, tokens, a color, a price, the cards in your decks,
+      <div class="seg mode-switch" id="modeSwitch" role="group" aria-label="Whose rules" hidden>
+        <button type="button" data-mode="bins" aria-pressed="true">The sorter's bins</button>
+        <button type="button" data-mode="piles" aria-pressed="false">My scanning piles</button>
+      </div>
+      <h3 id="binsTitle">What goes in each bin</h3>
+      <p><span id="trayNote"></span><span data-w="Build a rule for anything: lands, tokens, a color, a price, the cards in your decks, extra copies, a format, words in the rules text. Rules are checked from the top and a card goes into the {w} of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all {w}. The counts show how your collection would be split, so you can try things before saving.">Build a rule for anything: lands, tokens, a color, a price, the cards in your decks,
         extra copies, a format, words in the rules text. Rules are checked from the top and a card goes into the bin
         of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all bin. The counts show
-        how your collection would be split, so you can try things before saving.</p>
+        how your collection would be split, so you can try things before saving.</span></p>
       <div class="sub preset-head">Start from a ready-made setup</div>
       <div class="presets" id="presets"></div>
     </section>
@@ -56,7 +60,7 @@
 
     <section class="panel wanted-panel" id="wantedPanel">
       <div class="panel-head"><h3>Wanted cards</h3><span class="sub">Checked before the rules</span></div>
-      <p class="sub">Pull specific cards out of your bulk, like the ones a deck needs. A card on this list goes into the
+      <p class="sub" data-w="Pull specific cards out of your bulk, like the ones a deck needs. A card on this list goes into the {w} you pick, whatever it's worth. Paste a list (one card per line, like 4 Lightning Bolt) or fill it from a deck.">Pull specific cards out of your bulk, like the ones a deck needs. A card on this list goes into the
         bin you pick, whatever it's worth. Paste a list (one card per line, like 4 Lightning Bolt) or fill it from a deck.</p>
       <label class="switch"><input type="checkbox" id="wOn"><span></span><b>Pull wanted cards</b></label>
       <div class="wanted-grid">
@@ -71,7 +75,7 @@
         </div>
         <div class="wanted-opts">
           <label>Wanted cards go to <select class="field" id="wBin"></select></label>
-          <label class="switch"><input type="checkbox" id="wOnly"><span></span>Only wanted cards in that bin</label>
+          <label class="switch"><input type="checkbox" id="wOnly"><span></span><bdi data-w="Only wanted cards in that {w}">Only wanted cards in that bin</bdi></label>
           <label class="w-others" id="wOthersRow">Cards the rules would put there go to <select class="field" id="wOthers"></select></label>
           <label class="switch"><input type="checkbox" id="wLimit"><span></span>Stop at the number of copies listed</label>
           <label class="switch"><input type="checkbox" id="wBasics"><span></span>Skip basic lands</label>

@@ -25,8 +25,14 @@ What each card ends up as:
   stuck     a card came part way out and stopped moving: the gate holds it; the run stops
   double    two cards came out together: the run stops with the pins up, nothing dropped
 
+A full bin (Mk2's bin-full sensors, once the Machine health page says they're wired): the
+card isn't dropped into it. It waits on the bed with the stop bar up ("waiting", kind
+"full") until you empty the bin and press Carry on (the sensor must see it empty by then),
+send it to the unread bin instead, or press Stop.
+
 The run stops on its own when a card is left on the bed after the retries (something is
-caught) or when nothing came out twice in a row.
+caught) or when nothing came out twice in a row. On the Mault sorter it also stops when the
+camera sees a pusher standing off centre and can't nudge it back (machine.check_pusher).
 
 Wanted cards (Bins page, 2026-11-08): a card on the wanted list goes to the wanted bin,
 whatever the price rules say, until the listed number of copies has been pulled in this
@@ -41,8 +47,10 @@ import time
 
 from flask import jsonify, request
 
-from . import accounts, config, health, sort_rules
-from .machine import claim, release
+from . import accounts, config, health, machine_account, passes, push, sort_rules
+from .collection import set_bin
+from .sorting import card_price
+from .machine import SENSORS_OFF, PusherOff, claim, release
 
 log = logging.getLogger(__name__)
 
@@ -60,8 +68,10 @@ class StopHere(RuntimeError):
 
 
 class SortRun:
-    def __init__(self, watcher, scanner, machine):
+    def __init__(self, watcher, scanner, machine, sensors=None):
         self.watcher, self.scanner, self.machine = watcher, scanner, machine
+        self.sensors = sensors      # Mk2's bin sensors (bin_sensors.py), or None
+        self.sensors = sensors      # the bin sensors (bin_sensors.shared() unless given)
         self.lock = threading.Lock()
         self.thread = None
         self.stop_asked = False
@@ -74,9 +84,11 @@ class SortRun:
 
     # --- control ----------------------------------------------------------------
 
-    def start(self, speed=None, max_cards=None, rules=None) -> dict:
-        """`rules`: Bins page rules sent with the start (from the server); else the saved ones."""
-        rules = sort_rules.clean(rules) if isinstance(rules, dict) else sort_rules.load()
+    def start(self, speed=None, max_cards=None, rules=None, save=True) -> dict:
+        """`rules`: Bins page rules sent with the start (from the server); else the saved ones.
+        `save` False: the cards are in the collection already (they're being sorted again,
+        or it's a later pass of sorting in passes), so they're read and dropped, not saved."""
+        rules = sort_rules.clean(rules) if isinstance(rules, dict) else sort_rules.machine_rules()
         # Decks, wishlist and copies owned, from here unless the server sent them along.
         try:
             collection = self.scanner.collection()
@@ -96,16 +108,22 @@ class SortRun:
             self.stop_asked = False
             self.decision = None
             self.rules, self.taken = rules, {}
+            self.save = bool(save)
+            # the scanner's own Auto-save mustn't save them either while this run reads them
+            self.scanner.hold_saves = not self.save
             # copies of each card before the run, and saved during it ("copies beyond N")
             self.owned, self.seen = owned, {}
+            self._model_seen = None          # which machine: asked afresh for each run
             self.state = {"running": True, "cards": [], "done": None, "speed": speed,
-                          "max_cards": max_cards, "started_at": time.time(), "waiting": None}
+                          "max_cards": max_cards, "started_at": time.time(), "waiting": None,
+                          "save": self.save}
             self.thread = threading.Thread(target=self._run, args=(speed, max_cards), daemon=True)
             health.event("run", f"Sort run started (speed {speed}" + (f", {max_cards} cards" if max_cards else "") + ")")
             try:
                 self.thread.start()
             except Exception:
                 self.state["running"] = False
+                self.scanner.hold_saves = False
                 release(self.machine, "sort run")
                 raise
         return self.status()
@@ -128,7 +146,7 @@ class SortRun:
         with self.lock:
             s = dict(self.state)
             cards = s["cards"]
-        rules = self.rules or sort_rules.load()
+        rules = self.rules or sort_rules.machine_rules()
         names = rules["names"]
         tally = {}
         for c in cards:
@@ -142,11 +160,99 @@ class SortRun:
                        "found": sum(min(self.taken.get(k, 0), q) for k, q in want.items()),
                        "pulled": [c["name"] for c in cards if c.get("wanted")]} if want else None
         s["value"] = round(sum(c.get("price") or 0 for c in cards if c.get("status") == "saved"), 2)
+        # The Mault sorter's sensor pins are its hopper and gates, not bin-full sensors: read
+        # as bins they said "Bin 1, 2 is full" whenever a card sat in the hopper or the gate
+        # (2026-11-30).
+        sensed = None if self._mault() else self._sensed_full()
+        if sensed is not None:          # the bins' own sensors say which are full
+            s["full"] = sensed
+            s["warning"] = (f"Bin {', '.join(map(str, sensed))} is full (its sensor sees cards): empty it"
+                            if sensed else None)
+            return s
         warn = int(getattr(config, "SORT_BIN_WARN", 0) or 0)
         s["full"] = [t["bin"] for t in s["tally"] if warn and t["cards"] >= warn]
         s["warning"] = (f"Bin {', '.join(map(str, s['full']))} has had {warn}+ cards since the start: "
                         "empty it so the cards keep dropping clear" if s["full"] else None)
         return s
+
+    # --- the bin-full sensors ------------------------------------------------------
+
+    def _bin_sensors(self):
+        if self.sensors is None:
+            from .bin_sensors import shared
+            self.sensors = shared()
+        return self.sensors
+
+    def _sensed_full(self):
+        """The bins whose full sensor sees cards, or None when those sensors aren't wired."""
+        try:
+            s = self._bin_sensors().read()
+        except Exception:
+            return None
+        if not (s.get("fitted") or {}).get("full"):
+            return None
+        return [b["bin"] for b in s.get("bins", []) if b.get("full")]
+
+    def _bin_full(self, tray) -> bool:
+        try:
+            return self._bin_sensors().is_full(int(tray)) is True
+        except Exception:
+            return False
+
+    def _keep_stop_up(self, since):
+        """While a card waits on the bed for a person, send the stop bar up again every 10 s:
+        the machine lets a servo go 30 s after its last move (SERVO_HOLD_LIMIT), and the page
+        says the card is being held. Same angle, so nothing moves. After 10 minutes it is
+        left alone, so a forgotten run can't keep a servo powered against its end stop."""
+        now = time.monotonic()
+        if now - since > 600 or now - getattr(self, "_stop_sent", 0.0) < 10:
+            return
+        self._stop_sent = now
+        try:
+            self.machine.move(self.machine.stop_part(), "up")
+        except Exception:
+            pass
+
+    def _room_in(self, card: dict, tray: int, fallback: int, rules) -> int:
+        """The tray the card really drops into: `tray`, once its bin has room. A full bin
+        (its sensor sees cards) keeps the card on the bed, stop bar up, until it's emptied
+        and Carry on is pressed ("retry"), the unread bin is chosen ("fallback") or Stop."""
+        if not self._bin_full(tray):
+            return tray
+        card["waited_full"] = tray
+        health.event("bins", f"Bin {tray} is full: the sort run waits for it to be emptied", "warn")
+        self.decision = None
+
+        def show(message):
+            with self.lock:
+                self.state["waiting"] = {"n": card["n"], "status": card.get("status"), "name": card.get("name"),
+                                         "kind": "full", "bin": tray, "since": time.time(), "message": message}
+        show(f"Bin {tray} is full: empty it, slide it back in, then press Carry on "
+             "(or send this card to the unread bin).")
+        waiting_since = time.monotonic()
+        try:
+            while True:
+                if self.stop_asked:
+                    raise StopHere(f"stopped: bin {tray} is full and the card is still on the bed")
+                choice, self.decision = self.decision, None
+                if choice == "stop":
+                    self.stop_asked = True
+                    raise StopHere(f"stopped: bin {tray} is full and the card is still on the bed")
+                if choice == "retry":
+                    if not self._bin_full(tray):
+                        return tray
+                    show(f"Bin {tray} still looks full to its sensor: empty it, then press Carry on.")
+                elif choice == "fallback":
+                    if int(fallback) != int(tray) and not self._bin_full(fallback):
+                        card.update({"bin": fallback, "bin_label": rules["names"][str(fallback)],
+                                     "by_hand": "unread bin (bin full)"})
+                        return fallback
+                    show(f"The unread bin (bin {fallback}) is full too: empty bin {tray}, then press Carry on.")
+                self._keep_stop_up(waiting_since)
+                time.sleep(0.2)
+        finally:
+            with self.lock:
+                self.state["waiting"] = None
 
     # --- the run ----------------------------------------------------------------
 
@@ -158,6 +264,10 @@ class SortRun:
             while not self.stop_asked:
                 if max_cards and len(self.state["cards"]) >= max_cards:
                     reason = f"did the {max_cards} cards asked for"
+                    return
+                blocked = self._blocked_bins()
+                if blocked:
+                    reason = blocked
                     return
                 card = {"n": len(self.state["cards"]) + 1, "status": "none", "bin": None, "name": None}
                 t0 = time.monotonic()
@@ -174,8 +284,11 @@ class SortRun:
                     except Exception:
                         pass
                 try:
-                    out = self.watcher.sort_one(None, speed=speed, choose=lambda fed, c=card: self._choose(c))
-                except (DoubleFeed, StopHere) as e:
+                    if self._mault():
+                        out = self._mault_card(card, speed)
+                    else:
+                        out = self.watcher.sort_one(None, speed=speed, choose=lambda fed, c=card: self._choose(c))
+                except (DoubleFeed, StopHere, PusherOff) as e:
                     with self.lock:
                         self.state["cards"].append(card | {"seconds": round(time.monotonic() - t0, 1)})
                     reason = str(e)
@@ -200,6 +313,11 @@ class SortRun:
                     reason = "the camera saw more than one flat card (a hand, two cards or a card standing up): clear the bed"
                     return
                 nothing_in_a_row = nothing_in_a_row + 1 if out["result"] == "none" else 0
+                if out.get("dropped") is False and self._mault():
+                    reason = ("a card is still on the module after the push: take it off. If it only moved part "
+                              "way, give the pusher a wider left and right on the Calibrate page; if two cards "
+                              "came out together, turn the hopper's spring screw 1/8 turn")
+                    return
                 if out.get("dropped") is False:
                     reason = "a card is still on the bed after the retries: take it out and look at what it caught on"
                     return
@@ -215,12 +333,102 @@ class SortRun:
                 self.machine.stop_feeder()      # never leave the motor turning
             except Exception:
                 pass
+            self.scanner.hold_saves = False
             release(self.machine, "sort run")    # free before the page sees "done"
             with self.lock:
                 self.state["running"] = False
                 self.state["waiting"] = None
                 self.state["done"] = reason
             health.run_ended(reason)
+
+    # --- the Mault sorter's card (2026-11-30) -------------------------------------
+
+    def _mault(self) -> bool:
+        """Is this run driving the Mault sorter? Asked once per run (the model is read from the
+        settings file, and _read asks with the scanner's lock held, ten times a second)."""
+        cached = getattr(self, "_model_seen", None)
+        if cached is None or not self.state.get("running"):
+            cached = getattr(self.machine, "model", lambda: "mk1")()
+            if self.state.get("running"):
+                self._model_seen = cached
+        return cached == "mault"
+
+    def _mault_card(self, card: dict, speed) -> dict:
+        """One card on the Mault sorter, where the gate sensor (not the camera) says a card
+        has arrived and that it has gone: put the module back, feed in pulses until gate 1
+        sees the card and pull the next one back (Machine.feed_pulsed), let the camera read
+        it for a moment, push it into its bin, and check the gate is clear again. A card the
+        camera can't read goes to the unread bin without waiting for anyone: the run is
+        meant to carry on by itself. Returns what sort_one returns for the other machines."""
+        m = self.machine
+        m.recentre_mault()
+        gate = m.gates().get(1)
+        if gate is None:
+            raise StopHere(SENSORS_OFF)
+        empty = None
+        if gate:
+            # a card is lying there already (put on by hand, or it came out late): sort that one
+            fed = {"result": "landed", "pulses": 0, "seconds": 0.0, "already": True}
+        else:
+            empty = self._module_picture()       # the empty module, to tell later that the card has gone
+            fed = m.feed_pulsed(speed=speed, should_stop=lambda: self.stop_asked)
+        out = fed | {"bin": None, "dropped": None, "drop_tries": 0}
+        if fed["result"] != "landed":
+            if fed["result"] == "none" and m.gates().get("hopper") is False:
+                raise StopHere("the hopper is empty: load more cards and press Start again")
+            out["result"] = "none"          # stopped mid-feed, or nothing came: no card to sort
+            return out
+        bin_no = self._choose(card)
+        bins = m.bins()
+        if bin_no not in bins:
+            # the rules name a bin on a module that isn't built (one module: bins 1, 2 and the end bin)
+            bin_no = self.real_bin(bin_no, bins)
+            card["bin"] = bin_no
+        tries = 0
+        limit = max(1, int(getattr(config, "MAULT_DROP_TRIES", 2)))
+        while True:
+            tries += 1
+            m.drop(bin_no)
+            where = "in module 1's gate" if not self._mault_clear() else None
+            if where is None and self._module_empty(empty) is False:
+                where = "on module 1 (the camera still sees it)"
+            if where is None:
+                dropped = True
+                break
+            if tries >= limit:
+                dropped = False
+                break
+            health.event("sort", f"Card {card['n']} is still {where} after the push: pushing again", "warn")
+        out.update({"bin": bin_no, "dropped": dropped, "drop_tries": tries})
+        return out
+
+    def _module_picture(self):
+        look = getattr(self.machine, "module_picture", None)
+        try:
+            return None if look is None else look()
+        except Exception:
+            return None
+
+    def _module_empty(self, before):
+        """The camera's word on whether the card has left module 1 (Machine.module_empty), or
+        None when it can't say."""
+        check = getattr(self.machine, "module_empty", None)
+        if check is None or before is None:
+            return None
+        try:
+            return check(before)
+        except Exception:
+            return None
+
+    def _mault_clear(self) -> bool:
+        """Has the card left module 1? Gate 1 gets config.MAULT_CLEAR_SECONDS to read empty."""
+        end = time.monotonic() + float(getattr(config, "MAULT_CLEAR_SECONDS", 1.0))
+        while True:
+            if not self.machine.gates().get(1):
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.05)
 
     @staticmethod
     def _apart(tracks) -> bool:
@@ -239,10 +447,31 @@ class SortRun:
                 return True
         return False
 
+    def _blocked_bins(self) -> str | None:
+        """Why the next card can't be fed: a bin full or out (fitted bin sensors only), or
+        None. Checked before the feed, so the run stops with the bed empty, not with a card
+        waiting for a bin it can't go into."""
+        if self.sensors is None or not getattr(config, "SORT_STOP_WHEN_BIN_FULL", True):
+            return None
+        try:
+            b = self.sensors.blocked()
+        except Exception:           # a sensor that can't be read never stops a run
+            return None
+        parts = []
+        if b["full"]:
+            parts.append(f"bin {', '.join(map(str, b['full']))} {'is' if len(b['full']) == 1 else 'are'} full")
+        if b["out"]:
+            parts.append(f"bin {', '.join(map(str, b['out']))} {'is' if len(b['out']) == 1 else 'are'} out")
+        if not parts:
+            return None
+        return " and ".join(parts) + ": empty or seat it, then press Start again"
+
     def _resting(self):
         """Where the held parts go before each card: the trapdoors shut and the stop up.
         Mk2's are its two trapdoors and its stop bar (stop bar first: down, it rests on
         level 1's pusher)."""
+        if getattr(self.machine, "model", lambda: "mk1")() == "mault":
+            return (("m1_door", "closed"), ("m2_door", "closed"))
         if getattr(self.machine, "model", lambda: "mk1")() == "mk2":
             return (("stop", "up"), ("door_f", "closed"), ("door_b", "closed"))
         return (("door_l", "closed"), ("door_r", "closed"), ("pins", "up"))
@@ -260,6 +489,8 @@ class SortRun:
         """The tray an unread card (or one for bin 0) really drops into. The unread bin
         may be bin 0, which has no tray, and the tray it falls back to may be the one
         kept for wanted cards only: then it goes where the wanted bin's other cards go."""
+        if rules.get("unread") and int(rules["unread"]) in sort_rules.trays():
+            return int(rules["unread"])      # this run's own unread bin (sorting in passes)
         first = SortRun.real_bin(sort_rules.unread_bin(rules))
         return SortRun.real_bin(sort_rules.unread_bin({**rules, "fallback": first}))
 
@@ -325,10 +556,13 @@ class SortRun:
         # (cards come in at the top and stop at the teeth at the bottom): the scanner keeps
         # a dropped card's track, and the next card hanging out of the slot shows at the
         # top, and either would end the wait at once.
+        # (The Mault sorter's card lies in its module, wherever the camera has that in the
+        # picture, and nothing hangs out of a slot above it: any card seen since the feed counts.)
+        low = 0.0 if self._mault() else LANDED_FROM
         tracks = [t for t in self.scanner.tracks
                   if t.status in ("locked", "unsure", "unknown") and t.checked_time >= fed_at
                   and t.streak_key == (t.card.id if t.card else "unknown")   # latest look agrees
-                  and float(t.center[1]) / height >= LANDED_FROM]
+                  and float(t.center[1]) / height >= low]
         if len(tracks) >= 2 and self._apart(tracks):
             # Two cards on the bed at once: the feeder let a pair through. Sorting the pair
             # as one card puts an unsaved card in the wrong bin, so stop with the pins up
@@ -347,6 +581,7 @@ class SortRun:
                                      "since": time.time(),
                                      "message": "Card not recognized: the pins stay up. Straighten or turn it, "
                                                 "then Look again, or send it to the unread bin."}
+        waiting_since = time.monotonic()
         try:
             while True:
                 if self.stop_asked:
@@ -361,6 +596,7 @@ class SortRun:
                     track = self._read(card, fed_at)
                     if track is not None and track.status == "locked":
                         return track            # read after all (moved by hand, say)
+                self._keep_stop_up(waiting_since)
                 time.sleep(0.2)
         finally:
             with self.lock:
@@ -370,7 +606,7 @@ class SortRun:
         """Asked by sort_one once the card is on the stop teeth: wait for the scanner to
         recognize it, save it, and say which bin it goes in. Fills in `card` for the table.
         An unread card waits on the bed for a decision (see the top of this file)."""
-        rules = self.rules or sort_rules.load()
+        rules = self.rules or sort_rules.machine_rules()
         fallback = self.unread_tray(rules)
         while True:
             track = self._look(card)
@@ -380,7 +616,7 @@ class SortRun:
                 shown = track.card if track is not None else None
             card.update({"status": "unsure" if shown is not None else "unknown",
                          "name": shown.name if shown is not None else None})
-            if getattr(config, "SORT_DROP_UNREAD", False):
+            if getattr(config, "SORT_DROP_UNREAD", False) or self._mault():
                 break
             held = self._hold_for_decision(card, card.get("fed_at", 0.0))
             if held == "retry":
@@ -394,13 +630,18 @@ class SortRun:
             if track is None:
                 card["by_hand"] = "unread bin"
             break
-        return self._finish(card, track, rules, fallback)
+        tray = self._finish(card, track, rules, fallback)
+        if self._mault():
+            # No bin-full sensors on this machine: its sensor pins are the hopper and the gates.
+            return tray
+        return self._room_in(card, tray, fallback, rules)
 
     def _look(self, card: dict):
         """Wait up to SORT_RECOGNIZE_SECONDS for the card to be read (dimming the bars for
         a second look); the track found (locked or unsure), or None."""
         started = time.monotonic()
-        deadline = started + float(getattr(config, "SORT_RECOGNIZE_SECONDS", 8.0))
+        wait = getattr(config, "MAULT_READ_SECONDS", 3.0) if self._mault() else getattr(config, "SORT_RECOGNIZE_SECONDS", 8.0)
+        deadline = started + float(wait)
         foil_after = float(getattr(config, "SORT_FOIL_AFTER", 3.0))
         track = None
         dimmed = None
@@ -440,17 +681,27 @@ class SortRun:
             shown = track.card
             if track.status == "locked" and shown is not None:
                 foil = self.scanner.foil
-                if not track.saved:
-                    self.scanner._save(shown, foil, track, auto=True)
-                saved = self.scanner.session[-1] if self.scanner.session else {}
-                if saved.get("track") != track.id:
-                    saved = {}
+                if not getattr(self, "save", True):
+                    # sorted again, not saved again: only its price is needed, for the rules
+                    saved = {"price": card_price(shown, foil, getattr(self.scanner, "vault", None),
+                                                 getattr(self.scanner, "live", None))[0],
+                             "proxy": bool(getattr(self.scanner, "proxy", False))}
+                    card["resort"] = True
+                else:
+                    if not track.saved:
+                        self.scanner._save(shown, foil, track, auto=True)
+                    saved = self.scanner.session[-1] if self.scanner.session else {}
+                    if saved.get("track") != track.id:
+                        saved = {}
+                # A proxy (the scanner's Proxy switch) is worth nothing and never a wanted card
+                proxy = bool(saved.get("proxy"))
                 # this run's rules (and wanted copies left), not the bin the scan was saved with
-                wanted = sort_rules.wanted_for(shown, rules, self.taken)
+                wanted = None if proxy else sort_rules.wanted_for(shown, rules, self.taken)
                 key = sort_rules.name_key(shown.name)
                 self.seen[key] = self.seen.get(key, 0) + 1
                 copy = self.owned.get(key, 0) + self.seen[key]
-                bin_no, label = sort_rules.pick(shown, foil, saved.get("price"), rules, self.taken, copy,
+                bin_no, label = sort_rules.pick(shown, foil, 0.0 if proxy else saved.get("price"),
+                                                {**rules, "wanted": {}} if proxy else rules, self.taken, copy,
                                                 getattr(self.scanner, "live", None))
                 if wanted:
                     self.taken[wanted] = self.taken.get(wanted, 0) + 1
@@ -461,6 +712,14 @@ class SortRun:
                 card.update({"status": "saved", "name": shown.name, "set": shown.set_code,
                              "number": shown.collector_number, "price": saved.get("price"),
                              "bin": real, "bin_label": label if real == bin_no else rules["names"][str(real)]})
+                # The saved row says which bin the card really dropped into (the Places page
+                # asks "which box did bin 2 go into"): the scan was saved with the bin of the
+                # saved rules, and this run's rules, a wanted list or bin 0 can mean another.
+                if saved.get("scanned_at") and saved.get("_csv") and card["bin_label"] != saved.get("bin_label"):
+                    try:
+                        set_bin(saved["_csv"], shown.id, saved["scanned_at"], card["bin_label"])
+                    except OSError:
+                        log.warning("Couldn't note the bin of %s", shown.name)
                 return real
             card.update({"status": "unsure" if shown is not None else "unknown",
                          "name": shown.name if shown is not None else None,
@@ -468,10 +727,11 @@ class SortRun:
             return fallback
 
 
-def add_sort_run_routes(app, watcher, scanner, machine):
+def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
     """POST/GET /api/machine/sort and POST /api/machine/sort/stop. On the server (no
-    hardware) the calls go to the Pi, which has the motor, the camera and a scanner."""
-    run = None if watcher is None else SortRun(watcher, scanner, machine)
+    hardware) the calls go to the Pi, which has the motor, the camera and a scanner.
+    `sensors`: the bin sensors, shared with the health page (a GPIO pin opens only once)."""
+    run = None if watcher is None else SortRun(watcher, scanner, machine, sensors)
 
     def answer(action, timeout_error=503):
         try:
@@ -486,10 +746,38 @@ def add_sort_run_routes(app, watcher, scanner, machine):
         body = request.get_json(silent=True) or {}
         if run is None:
             # the Pi sorts by the rules (and wanted list) on this server's Bins page
-            # with this server's decks, wishlist and copies written in: the Pi has its own
-            rules = sort_rules.resolve(sort_rules.load(), accounts.collection_csv())
-            return answer(lambda: machine.sort_start({**body, "rules": rules}))
-        return answer(lambda: run.start(body.get("speed"), body.get("max_cards"), body.get("rules")), 409)
+            # with the decks, wishlist and copies of the account the machine scans into
+            # (machine_account.py) written in: the Pi has its own. The Pi is told that
+            # account too, so the cards it saves are filed under it here.
+            who = machine_account.for_machine(accounts.current())
+            try:
+                step_rules, save = passes.from_start(body, machine)   # one step of sorting in passes
+            except ValueError as e:
+                return jsonify(error=str(e)), 400
+            rules = sort_rules.resolve(step_rules or sort_rules.machine_rules(), accounts.collection_csv(who))
+            body = {k: v for k, v in body.items() if k != "pass"} | {"save": save}
+
+            def start_on_the_pi():
+                out = machine.sort_start({**body, "rules": rules, "account": machine_account.header_value()})
+                # Phones that asked for it hear how the run goes (push.py); people's devices
+                # are kept here on the server, so the server follows the Pi's run.
+                push.watch_run(machine.sort_status)
+                return out
+            return answer(start_on_the_pi)
+        if "account" in body:   # started from the server: whose account its cards are for
+            machine_account.heard(body.get("account"))
+
+        try:
+            step_rules, save = passes.from_start(body, machine)
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+
+        def start_here():
+            out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules") or step_rules, save)
+            if "account" not in body:   # (a run the server started is followed from there)
+                push.watch_run(run.status)
+            return out
+        return answer(start_here, 409)
 
     @app.get("/api/machine/sort")
     def sort_status():

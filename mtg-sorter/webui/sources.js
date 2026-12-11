@@ -1,4 +1,4 @@
-// The Collection page's Sources panel: import a ManaBox CSV as its own source, see every
+// The Collection page's Sources panel: import another app's file (or a pasted list) as its own source, see every
 // source, and remove one (with its cards) in one go. Came from Commander Vault.
 (() => {
   const { $, esc, toast, api } = MTG;
@@ -12,16 +12,26 @@
   }
   const load = () => api("/api/sources").then(js => list(js.sources)).catch(() => { });
 
-  $("mbFile").onchange = async () => {
-    const f = $("mbFile").files[0]; csv = ""; $("mbImport").disabled = true;
-    if (!f) return;
+  // Look at what was picked or pasted before anything is added: how many cards, from which app.
+  async function check(text, name) {
+    csv = ""; $("mbImport").disabled = true;
+    if (!text.trim()) return;
     try {
-      csv = await f.text();
-      const p = await api("/api/sources/manabox", { csv, preview: true });
-      $("mbPreview").innerHTML = `${p.cards} cards in ${p.rows} rows, ready to import.` + (p.repeats.length ? ` <span class="warn">Check these quantities first, they may be scanner repeats: ${esc(p.repeats.join(", "))}.</span>` : "");
-      if (!$("mbName").value) $("mbName").value = f.name.replace(/\.csv$/i, "");
+      const p = await api("/api/sources/manabox", { csv: text, preview: true });
+      csv = text;
+      $("mbPreview").innerHTML = `Looks like <b>${esc(p.app)}</b>: ${p.cards} cards in ${p.rows} rows, ready to import.` + (p.repeats.length ? ` <span class="warn">Check these quantities first, they may be scanner repeats: ${esc(p.repeats.join(", "))}.</span>` : "");
+      if (!$("mbName").value) $("mbName").value = name;
       $("mbImport").disabled = false;
     } catch (e) { $("mbPreview").textContent = e.message; }
+  }
+  $("mbFile").onchange = async () => {
+    const f = $("mbFile").files[0];
+    if (f) { $("mbPaste").value = ""; check(await f.text(), f.name.replace(/\.(csv|txt)$/i, "")); }
+  };
+  let wait = 0;
+  $("mbPaste").oninput = () => {
+    clearTimeout(wait); $("mbFile").value = "";
+    wait = setTimeout(() => check($("mbPaste").value, "Pasted list"), 500);
   };
   $("mbImport").onclick = async () => {
     if (!csv) return;
@@ -29,7 +39,7 @@
     try {
       const js = await api("/api/sources/manabox", { csv, name: $("mbName").value });
       toast(`Imported ${js.cards} cards as "${js.source}"`); list(js.sources);
-      $("mbFile").value = ""; $("mbName").value = ""; csv = "";
+      $("mbFile").value = ""; $("mbPaste").value = ""; $("mbName").value = ""; csv = "";
       $("mbPreview").textContent = "Done. Each import is its own source, so a bad one can be removed in one step.";
       window.COLLECTION?.reload();
     } catch (e) { toast(e.message); $("mbImport").disabled = false; $("mbPreview").textContent = e.message; }

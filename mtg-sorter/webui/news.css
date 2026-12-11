@@ -13,7 +13,7 @@
 .no-motion #refreshBtn.spin svg { animation: none; }
 
 /* sources */
-.source-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px 18px; }
+.source-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 4px 18px; }
 .source { display: flex; align-items: flex-start; gap: 12px; padding: 9px 2px; border-top: 1px solid var(--line); }
 .source .switch { padding-top: 2px; }
 .source .info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -64,7 +64,7 @@
 .news-tools { margin-bottom: 12px; }
 .news-tools .search { flex: 1 1 220px; }
 .news-tools .seg button { padding: 7px 13px; }
-.article-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.article-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 12px; }
 .article { display: flex; flex-direction: column; overflow: hidden; text-decoration: none; color: inherit; padding: 0 !important;
   transition: border-color var(--speed), transform var(--speed) var(--ease); }
 .article:hover { border-color: var(--line-strong); transform: translateY(-1px); }

@@ -138,3 +138,103 @@ def test_an_unreachable_pi_still_answers(db):  # noqa: F811
     r = res.get_json()
     assert res.status_code == 200 and r["reachable"] is False and r["overall"] == "bad"
     assert "Can't reach the sorter's Pi" in r["problems"][0]["text"]
+
+
+def test_a_full_bin_counts_only_when_every_reading_agrees(data):
+    reads = {"n": 0}
+
+    class Pin:
+        def __init__(self, pin):
+            self.pin = pin
+
+        @property
+        def is_active(self):
+            if self.pin == 16:                 # bin 1's sensor sees a card for one reading only
+                reads["n"] += 1
+                return reads["n"] == 1
+            return self.pin == 21              # bin 3 is full every time
+    sensors = BinSensors(make_input=Pin)
+    assert sensors.blocked(gap=0) == {"full": [], "out": []}      # nothing fitted: nothing blocks
+    sensors.set_fitted("full", True)
+    assert sensors.blocked(reads=3, gap=0) == {"full": [3], "out": []}
+
+
+def test_the_sort_run_stops_before_feeding_when_a_bin_is_full(data, machine):
+    from mtgscanner.sort_run import SortRun
+
+    class Sensors:
+        def __init__(self):
+            self.answer = {"full": [], "out": []}
+
+        def blocked(self):
+            return self.answer
+
+    class Watcher:
+        fed = 0
+
+        def sort_one(self, *a, **k):
+            Watcher.fed += 1
+            return {"result": "none"}
+    sensors = Sensors()
+    run = SortRun(Watcher(), None, machine, sensors)
+    assert run._blocked_bins() is None
+    sensors.answer = {"full": [2], "out": [4]}
+    assert run._blocked_bins() == "bin 2 is full and bin 4 is out: empty or seat it, then press Start again"
+    run.state["running"] = True
+    run._run(1.0, 0)
+    assert Watcher.fed == 0 and run.state["done"].startswith("bin 2 is full")
+    assert SortRun(Watcher(), None, machine)._blocked_bins() is None     # no sensors: never blocked
+# --- the Mault pusher's camera check ---------------------------------------------------------
+
+def pusher_last(status, text):
+    return {"at": 1764523829.0, "status": status, "side": "left", "why": "", "error": 8.0, "error_after": 8.0,
+            "offset": 0.0, "trim": 0.0, "tries": 3, "ms": 900, "text": text}
+
+
+def test_the_camera_check_shows_in_the_report_with_its_problems(client, machine):
+    # the check is only on with a saved reference: a small one, shaped as Camera calibrate saves it
+    ref = {"size": [540, 960], "swept": [70.0, 110.0], "angles": [70.0, 80.0, 90.0, 100.0, 110.0],
+           "dots": [{"area": 30.0, "xy": [[250.0, 300.0 + 10 * i] for i in range(5)]}], "fixed": [], "slack": 0.4,
+           "saved_at": 1764523829.1}
+    machine._write({"model": "mault", "pusher_camera": {"ref": {"m1_push": ref}, "trim": {"m1_push": -2.1}}})
+    r = client.get("/api/machine/health").get_json()
+    cam = r["machine"]["camera_check"]
+    assert cam["on"] is True and cam["parts"]["m1_push"]["trim"] == -2.1
+    assert cam["parts"]["m1_push"]["reference"]["dots"] == 1
+    assert not [p for p in r["problems"] if p["area"] == "pusher"]
+
+    stuck = "Module 1's pusher did not move when the camera check nudged it (8.0 degrees off centre)."
+    machine.camera_last["m1_push"] = pusher_last("stuck", stuck)
+    r = client.get("/api/machine/health").get_json()
+    assert [(p["state"], p["text"]) for p in r["problems"] if p["area"] == "pusher"] == [("bad", stuck)]
+    assert r["overall"] == "bad"
+
+    moved = "Camera calibrate needs doing again (the camera has moved: dot 1 is 9 px off the line it slid along)."
+    machine.camera_last["m1_push"] = pusher_last("moved", moved)
+    problem = [p for p in client.get("/api/machine/health").get_json()["problems"] if p["area"] == "pusher"]
+    assert [(p["state"], p["text"], p["fix"]) for p in problem] == [
+        ("warn", moved, "Press Camera calibrate on the Calibrate page.")]
+
+    unsure = "Module 1's pusher reads 7.3 degrees off centre, but was not nudged: with no green dot on the plate ..."
+    machine.camera_last["m1_push"] = pusher_last("unsure", unsure)
+    problem = [p for p in client.get("/api/machine/health").get_json()["problems"] if p["area"] == "pusher"]
+    assert [(p["state"], p["text"], p["fix"]) for p in problem] == [
+        ("warn", unsure, "Draw a green dot on the plate between the slots, then press Camera calibrate.")]
+
+    unseen = "The camera hasn't been able to check Module 1's pusher for 5 cards in a row (dot 1 of 1 not found)."
+    machine.camera_last["m1_push"] = pusher_last("unseen", unseen)
+    assert not [p for p in client.get("/api/machine/health").get_json()["problems"] if p["area"] == "pusher"]   # a one-off
+    machine._unseen_row["m1_push"] = config.PUSHCAM_SKIPS_WARN
+    problem = [p for p in client.get("/api/machine/health").get_json()["problems"] if p["area"] == "pusher"]
+    assert [(p["state"], p["text"]) for p in problem] == [("warn", unseen)]
+
+    # switched off: an old check is not a problem any more
+    machine.camera_last["m1_push"] = pusher_last("stuck", stuck)
+    client.post("/api/machine/save", json={"camera_check": False})
+    r = client.get("/api/machine/health").get_json()
+    assert r["machine"]["camera_check"]["on"] is False and not [p for p in r["problems"] if p["area"] == "pusher"]
+
+
+def test_the_other_machines_have_no_camera_check_in_the_report(client):
+    r = client.get("/api/machine/health").get_json()
+    assert r["machine"]["camera_check"] is None and not [p for p in r["problems"] if p["area"] == "pusher"]

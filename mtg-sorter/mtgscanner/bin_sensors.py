@@ -10,10 +10,23 @@ Reading a sensor only listens on a pin: it never moves anything.
 
 import json
 import threading
+import time
 
 from . import config
 
 KINDS = ("full", "seated")
+_shared = None
+_shared_lock = threading.Lock()
+
+
+def shared() -> "BinSensors":
+    """The one BinSensors the app uses (the Health page and the sort run): a GPIO pin can only
+    be opened once, so they must share it."""
+    global _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = BinSensors()
+        return _shared
 
 
 def settings_file():
@@ -80,6 +93,28 @@ class BinSensors:
     def _low(self, pin: int) -> bool:
         return bool(self._input(pin).is_active)
 
+    def is_full(self, bin_no: int, samples: int = None, gap: float = None):
+        """Is this bin full? True only when the sensor sees cards on every one of a few reads
+        over a short moment, so a card falling past it doesn't count. None when the full
+        sensors aren't fitted, the bin has none, or its pin can't be read."""
+        pin = self._pins("full").get(int(bin_no))
+        if pin is None or not self.fitted()["full"]:
+            return None
+        samples = int(samples if samples is not None else getattr(config, "BIN_FULL_SAMPLES", 5))
+        gap = float(gap if gap is not None else getattr(config, "BIN_FULL_SAMPLE_GAP", 0.05))
+        active_low = config.BIN_FULL_ACTIVE_LOW
+        for i in range(max(1, samples)):
+            if i:
+                time.sleep(gap)
+            try:
+                with self.lock:
+                    low = self._low(int(pin))
+            except Exception:
+                return None
+            if not (low if active_low else not low):
+                return False
+        return True
+
     def read(self) -> dict:
         """Every bin: {"bin", "full", "seated", "full_pin", "seated_pin"}, where full and seated
         are True/False, or None when that sensor isn't fitted (or couldn't be read)."""
@@ -103,3 +138,24 @@ class BinSensors:
                 rows.append(row)
         self.error = ("Couldn't read the bin sensors (" + "; ".join(errors[:2]) + ")") if errors else None
         return {"fitted": fitted, "bins": rows, "error": self.error}
+
+    def blocked(self, reads: int | None = None, gap: float | None = None) -> dict:
+        """Bins a card can't go into right now: {"full": [bins], "out": [bins]}. A bin only
+        counts when every one of `reads` readings `gap` seconds apart says so, so a card
+        still falling past a TCRT5000 (or a flicker on its pin) doesn't stop a run. Sensors
+        that aren't fitted, or can't be read, never block a bin."""
+        import time
+        reads = max(1, int(reads if reads is not None else getattr(config, "BIN_CONFIRM_READS", 3)))
+        gap = max(0.0, float(gap if gap is not None else getattr(config, "BIN_CONFIRM_GAP", 0.1)))
+        full, out = None, None
+        for i in range(reads):
+            if i:
+                time.sleep(gap)
+            bins = self.read()["bins"]
+            now_full = {b["bin"] for b in bins if b["full"] is True}
+            now_out = {b["bin"] for b in bins if b["seated"] is False}
+            full = now_full if full is None else full & now_full
+            out = now_out if out is None else out & now_out
+            if not full and not out:
+                break
+        return {"full": sorted(full or ()), "out": sorted(out or ())}

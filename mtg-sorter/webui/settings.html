@@ -126,12 +126,18 @@
       <p class="sub">Once a week the Pi checks the Near Mint price of every card in your collection, decks, wishlist and
         trade binder at Face to Face Games (the main price), 401 Games, The Mythic Store, Hobbiesville, and the Montreal
         stores Card Brawlers and L'Univers de la Carte, and updates
-        its list of every Commander card for Card lookup and the deck builder. You can run either one now.</p>
+        its list of every Commander card for Card lookup and the deck builder. You can run either one now.
+        Between the weekly checks, the printings you own worth $5 or more get their store price looked up again every day.
+        A card you own is valued at Face to Face Games' price for its exact printing (set, collector number and
+        finish). If Face to Face Games doesn't list that printing, it's the next Montreal store's price, then
+        Hobbiesville's, and only then an estimate from Scryfall's US price.</p>
       <div class="vault-jobs">
         <div class="vault-job"><div><b>Canadian prices</b><small class="sub" id="vPrices" style="display:block">Checking…</small></div><button class="btn ghost" id="vRunPrices">Check prices now</button></div>
         <div class="vault-job"><div><b>Commander card database</b><small class="sub" id="vCards" style="display:block">Checking…</small></div><button class="btn ghost" id="vRunCards">Update now</button></div>
       </div>
       <p class="sub" id="vJob"></p>
+      <h3 class="auto-h">Kept up to date by itself</h3>
+      <ul class="auto-list" id="vAuto" aria-label="What SortR keeps up to date by itself"></ul>
     </section>
     <section class="panel setting vault" id="vaultPanel">
       <h3>Bring in Commander Vault</h3>
@@ -141,11 +147,29 @@
       <div class="row"><input type="file" id="vFile" accept=".json,application/json" aria-label="Commander Vault export file"><button class="btn primary" id="vImport" disabled>Import</button></div>
       <p class="sub" id="vImported"></p>
     </section>
+    <section class="panel setting" id="pushPanel">
+      <h3>Notifications on this device</h3>
+      <p class="sub">A notification on your phone or computer even when SortR is closed: a trade offer, a wishlist card at
+        your price, news from the sorter. Turn them on here on each device you want them on.</p>
+      <p class="push-state" id="pushState"><i class="dot"></i><span>Checking…</span></p>
+      <ol class="sub push-how" id="pushHow" hidden>
+        <li>In Safari, open SortR and tap the <b>Share</b> button.</li>
+        <li>Tap <b>Add to Home Screen</b>.</li>
+        <li>Open SortR from the Home Screen, come back to Settings and turn notifications on.</li>
+      </ol>
+      <div class="row">
+        <button class="btn primary" id="pushOn" hidden>Turn on notifications</button>
+        <button class="btn ghost" id="pushTest" hidden>Send a test</button>
+        <button class="btn ghost" id="pushOff" hidden>Turn off on this device</button>
+      </div>
+      <div id="pushKinds" hidden></div>
+      <p class="sub" id="pushDevices"></p>
+    </section>
     <section class="panel setting">
       <h3>Alerts while scanning</h3>
       <p class="sub">The scanner page chimes and shows a banner for these, on every phone and laptop.</p>
       <label class="row">Valuable card: worth at least $<input class="field price" id="aBig" type="number" min="0" step="1" placeholder="off"></label>
-      <label class="switch"><input type="checkbox" id="aWish"><span></span>A card on your wishlist is scanned</label>
+      <label class="switch"><input type="checkbox" id="aWish"><span></span>A card on your wishlist, or one your decks still need, is scanned</label>
       <label class="switch"><input type="checkbox" id="aSound"><span></span>Play a chime</label>
       <div class="row"><button class="btn ghost" id="aTest">Try it</button><span class="sub" id="aSaved"></span></div>
     </section>
@@ -156,7 +180,7 @@
         Wi-Fi can't. Each phone or laptop stays unlocked for 30 days after typing it. The Pi itself is never locked out.
         Forgot it? On the Pi, delete <code>data/pin.json</code>.</p>
       <div class="row">
-        <input class="field pin" id="pin1" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="New PIN (6 to 8 digits is safer)" aria-label="New PIN">
+        <input class="field pin" id="pin1" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="New PIN, 4 to 8 digits" aria-label="New PIN">
         <input class="field pin" id="pin2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="Type it again" aria-label="Type the new PIN again">
         <button class="btn primary" id="pinSet">Set PIN</button>
       </div>
@@ -171,12 +195,26 @@
         It's kept in each browser, so your phone and laptop can each have their own.</p>
       <div class="row"><a class="btn ghost" href="/scan?customize">Customize the look</a></div>
     </section>
+    <section class="panel setting about" id="aboutPanel">
+      <h3>About SortR</h3>
+      <p class="sub">SortR is free and open source (MIT licence). Version <code id="aboutVer">…</code>.</p>
+      <p class="sub">Something broken, or an idea that would make it better? Tell me. Every report gets read.</p>
+      <div class="row">
+        <a class="btn ghost" id="fbBug" href="https://github.com/OutMyFocus/SortR/issues/new?template=bug.yml" target="_blank" rel="noopener">Report a problem</a>
+        <a class="btn ghost" id="fbIdea" href="https://github.com/OutMyFocus/SortR/issues/new?template=idea.yml" target="_blank" rel="noopener">Suggest an idea</a>
+        <a class="btn ghost" href="https://github.com/OutMyFocus/SortR" target="_blank" rel="noopener">Source code</a>
+      </div>
+      <p class="sub about-tip">If SortR saves you time, you can <a href="https://www.paypal.com/paypalme/nicolastsibanoulis" target="_blank" rel="noopener">leave a tip</a>,
+        any amount you like. It's optional and everything stays free.</p>
+    </section>
   </main>
 
   <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
   <script src="/static/common.js"></script>
   <script src="/static/chime.js"></script>
   <script src="/static/settings.js"></script>
+  <script src="/static/push.js"></script>
   <script src="/static/accounts.js"></script>
+  <script src="/static/about.js"></script>
 </body>
 </html>

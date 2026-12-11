@@ -138,12 +138,12 @@ def test_rotate_and_crop_the_picture(db, tmp_path, monkeypatch):  # noqa: F811
     client.post("/api/settings", json={"slots": [[0.5, 0.5, 1, 1]]})
 
     state = client.post("/api/settings", json={"crop": [0.5, 0.5, 1, 1]}).get_json()
-    assert state["view"] == {"rotate": 0, "crop": [0.5, 0.5, 1, 1], "straight": False, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
+    assert state["view"] == {"rotate": 0, "crop": [0.5, 0.5, 1, 1], "straight": False, "warp": None, "keep": None, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
     assert state["slots"] == [[0, 0, 1, 1]]                      # same spot, now the whole picture
     state = client.post("/api/settings", json={"crop": [0, 0, 0.5, 0.5]}).get_json()
     assert state["view"]["crop"] == [0.5, 0.5, 0.75, 0.75]       # a crop of the crop
     state = client.post("/api/settings", json={"rotate": 90}).get_json()
-    assert state["view"] == {"rotate": 90, "crop": [0.25, 0.5, 0.5, 0.75], "straight": False, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
+    assert state["view"] == {"rotate": 90, "crop": [0.25, 0.5, 0.5, 0.75], "straight": False, "warp": None, "keep": None, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
     saved = json.loads((tmp_path / "settings.json").read_text())
     assert saved["rotate"] == 90 and saved["crop"] == [0.25, 0.5, 0.5, 0.75]
 
@@ -929,3 +929,185 @@ def test_settings_saved_at_the_same_time_all_stay(tmp_path, monkeypatch):
     app.save_settings(rotate=0)
     assert (tmp_path / "settings.bad").read_text() == "{half a fi"
     assert json.loads((tmp_path / "settings.json").read_text()) == {"rotate": 0}
+
+
+def test_a_phone_keeps_its_own_view(db, tmp_path, monkeypatch):  # noqa: F811
+    """A phone's or computer's camera can be turned, cropped and straightened too. Its
+    scanner hands the view to the page to keep ("keep") and takes it back (restore_view),
+    without touching the machine's saved settings."""
+    import app
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path / "captures")
+    monkeypatch.setattr(Scanner, "run", lambda self: None)
+    machine = Scanner(db, None, source=FakeCamera(0))
+    flask_app = create_app(machine)
+    client = flask_app.test_client()
+    phone = {"X-Scanner": "phone-7"}
+    client.post("/api/camera", json={"index": "browser", "token": "phone-7"}, headers=phone)
+
+    state = client.post("/api/settings", json={"rotate": 90, "crop": [0.1, 0.2, 0.9, 0.8]}, headers=phone).get_json()
+    keep = state["view"]["keep"]
+    assert keep["rotate"] == 90 and keep["crop"] == [0.1, 0.2, 0.9, 0.8]
+    assert not (tmp_path / "settings.json").exists()                  # the machine's settings untouched
+    assert machine.rotate == 0 and machine.crop is None
+    assert client.get("/api/state").get_json()["view"]["keep"] is None   # the machine's camera keeps its own
+
+    # The page comes back later with a new scanner: it hands the kept view back.
+    straight = {"m": [1, 0, 0, 0, 1, 0, 0, 0, 1], "size": [640, 480]}
+    again = {"X-Scanner": "phone-8"}
+    client.post("/api/camera", json={"index": "browser", "token": "phone-8"}, headers=again)
+    state = client.post("/api/settings", headers=again, json={"restore_view": {
+        **keep, "straight": straight, "min_card": 0.3, "bed_box": [0.2, 0.2, 0.8, 0.8]}}).get_json()
+    v = state["view"]
+    assert v["rotate"] == 90 and v["crop"] == [0.1, 0.2, 0.9, 0.8] and v["straight"]
+    assert v["min_card"] == 0.3 and v["bed_box"] == [0.2, 0.2, 0.8, 0.8]
+    assert v["keep"]["straight"] == {"m": [1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0], "size": [640, 480]}
+
+    # Nothing kept (or something broken): a plain picture.
+    v = client.post("/api/settings", headers=again, json={"restore_view": {"rotate": 45, "crop": "x"}}).get_json()["view"]
+    assert v["rotate"] == 0 and v["crop"] is None and not v["straight"] and v["min_card"] is None
+
+    # The machine's scanner doesn't take a view from a page.
+    client.post("/api/settings", json={"restore_view": {"rotate": 180}})
+    assert machine.rotate == 0
+
+
+def test_marks_cards_your_decks_still_need(db, tmp_path, monkeypatch):  # noqa: F811
+    """Scanning by hand marks a card a saved deck is still short of, and keeps the mark on
+    it after it's saved (when it isn't missing any more)."""
+    from mtgscanner import decks
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    scanner, client = table_app(db, tmp_path, monkeypatch)
+    decks.save_deck("Goblins", "1 Card 1\n2 Card 2\nMaybeboard\n1 Card 0")
+
+    show(scanner, photograph(fake_card(1)), config.STABLE_FRAMES + 2)
+    (c,) = client.get("/api/state").get_json()["cards"]
+    assert c["card"]["needed"] == ["Goblins"] and c["card"]["wanted"] is False
+    state = client.post("/api/save_all", json={}).get_json()
+    assert state["cards"][0]["saved"] and state["cards"][0]["card"]["needed"] == ["Goblins"]
+    assert state["session"][0]["needed"] == ["Goblins"]
+    assert "card 1" not in decks.deck_needs()            # the deck has its one copy now
+    show(scanner, EMPTY, 10)
+
+    show(scanner, photograph(fake_card(0)), config.STABLE_FRAMES + 2)   # only on the Maybeboard
+    (c,) = client.get("/api/state").get_json()["cards"]
+    assert c["card"]["needed"] == []
+    show(scanner, EMPTY, 10)
+
+    # The Bins page's wanted list counts too, while it's on.
+    from mtgscanner import sort_rules
+    rules = sort_rules.load() | {"wanted": sort_rules.clean_wanted(
+        {"on": True, "source": "Commander pile", "text": "1 Card 0"})}
+    sort_rules.rules_file().write_text(json.dumps(rules))
+    show(scanner, photograph(fake_card(0)), config.STABLE_FRAMES + 2)
+    (c,) = client.get("/api/state").get_json()["cards"]
+    assert c["card"]["needed"] == ["Commander pile"]
+
+
+def test_copies_of_one_card_fed_back_to_back_each_count(db, tmp_path, monkeypatch):  # noqa: F811
+    """Nic, 2026-12-09: two or three copies of the same card fed one after another counted
+    as one. Each copy lands where the one before lay, so it took over that card's track and
+    its "saved" mark. Now each card the machine feeds in (gate 1, Machine.arrivals) starts
+    the table afresh; with no count (a phone, a webcam) nothing changes."""
+    scanner, client = table_app(db, tmp_path, monkeypatch, auto=True)
+    picture = photograph(fake_card(1))
+
+    class Source:
+        def read(self):
+            return picture
+
+    scanner.source = Source()
+    fed = {"n": 0}
+    scanner.card_arrivals = lambda: fed["n"]
+
+    def look(times=config.STABLE_FRAMES + 2):
+        for _ in range(times):
+            scanner._last_small = None      # never "nothing changed": the test's frames are identical
+            scanner.turn()
+
+    def rows():
+        return len(list(csv.DictReader(config.COLLECTION_CSV.open())))
+
+    look()
+    assert rows() == 1
+    look()
+    assert rows() == 1                      # the same card still lying there: saved once
+    for copies in (2, 3):
+        fed["n"] += 1                       # the next copy came in where the last one lay
+        look()
+        assert rows() == copies
+    # Without a count (a phone or webcam) the table isn't forgotten
+    scanner.card_arrivals = None
+    look()
+    assert rows() == 3
+
+
+def test_the_pi_sends_its_card_count_with_each_picture(db, tmp_path, monkeypatch):  # noqa: F811
+    """The server's scanner watches the Pi's camera: the count rides along in the stream."""
+    scanner, client = table_app(db, tmp_path, monkeypatch)
+    scanner.full_viewers = 1
+    scanner._arrivals_seen = 7
+    scanner._publish(photograph(fake_card(2)))
+    scanner.stopped = False
+    res = client.get("/stream.mjpg?full=1", buffered=False)
+    first = next(res.response)
+    res.close()
+    assert b"X-Card-Arrivals: 7\r\n" in first.split(b"\xff\xd8")[0]
+
+
+def test_the_server_reads_the_pis_card_count(monkeypatch):
+    from mtgscanner import remote_machine
+
+    class Response:
+        status_code = 200
+
+        def __init__(self, parts):
+            self.parts = parts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def iter_content(self, chunk_size):
+            yield from self.parts
+
+    picture = jpeg(np.full((48, 64, 3), 90, np.uint8))
+    part = b"--frame\r\nContent-Type: image/jpeg\r\nX-Card-Arrivals: 4\r\n\r\n" + picture + b"\r\n"
+    old = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + picture + b"\r\n"
+
+    class Http:
+        def get(self, *a, **k):
+            # split so the headers and the picture come in different chunks
+            return Response([part[:60], part[60:], old])
+
+    monkeypatch.setattr(remote_machine.RemoteCameraSource, "_pump", lambda self: None)
+    src = remote_machine.RemoteCameraSource("http://pi", key="", http=Http())
+    seen = []
+    real = src._push
+    src._push = lambda j, n=None: (seen.append(n), real(j, n))
+    src._watch()
+    assert seen == [4, None]
+    assert src.read(timeout=0.1) is not None and src.arrivals is None   # the newest picture: an older Pi's
+
+
+def test_a_copy_put_down_soon_after_on_a_phone_counts_too(db, tmp_path, monkeypatch):  # noqa: F811
+    """A phone sends a few pictures a second: it now takes 3 of them without the card (and
+    GONE_SECONDS) to see it was taken away, not 9, so a second copy put down a second later
+    is saved too. One picture without it (a hand passing) still isn't enough."""
+    from mtgscanner.camera import BrowserSource
+    scanner, client = table_app(db, tmp_path, monkeypatch, auto=True)
+    scanner.source = BrowserSource("t")
+    card = photograph(fake_card(1))
+
+    def rows():
+        return len(list(csv.DictReader(config.COLLECTION_CSV.open())))
+
+    show(scanner, card, config.STABLE_FRAMES + 2)
+    show(scanner, EMPTY, 1)
+    show(scanner, card, config.STABLE_FRAMES + 2)
+    assert rows() == 1                       # a passing hand: still the same card
+    show(scanner, EMPTY, 3)
+    show(scanner, card, config.STABLE_FRAMES + 2)
+    assert rows() == 2                       # taken away, and another copy put down

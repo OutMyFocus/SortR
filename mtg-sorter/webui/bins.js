@@ -5,6 +5,14 @@
   const money = v => "$" + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", M: "Multicolor", C: "Colorless" };
   let info = null, draft = null, saved = null, previewT, toastT;
+  let trades = [];     // open trades you give cards in: the wanted list can be filled from one
+  api("/api/bins/wanted/sources").then(js => { trades = js.trades || []; if (draft) renderWanted(false); }).catch(() => {});
+  // The same page edits two things: the sorter's bins, or the logged-in account's own piles
+  // for the cards it scans by hand (/api/piles, the same rules kept with its cards).
+  let MODE = location.hash === "#piles" ? "piles" : "bins";
+  const piles = () => MODE === "piles";
+  const BASE = () => piles() ? "/api/piles" : "/api/bins";
+  const W = () => piles() ? "pile" : "bin", Wc = () => piles() ? "Pile" : "Bin";
 
   function toast(msg) {
     const t = $("toast"); $("toastText").textContent = msg;
@@ -38,13 +46,15 @@
 
   // ---------- presets ----------
   function renderPresets() {
-    $("presets").innerHTML = info.presets.map(p => `<button class="preset" data-id="${p.id}"><b>${esc(p.label)}</b><small>${esc(p.hint)}</small></button>`).join("");
+    // The ready-made setups are written for the sorter ("lands in bin 4"): on your own table it's a pile.
+    const say = t => piles() ? String(t).replace(/\bbin(s?)\b/g, "pile$1") : t;
+    $("presets").innerHTML = info.presets.map(p => `<button class="preset" data-id="${p.id}"><b>${esc(say(p.label))}</b><small>${esc(say(p.hint))}</small></button>`).join("");
   }
   $("presets").onclick = async e => {
     const b = e.target.closest(".preset"); if (!b) return;
     try {
       const wanted = draft.wanted;      // a preset is only the rules: keep the wanted list
-      take(await api("/api/bins/preview", { preset: b.dataset.id, wanted }));
+      take(await api(BASE() + "/preview", { preset: b.dataset.id, wanted }));
       toast("Loaded. Press Save to use it");
     }
     catch (err) { toast(err.message); }
@@ -56,11 +66,26 @@
   const used = b => draft.fallback === b || draft.rules.some(r => r.bin === b) || (draft.wanted.on && draft.wanted.bin === b);
   const shownBins = () => info.bins.filter(b => trays().includes(b) || used(b));
   // A bin with no tray on this sorter: say where its cards really drop.
-  const noTray = b => trays().includes(b) ? ""
+  const noTray = b => piles() || trays().includes(b) ? ""
     : `No tray on this sorter: these cards drop into bin ${info.fallback_tray} (${draft.names[info.fallback_tray] || ""}).`;
   function trayIntro() {
     const t = trays(), list = t.length > 1 ? `${t.slice(0, -1).join(", ")} and ${t[t.length - 1]}` : `${t[0]}`;
-    $("trayNote").textContent = `The sorter has ${t.length} bin${t.length === 1 ? "" : "s"}: ${list}. `;
+    $("trayNote").textContent = piles()
+      ? "These piles are yours: they sort the cards you scan by hand, with a phone or a computer's camera. The Scanner tells you the pile for each card. The sorting machine keeps its own bins. "
+      : `The sorter has ${t.length} bin${t.length === 1 ? "" : "s"}: ${list}. `;
+    $("binsTitle").textContent = piles() ? "What goes in each of your piles" : "What goes in each bin";
+    for (const el of document.querySelectorAll("[data-w]")) el.textContent = el.dataset.w.replace(/\{w\}/g, W());
+    document.title = piles() ? "My scanning piles · SortR" : "Bins · SortR";
+    // The bar along the top names the page: say which of the two this is.
+    const head = document.querySelector(".page-head");
+    if (head) {
+      head.querySelector(".page-title").textContent = piles() ? "My scanning piles" : "Bins";
+      head.querySelector(".page-desc").textContent = piles() ? "Where each card goes when you scan" : "What goes in each bin";
+    }
+    // The switch: only for someone who can use both.
+    const both = info.can && info.can.bins && info.can.piles;
+    $("modeSwitch").hidden = !both;
+    for (const b of $("modeSwitch").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.mode === MODE);
   }
   function renderBins() {
     const p = info.preview, total = Math.max(1, Object.values(p).reduce((n, b) => n + b.cards, 0));
@@ -84,7 +109,7 @@
     box.innerHTML = want.map(b => {
       const v = p[b] || { cards: 0, value: 0, examples: [] };
       return `<div class="panel bin-card" style="--c: var(--bin${b})">
-        <div class="head"><span class="pill bin-${b}">Bin ${b}</span><input class="field" data-name="${b}" value="${esc(draft.names[b])}" maxlength="40" aria-label="Name of bin ${b}"></div>
+        <div class="head"><span class="pill bin-${b}">${Wc()} ${b}</span><input class="field" data-name="${b}" value="${esc(draft.names[b])}" maxlength="40" aria-label="Name of ${W()} ${b}"></div>
         <div class="count">${v.cards.toLocaleString()} <span class="sub">cards · ${money(v.value)}</span></div>
         <div class="share"><span style="width:${(100 * v.cards / total).toFixed(1)}%"></span></div>
         <div class="ex">${v.examples.length ? "Like " + v.examples.map(esc).join(", ") : "Nothing from your collection"}</div>
@@ -114,7 +139,7 @@
     commander: "Commander", brawl: "Brawl", historic: "Historic", premodern: "Premodern", oathbreaker: "Oathbreaker" };
   const RARE = x => x[0].toUpperCase() + x.slice(1);
   const opt = (v, label, sel) => `<option value="${esc(v)}"${String(v) === String(sel) ? " selected" : ""}>${esc(label)}</option>`;
-  const binOptions = sel => shownBins().map(b => opt(b, `Bin ${b} · ${draft.names[b]}`, sel)).join("");
+  const binOptions = sel => shownBins().map(b => opt(b, `${Wc()} ${b} · ${draft.names[b]}`, sel)).join("");
   const num = (k, v, ph, step = 1) => `<input class="field" type="number" min="0" step="${step}" data-c="${k}" placeholder="${ph}" value="${v ?? ""}">`;
   const chips = (k, list, have, label = x => x, dot) => `<span class="chips">${list.map(x => `<button type="button" class="chip" data-chip="${k}" data-v="${esc(x)}" aria-pressed="${have.includes(x)}">${dot ? `<i style="background:var(--mana-${x})"></i>` : ""}${esc(label(x))}</button>`).join("")}</span>`;
   const colorChips = c => chips("colors", ["W", "U", "B", "R", "G", "C"].concat(c.mode === "group" || c.mode === "any" ? ["M"] : []), c.colors, x => COLOR_NAMES[x], true);
@@ -194,7 +219,7 @@
           <button class="icon-btn" data-del aria-label="Delete rule"><svg><use href="#i-trash"/></svg></button>
         </span>
       </div>
-      <div class="r-say">${sayRule(r)} <span>→ bin ${r.bin}</span></div>
+      <div class="r-say">${sayRule(r)} <span>→ ${W()} ${r.bin}</span></div>
       ${r.conds.length > 1 ? `<div class="r-match">Cards that match
         <span class="seg"><button type="button" data-match="all" aria-pressed="${r.match !== "any"}">all</button><button type="button" data-match="any" aria-pressed="${r.match === "any"}">any</button></span>
         of these</div>` : ""}
@@ -235,7 +260,7 @@
     }
   };
   // Update the rule's plain-words line while typing, without rebuilding the row.
-  const sayAgain = t => { const row = t.closest(".rule2"), r = ruleAt(t); row.querySelector(".r-say").innerHTML = `${sayRule(r)} <span>→ bin ${r.bin}</span>`; };
+  const sayAgain = t => { const row = t.closest(".rule2"), r = ruleAt(t); row.querySelector(".r-say").innerHTML = `${sayRule(r)} <span>→ ${W()} ${r.bin}</span>`; };
   $("rules").onchange = e => {
     const t = e.target;
     if (t.dataset.k === "bin") { ruleAt(t).bin = +t.value; changed(true); return; }
@@ -283,16 +308,23 @@
     const w = draft.wanted, sum = info.wanted || {};
     $("wantedPanel").classList.toggle("off", !w.on);
     $("wOn").checked = w.on; $("wOnly").checked = w.only; $("wLimit").checked = w.limit; $("wBasics").checked = w.skip_basics;
-    const opts = sel => realBins().map(b => `<option value="${b}"${b === sel ? " selected" : ""}>Bin ${b} · ${esc(draft.names[b])}</option>`).join("");
+    const opts = sel => realBins().map(b => `<option value="${b}"${b === sel ? " selected" : ""}>${Wc()} ${b} · ${esc(draft.names[b])}</option>`).join("");
     if (document.activeElement !== $("wBin")) $("wBin").innerHTML = opts(w.bin);
     if (document.activeElement !== $("wOthers")) $("wOthers").innerHTML = opts(w.others);
     $("wOthersRow").hidden = !w.only;
     if (full || (document.activeElement !== $("wText") && w.text === undefined)) $("wText").value = w.text ?? listText(w);
     $("wSource").textContent = w.source ? `From ${w.source}` : "";
     const decks = info.decks || [];
-    if ($("wDeck").options.length !== decks.length + 1)
-      $("wDeck").innerHTML = '<option value="">Fill from a deck…</option>' + decks.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("");
-    $("wDeck").hidden = !decks.length;
+    const sig = JSON.stringify([decks.map(d => d.id), trades.map(t => t.id)]);
+    if ($("wDeck").dataset.sig !== sig) {
+      $("wDeck").dataset.sig = sig;
+      const opts = (label, list) => list.length ? `<optgroup label="${label}">${list.join("")}</optgroup>` : "";
+      $("wDeck").innerHTML = '<option value="">Fill from a deck or trade…</option>'
+        + opts("A deck: only the cards it still needs", decks.map(d => `<option value="need:${esc(d.id)}">${esc(d.name)}</option>`))
+        + opts("A deck: every card in it", decks.map(d => `<option value="deck:${esc(d.id)}">${esc(d.name)}</option>`))
+        + opts("A trade: the cards you're giving", trades.map(t => `<option value="trade:${esc(t.id)}">${esc(t.with)} (${t.cards} card${t.cards === 1 ? "" : "s"})</option>`));
+    }
+    $("wDeck").hidden = !decks.length && !trades.length;
     $("wWish").hidden = !info.wishlist;
     const f = $("wFound");
     if (!sum.cards) { f.innerHTML = w.on ? "The list is empty: add some cards." : ""; return; }
@@ -320,8 +352,13 @@
     toast(`Filled from ${source}. Press Save to use it`);
   }
   $("wDeck").onchange = async () => {
-    const id = $("wDeck").value; if (!id) return;
-    try { const js = await api("/api/bins/wanted/list", { deck: id }); fill(js.text, js.source); }
+    const [kind, id] = $("wDeck").value.split(/:(.*)/s); if (!id) return;
+    const ask = kind === "trade" ? { trade: id } : { deck: id, missing: kind === "need" };
+    try {
+      const js = await api("/api/bins/wanted/list", ask);
+      if (!js.text.trim()) toast(kind === "need" ? `${js.source}: nothing is missing, you have every card` : "That list is empty");
+      else fill(js.text, js.source);
+    }
     catch (e) { toast(e.message); }
     $("wDeck").value = "";
   };
@@ -337,7 +374,7 @@
     updateBar();
     clearTimeout(previewT);
     previewT = setTimeout(async () => {
-      try { take(await api("/api/bins/preview", draft), { keepDraft: true }); $("saveNote").className = "sub"; updateBar(); }
+      try { take(await api(BASE() + "/preview", draft), { keepDraft: true }); $("saveNote").className = "sub"; updateBar(); }
       catch (err) { $("saveNote").className = "err"; $("saveNote").textContent = err.message; $("saveBtn").disabled = true; }
     }, 350);
   }
@@ -347,7 +384,11 @@
     document.querySelector(".save-bar").classList.toggle("dirty", d);
     $("resetBtn").hidden = !info.custom;
     $("saveNote").className = "sub";
-    $("saveNote").textContent = d ? "Not saved yet. The counts above show what would happen." : info.custom ? "These are your saved rules." : "Using the original price bins from config.py.";
+    $("resetBtn").textContent = piles() ? "Follow the sorter's bins again" : "Back to the original price bins";
+    $("resetBtn").title = piles() ? "Drop your own piles: your hand scans go by the sorter's bins again" : "Go back to the price bins in config.py";
+    $("saveNote").textContent = d ? "Not saved yet. The counts above show what would happen."
+      : piles() ? (info.custom ? "These are your saved piles." : "You're following the sorter's bins. Change anything and save to make piles of your own.")
+        : info.custom ? "These are your saved rules." : "Using the original price bins from config.py.";
   }
   function render() {
     renderPresets(); renderBins(); renderWanted();
@@ -363,16 +404,38 @@
     updateBar();
   }
   $("saveBtn").onclick = async () => {
-    try { take(await api("/api/bins", draft), { isSaved: true }); toast("Saved. New scans use these bins"); }
+    try { take(await api(BASE(), draft), { isSaved: true }); toast(piles() ? "Saved. The cards you scan by hand go by these piles" : "Saved. New scans use these bins"); }
     catch (e) { toast(e.message); }
   };
   $("undoBtn").onclick = () => { draft = clone(saved); renderRules(); renderWanted(true); changed(false); };
   $("resetBtn").onclick = async () => {
-    if (!confirm("Go back to the original price bins? Your rules here are deleted.")) return;
-    try { take(await api("/api/bins/reset", {}), { isSaved: true }); toast("Back to the price bins"); }
+    if (!confirm(piles() ? "Follow the sorter's bins again? Your own piles are deleted." : "Go back to the original price bins? Your rules here are deleted.")) return;
+    try { take(await api(BASE() + "/reset", {}), { isSaved: true }); toast(piles() ? "Following the sorter's bins" : "Back to the price bins"); }
     catch (e) { toast(e.message); }
   };
   addEventListener("beforeunload", e => { if (draft && dirty()) { e.preventDefault(); e.returnValue = ""; } });
+  window.MTGUnsaved = () => !!(draft && dirty());   // the frame never reloads a page with changes not saved
 
-  api("/api/bins").then(js => take(js, { isSaved: true })).catch(e => { $("saveNote").textContent = "Can't reach the scanner: " + e.message; });
+  // ---------- the sorter's bins, or my own piles ----------
+  async function open(mode) {
+    MODE = mode;
+    try {
+      let js = await api(BASE());
+      // Someone who can't change the sorter's bins, or whose address asked for piles they can't have.
+      const want = js.can && !js.can.bins && js.can.piles ? "piles" : js.can && !js.can.piles ? "bins" : MODE;
+      if (want !== MODE) { MODE = want; js = await api(BASE()); }
+      saved = null; $("binCards").innerHTML = "";
+      take(js, { isSaved: true }); renderWanted(true);
+      history.replaceState(null, "", piles() ? "#piles" : location.pathname + location.search);
+    } catch (e) {
+      if (piles()) { MODE = "bins"; return open("bins"); }   // no accounts here: only the sorter's bins
+      $("saveNote").textContent = "Can't reach the scanner: " + e.message;
+    }
+  }
+  $("modeSwitch").onclick = e => {
+    const b = e.target.closest("button[data-mode]"); if (!b || b.dataset.mode === MODE) return;
+    if (draft && dirty() && !confirm("Leave without saving your changes?")) return;
+    clearTimeout(previewT); open(b.dataset.mode);
+  };
+  open(MODE);
 })();

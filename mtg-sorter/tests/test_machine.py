@@ -41,6 +41,7 @@ def data(tmp_path, monkeypatch):
 
 @pytest.fixture
 def machine(monkeypatch):
+    monkeypatch.setattr(config, "FEED_LATE_SECONDS", 0.05)
     # Short waits for the fake hardware (tests that set their own value after this still win):
     # a fake card lands after about 0.06 s, and nothing here needs the real pins or lights wait.
     monkeypatch.setattr(config, "FEED_MAX_SECONDS", 0.6)
@@ -386,9 +387,9 @@ def logged(machine, monkeypatch):
     machine._moves = []
     real = machine.move
 
-    def move(part, position):
+    def move(part, position, **how):
         machine._moves.append((part, position))
-        real(part, position)
+        real(part, position, **how)
     monkeypatch.setattr(machine, "move", move)
     return machine
 
@@ -577,8 +578,9 @@ class FakeRecognizer:
     the pictures through (tap.watching == 0, the "choose" step), it puts one recognized
     card on the scanner's table; while the feed watch is watching, the table is empty."""
 
-    def __init__(self, scanner, card, status="locked"):
+    def __init__(self, scanner, card, status="locked", also=None):
         self.scanner, self.card, self.status = scanner, card, status
+        self.also = also        # a second card put down at the same moment (a stacked pair)
         self.running = True
         self.ids = itertools.count(100)
         threading.Thread(target=self.loop, daemon=True).start()
@@ -591,6 +593,8 @@ class FakeRecognizer:
                     t.card, t.status, t.checked_time = self.card, self.status, time.monotonic()
                     t.streak_key = self.card.id
                     self.scanner.tracks.append(t)
+                    if self.also is not None:
+                        self.scanner.tracks.append(self.also())
                 elif self.scanner.tap.watching > 0:
                     self.scanner.tracks.clear()
             time.sleep(0.02)
@@ -769,6 +773,86 @@ def test_sort_run_stop_while_a_card_waits_leaves_it_on_the_bed(watched, quick_so
     assert machine.angles.get(pins[0]) == pins[1]["up"]
 
 
+class FakeFullSensors:
+    """Bin-full sensors whose pins the test sets: a pin in `low` sees cards."""
+
+    def __init__(self, data_dir, low=()):
+        from mtgscanner.bin_sensors import BinSensors
+        self.low = set(low)
+        outer = self
+
+        class Pin:
+            def __init__(self, pin):
+                self.pin = pin
+
+            @property
+            def is_active(self):
+                return self.pin in outer.low
+        self.sensors = BinSensors(make_input=Pin)
+        self.sensors.set_fitted("full", True)
+
+
+def _full_bin_run(watched, db, monkeypatch, low):
+    from mtgscanner import bin_sensors
+    monkeypatch.setattr(config, "BIN_FULL_SAMPLE_GAP", 0.0)
+    client, scanner, machine, cams = watched
+    fake = FakeFullSensors(config.DATA_DIR, low)
+    monkeypatch.setattr(bin_sensors, "_shared", fake.sensors)
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))     # Card 1, $4.50 -> bin 2
+    client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8})
+    return client, machine, fake
+
+
+def test_sort_run_waits_with_the_card_on_the_bed_while_its_bin_is_full(watched, quick_sort, db, monkeypatch):
+    """Mk2's bin-full sensors: no card drops into a full bin. It waits, Carry on checks the
+    sensor again, and once the bin is emptied the card drops where the rules said."""
+    pin2 = config.BIN_FULL_PINS[2]
+    client, machine, fake = _full_bin_run(watched, db, monkeypatch, {pin2})
+    d = _wait_for(client, lambda d: d.get("waiting"))
+    assert d["waiting"]["kind"] == "full" and d["waiting"]["bin"] == 2 and "Bin 2 is full" in d["waiting"]["message"]
+    assert d["full"] == [2] and "sensor" in d["warning"]
+    pins = config.SERVOS["pins"]
+    time.sleep(0.3)
+    assert machine.angles.get(pins[0]) == pins[1]["up"]          # still holding the card
+    first = d["waiting"]["since"]
+    client.post("/api/machine/sort/decide", json={"action": "retry"})     # not emptied yet
+    d = _wait_for(client, lambda d: d.get("waiting") and d["waiting"]["since"] > first)
+    assert "still looks full" in d["waiting"]["message"]
+    fake.low.clear()                                               # emptied
+    client.post("/api/machine/sort/decide", json={"action": "retry"})
+    d = wait_sort(client)
+    c = d["cards"][0]
+    assert c["bin"] == 2 and c["dropped"] and c["waited_full"] == 2 and c["status"] == "saved", d
+
+
+def test_a_card_for_a_full_bin_can_go_to_the_unread_bin(watched, quick_sort, db, monkeypatch):
+    client, machine, fake = _full_bin_run(watched, db, monkeypatch, {config.BIN_FULL_PINS[2]})
+    _wait_for(client, lambda d: d.get("waiting"))
+    client.post("/api/machine/sort/decide", json={"action": "fallback"})
+    d = wait_sort(client)
+    c = d["cards"][0]
+    assert c["bin"] == config.SORT_FALLBACK_BIN != 2 and c["by_hand"].startswith("unread bin") and c["dropped"], d
+
+
+def test_a_card_falling_past_a_sensor_is_not_a_full_bin(data):
+    from mtgscanner.bin_sensors import BinSensors
+    reads = iter([True, True, False, True, True])
+
+    class Pin:
+        def __init__(self, pin):
+            pass
+
+        @property
+        def is_active(self):
+            return next(reads)
+    sensors = BinSensors(make_input=Pin)
+    assert sensors.is_full(1) is None                   # not wired yet: no answer
+    sensors.set_fitted("full", True)
+    assert sensors.is_full(1, gap=0) is False           # one clear read in the middle
+    assert sensors.is_full(9) is None                   # no such bin
+
+
 def test_sort_run_warns_when_a_bin_is_filling_up(watched, quick_sort, db, monkeypatch):
     monkeypatch.setattr(config, "SORT_BIN_WARN", 2)
     client, scanner, machine, cams = watched
@@ -801,23 +885,14 @@ def test_sort_run_stops_when_a_card_is_held_in_the_slot(watched, quick_sort):
 def test_sort_run_stops_when_two_cards_come_out_together(watched, quick_sort, db):
     client, scanner, machine, cams = watched
     cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
-    pair = FakeRecognizer(scanner, db.get_card("id1"))
-    cams.append(pair)
 
-    class Second:   # a second card next to the first, as a stacked pair looks to the scanner
-        def __init__(self):
-            self.running = True
-            threading.Thread(target=self.loop, daemon=True).start()
-
-        def loop(self):
-            while self.running:
-                with scanner.lock:
-                    if len(scanner.tracks) == 1 and scanner.tap.watching == 0:
-                        t = Track(999, 2, np.array([[40, 185], [260, 185], [260, 235], [40, 235]], float))
-                        t.card, t.status, t.checked_time, t.streak_key = db.get_card("id2"), "locked", time.monotonic(), "id2"
-                        scanner.tracks.append(t)
-                time.sleep(0.01)
-    cams.append(Second())
+    def second():   # a second card next to the first, as a stacked pair looks to the scanner
+        t = Track(999, 2, np.array([[40, 185], [260, 185], [260, 235], [40, 235]], float))
+        t.card, t.status, t.checked_time, t.streak_key = db.get_card("id2"), "locked", time.monotonic(), "id2"
+        return t
+    # Both cards appear in one go: added a moment apart, the run could read the first one
+    # alone in between and save it (seen once on CI, 2026-11-30).
+    cams.append(FakeRecognizer(scanner, db.get_card("id1"), also=second))
     client.post("/api/machine/sort", json={"max_cards": 3, "speed": 0.8})
     d = wait_sort(client)
     assert "two cards came out together" in d["done"], d
@@ -1179,6 +1254,19 @@ def test_mk2_pusher_sweeps_steadily_to_the_side_and_back(machine, mk2, monkeypat
     assert all(abs(b - a) <= 4.01 for a, b in zip(angles, angles[1:]))
 
 
+def test_mk2_pusher_glides_starting_and_stopping_gently(machine, mk2, monkeypatch):
+    # Nic, 2026-11-26: "they moved so clunky". Small, even-timed steps that are smallest at
+    # the start and the end, and the move still ends exactly on the saved angle.
+    monkeypatch.setattr(config, "MK2_PUSH_SPEED", 4000)
+    sent = []
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a: sent.append(a))
+    machine._sweep(1, 60.0, 150.0)
+    jumps = [b - a for a, b in zip([60.0] + sent, sent)]
+    assert sent[-1] == 150.0 and len(sent) >= 90
+    assert max(jumps) <= 1.61 and min(jumps) >= 0
+    assert jumps[0] < jumps[len(jumps) // 2] and jumps[-1] < jumps[len(jumps) // 2]
+
+
 def test_mk2_pushers_move_slowly_by_default():
     # Nic, 2026-11-24: slow pushers so a card doesn't jam (it was 130 degrees a second).
     assert config.MK2_PUSH_SPEED <= 60 and config.MK2_PUSH_STEP <= 2
@@ -1236,19 +1324,33 @@ def test_the_tuning_run_does_not_drive_mk2_but_the_sort_run_may(watched):
     release(machine, "sort run")
 
 
-def test_a_fresh_install_drives_mk2_and_the_page_has_no_machine_switch(client, monkeypatch):
+def test_a_fresh_install_drives_the_mault_sorter(client, monkeypatch):
     # Nic, 2026-11-24: only the Sorter Mk2 is left, so no "First machine / Sorter Mk2" choice.
     from mtgscanner import config as real_config
     import importlib.util, pathlib
     spec = importlib.util.spec_from_file_location("cfg", pathlib.Path(real_config.__file__))
     fresh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fresh)
-    assert fresh.MACHINE_MODEL == "mk2"
-    monkeypatch.setattr(config, "MACHINE_MODEL", "mk2")
+    assert fresh.MACHINE_MODEL == "mault"
+    monkeypatch.setattr(config, "MACHINE_MODEL", "mault")
     state = client.get("/api/machine").get_json()
-    assert state["model"] == "mk2" and sorted(state["parts"]) == sorted(config.SERVOS_MK2)
+    # Nic builds one sorting module first (2026-11-29): module 2's servos show once 2 are picked
+    assert fresh.MAULT_MODULES == 1
+    assert state["model"] == "mault" and sorted(state["parts"]) == ["m1_door", "m1_paddle", "m1_push"]
     page = client.get("/machine").get_data(as_text=True)
     assert "First machine" not in page and "data-model" not in page
+
+
+def test_a_fresh_install_drives_the_tilt_flaps(client, monkeypatch):
+    # Nic, 2026-12-09: the tilt-flap modules are built, so a fresh install drives the flaps
+    from conftest import SHIPPED_MAULT_EJECT
+    assert SHIPPED_MAULT_EJECT == "flaps"
+    monkeypatch.setattr(config, "MACHINE_MODEL", "mault")
+    monkeypatch.setattr(config, "MAULT_EJECT", SHIPPED_MAULT_EJECT)
+    state = client.get("/api/machine").get_json()
+    assert state["eject"] == "flaps"
+    assert sorted(state["parts"]) == ["m1_door", "m1_flapA", "m1_flapB"]
+    assert state["parts"]["m1_flapA"]["channel"] == 2 and state["parts"]["m1_flapB"]["channel"] == 1
 
 
 def test_reset_keeps_which_machine_it_is(client, mk2):
@@ -1356,3 +1458,658 @@ def test_sort_one_sorts_a_card_already_on_the_bed_without_feeding(watched, quick
     cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=True))
     out = client.post("/api/machine/sort_one", json={"bin": 1}).get_json()   # learns nothing bare: card stays
     assert out["dropped"] is False
+
+
+def test_a_waiting_card_keeps_its_stop_bar_up(machine, mk2, monkeypatch):
+    # The machine lets a servo go 30 s after its last move; a card waiting for a person
+    # (unread, or its bin is full) must stay held, so the run sends "stop up" again.
+    from mtgscanner.sort_run import SortRun
+    run = SortRun(None, None, machine)
+    moves = []
+    monkeypatch.setattr(machine, "move", lambda part, position: moves.append((part, position)))
+    start = time.monotonic()
+    run._keep_stop_up(start)
+    run._keep_stop_up(start)                       # too soon: not sent twice
+    assert moves == [("stop", "up")]
+    run._stop_sent -= 11
+    run._keep_stop_up(start)
+    assert moves == [("stop", "up")] * 2
+    run._stop_sent -= 11
+    run._keep_stop_up(start - 601)                 # ten minutes on: left alone
+    assert len(moves) == 2
+
+
+# --- Mault sorter ----------------------------------------------------------------------
+
+class FakeContinuous:
+    throttle = 0.0
+    fraction = 0.5
+
+
+@pytest.fixture
+def mault(client, machine, monkeypatch):
+    for name in ("MAULT_SLIDE_SECONDS", "MAULT_PADDLE_SECONDS", "MAULT_PUSH_HOLD", "MAULT_PUSH_SECONDS", "MAULT_STAGGER"):
+        monkeypatch.setattr(config, name, 0.01)
+    monkeypatch.setattr(config, "MAULT_PUSH_SPEED", 20000)   # glide, but quickly in tests
+    machine._kit.continuous_servo = [FakeContinuous() for _ in range(16)]
+    monkeypatch.setattr(config, "MAULT_MODULES", 2)   # the whole machine (Nic's test build has 1: see below)
+    state = client.post("/api/machine/save", json={"model": "mault"}).get_json()
+    assert state["model"] == "mault", state
+    return state
+
+
+def test_mault_has_two_modules_on_the_build_guides_channels(client, mault):
+    assert {p: v["channel"] for p, v in mault["parts"].items()} == {
+        "m1_door": 0, "m1_paddle": 1, "m1_push": 2, "m2_door": 3, "m2_paddle": 4, "m2_push": 5}
+    assert mault["bins"] == [1, 2, 3, 4, 5]
+    assert mault["home_at_startup"] is False
+    assert mault["feeder"]["ok"] is True          # the feeder is a servo on the same board
+
+
+@pytest.fixture
+def flaps(client, mault, monkeypatch):
+    """The tilt-flap modules (2026-12-08), with every wait cut short."""
+    for name in ("MAULT_FLAP_UP_SECONDS", "MAULT_FLAP_HOLD", "MAULT_FLAP_DOWN_SECONDS"):
+        monkeypatch.setattr(config, name, 0.01)
+    state = client.post("/api/machine/save", json={"mault_eject": "flaps"}).get_json()
+    assert state["eject"] == "flaps", state
+    return state
+
+
+def test_mault_tilt_flaps_take_the_pusher_and_side_paddle_channels(client, flaps):
+    assert {p: v["channel"] for p, v in flaps["parts"].items()} == {
+        "m1_door": 0, "m1_flapB": 1, "m1_flapA": 2, "m2_door": 3, "m2_flapB": 4, "m2_flapA": 5}
+    assert flaps["parts"]["m1_flapA"]["positions"] == {"down": 90, "up": 159}
+    assert flaps["bins"] == [1, 2, 3, 4, 5]
+    back = client.post("/api/machine/save", json={"mault_eject": "pusher"}).get_json()
+    assert back["eject"] == "pusher" and "m1_push" in back["parts"] and "m1_flapA" not in back["parts"]
+    assert client.post("/api/machine/save", json={"mault_eject": "sideways"}).status_code != 200
+
+
+def test_mault_tilt_flap_positions_save_like_any_other(client, flaps):
+    r = client.post("/api/machine/save", json={"part": "m1_flapA", "position": "up", "angle": 150})
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["parts"]["m1_flapA"]["positions"]["up"] == 150
+
+
+def _flap_angles(machine, monkeypatch):
+    sent = []
+    real = machine.set_angle
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a, *k, **kw: (sent.append((ch, a)), real(ch, a, *k, **kw))[1])
+    return sent
+
+
+@pytest.mark.parametrize("bin_no,flap,other", [(2, "m1_flapA", "m1_flapB"), (1, "m1_flapB", "m1_flapA")])
+def test_mault_tilt_flap_lifts_slowly_and_comes_back_down(client, machine, flaps, monkeypatch, bin_no, flap, other):
+    sent = _flap_angles(machine, monkeypatch)
+    r = client.post("/api/machine/drop", json={"bin": bin_no})
+    assert r.status_code == 200, r.get_json()
+    ch, pos = flaps["parts"][flap]["channel"], flaps["parts"][flap]["positions"]
+    angles = [a for c, a in sent if c == ch]
+    assert max(angles) == pytest.approx(max(pos["up"], pos["down"])) and angles[-1] == pytest.approx(pos["down"])
+    assert max(abs(b - a) for a, b in zip(angles, angles[1:])) <= 2.5      # glided, never flicked
+    still = flaps["parts"][other]
+    assert {a for c, a in sent if c == still["channel"]} <= {still["positions"]["down"]}
+    assert not [a for c, a in sent if c == flaps["parts"]["m1_door"]["channel"]
+                and a == flaps["parts"]["m1_door"]["positions"]["open"]]
+
+
+def test_mault_tilt_flaps_turn_the_pusher_camera_check_off(client, machine, flaps):
+    assert machine.camera_check() == {"on": False, "ref": {}, "trim": {}}
+
+
+def test_mault_module_2_tilt_flap_bin_lets_the_card_through_module_1_first(client, logged, machine, flaps, monkeypatch):
+    sent = _flap_angles(machine, monkeypatch)
+    assert client.post("/api/machine/drop", json={"bin": 3}).status_code == 200
+    m = moves(logged)
+    assert ("m1_door", "open") in m and ("m2_door", "open") not in m
+    up = flaps["parts"]["m2_flapB"]["positions"]["up"]
+    assert up in [a for c, a in sent if c == flaps["parts"]["m2_flapB"]["channel"]]
+
+
+def test_mault_module_1_bin_opens_the_paddle_before_the_pusher_and_no_trapdoor(client, logged, mault):
+    r = client.post("/api/machine/drop", json={"bin": 2})
+    assert r.status_code == 200, r.get_json()
+    m = moves(logged)
+    assert m.index(("m1_paddle", "open")) < m.index(("m1_push", "right")) < m.index(("m1_push", "centre"))
+    assert ("m1_door", "open") not in m and ("m2_paddle", "open") not in m
+    assert m.index(("m1_push", "centre")) < len(m) - 1 - m[::-1].index(("m1_paddle", "closed"))
+
+
+def test_mault_module_2_bin_lets_the_card_through_module_1_first(client, logged, mault):
+    assert client.post("/api/machine/drop", json={"bin": 3}).status_code == 200
+    m = moves(logged)
+    assert m.index(("m1_door", "open")) < m.index(("m2_paddle", "open")) < m.index(("m2_push", "left"))
+    assert ("m2_door", "open") not in m
+    assert m[-1] == ("m2_door", "closed")           # everything ends shut
+
+
+def test_mault_end_bin_opens_every_trapdoor_and_moves_no_pusher(client, logged, mault):
+    assert client.post("/api/machine/drop", json={"bin": 5}).status_code == 200
+    m = moves(logged)
+    assert m.index(("m1_door", "open")) < m.index(("m2_door", "open"))
+    assert not [x for x in m if x[0].endswith("_push") and x[1] != "centre"]
+    assert not [x for x in m if x[1] == "open" and x[0].endswith("_paddle")]
+
+
+def test_mault_pushers_glide_instead_of_jumping(client, machine, mault, monkeypatch):
+    # A jump threw the arm past its angle and it settled 5-10 degrees off (Nic, 2026-11-30).
+    push = mault["parts"]["m1_push"]["channel"]
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "centre"}).status_code == 200
+    sent = []
+    real = machine.set_angle
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a, *k, **kw: (sent.append((ch, a)), real(ch, a, *k, **kw))[1])
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "left"}).status_code == 200
+    angles = [a for ch, a in sent if ch == push]
+    centre = mault["parts"]["m1_push"]["positions"]["centre"]
+    left = mault["parts"]["m1_push"]["positions"]["left"]
+    assert len(angles) >= abs(left - centre) // 2
+    steps = [abs(b - a) for a, b in zip([centre] + angles, angles)]
+    assert max(steps) <= 2.5
+    assert angles[-1] == left
+    assert machine._kit.servo[push].angle == pytest.approx(left)
+
+
+def test_mault_pushers_jump_when_the_glide_is_off(client, machine, mault, monkeypatch):
+    monkeypatch.setattr(config, "MAULT_PUSH_SPEED", 0)
+    push = mault["parts"]["m1_push"]["channel"]
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "centre"}).status_code == 200
+    sent = []
+    real = machine.set_angle
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a, *k, **kw: (sent.append((ch, a)), real(ch, a, *k, **kw))[1])
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "left"}).status_code == 200
+    assert [a for ch, a in sent if ch == push] == [mault["parts"]["m1_push"]["positions"]["left"]]
+
+
+def test_mault_pushers_keep_holding_after_a_move(client, machine, mault, monkeypatch):
+    # A limp pusher gets dragged off its angle, so it holds like the doors and paddles,
+    # and still lets go after the hold limit.
+    monkeypatch.setattr(config, "SERVO_HOLD_SECONDS", 0.05)
+    monkeypatch.setattr(config, "SERVO_HOLD_LIMIT", 0.4)
+    push = mault["parts"]["m1_push"]["channel"]
+    assert client.post("/api/machine/move", json={"part": "m1_push", "position": "left"}).status_code == 200
+    time.sleep(0.2)
+    assert machine._kit.servo[push].angle is not None
+    time.sleep(0.4)
+    assert machine._kit.servo[push].angle is None
+
+
+def test_mault_feeder_is_the_servo_on_channel_15_and_stops_with_no_pulse(client, machine, mault):
+    r = client.post("/api/machine/feed", json={"seconds": 0.05, "speed": 0.5})
+    assert r.status_code == 200, r.get_json()
+    feeder = machine._kit.continuous_servo[config.MAULT_FEEDER_CHANNEL]
+    assert feeder.throttle == 0.5
+    assert machine._motor.calls == []               # the first machines' motor is left alone
+    time.sleep(0.2)
+    assert feeder.fraction is None and machine.feeding is False
+
+
+def test_mault_tuning_and_one_card_feeds_still_wait(client, mault):
+    # Start sorting drives the Mault sorter now (below); the camera-watched one-card feed
+    # and the test run are still the first machines' only.
+    r = client.post("/api/machine/feed_one", json={})
+    assert r.status_code != 200
+    assert "Mault" in str(r.get_json())
+
+
+# --- Start sorting on the Mault sorter (2026-11-30) -------------------------------
+
+class FakeModule:
+    """Module 1 and the hopper, as the gate sensors see them: a card reaches the gate after
+    `pulses` forward pulses of the feeder while the hopper has cards, and leaves on a drop
+    (unless `stuck`)."""
+
+    def __init__(self, machine, monkeypatch, cards=3, pulses=3, stuck=False, fitted=True):
+        self.cards, self.pulses, self.stuck, self.fitted = cards, pulses, stuck, fitted
+        self.in_gate, self.forward, self.feeds, self.drops, self.log = False, 0, [], [], []
+        feed, drop, move = machine.feed, machine.drop, machine.move
+
+        def fake_feed(seconds=None, speed=None, backward=False):
+            self.feeds.append((round(float(seconds), 2), round(float(speed), 2), backward))
+            self.log.append("back" if backward else "pulse")
+            feed(seconds=seconds, speed=speed, backward=backward)
+            if not backward and self.cards and not self.in_gate:
+                self.forward += 1
+                if self.forward >= self.pulses:
+                    self.in_gate, self.forward = True, 0
+                    self.cards -= 1
+
+        def fake_drop(bin_no, *a, **k):
+            self.drops.append(bin_no)
+            self.log.append(f"drop {bin_no}")
+            drop(bin_no, *a, **k)
+            if not self.stuck:
+                self.in_gate = False
+
+        def fake_move(part, position, **how):
+            self.log.append(f"{part} {position}")
+            move(part, position, **how)
+
+        monkeypatch.setattr(machine, "feed", fake_feed)
+        monkeypatch.setattr(machine, "drop", fake_drop)
+        monkeypatch.setattr(machine, "move", fake_move)
+        monkeypatch.setattr(machine, "gates", lambda: {"hopper": self.cards > 0 if self.fitted else None,
+                                                       1: self.in_gate if self.fitted else None})
+
+
+@pytest.fixture
+def mault_one(client, machine, mault, monkeypatch):
+    """Nic's build: one module, with every wait cut short."""
+    for name in ("MAULT_FEED_PAUSE", "MAULT_RECENTRE_PAUSE", "MAULT_RECENTRE_SETTLE", "MAULT_GATE_TIMEOUT"):
+        monkeypatch.setattr(config, name, 0.01)
+    monkeypatch.setattr(config, "MAULT_PULLBACK_SECONDS", 0.05)
+    monkeypatch.setattr(config, "MAULT_FEED_PULSED_MAX", 0.6)
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 0.05)
+    monkeypatch.setattr(config, "MAULT_CLEAR_SECONDS", 0.1)
+    assert client.post("/api/machine/save", json={"mault_modules": 1}).get_json()["bins"] == [1, 2, 5]
+    return client
+
+
+def sort_done(client, seconds=10):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        d = client.get("/api/machine/sort").get_json()
+        if not d["running"]:
+            return d
+        time.sleep(0.02)
+    raise AssertionError("the sort run never finished")
+
+
+def test_mault_pulsed_feed_stops_at_the_gate_and_pulls_the_next_card_back(machine, mault_one, monkeypatch):
+    module = FakeModule(machine, monkeypatch, pulses=4)
+    out = machine.feed_pulsed(speed=0.3)
+    assert out["result"] == "landed" and out["pulses"] == 4
+    assert module.feeds[:4] == [(config.MAULT_FEED_PULSE, 0.3, False)] * 4       # short forward pulses
+    assert module.feeds[4:] == [(config.MAULT_PULLBACK_SECONDS, config.MAULT_PULLBACK_SPEED, True)]
+    feeder = machine._kit.continuous_servo[config.MAULT_FEEDER_CHANNEL]
+    assert feeder.fraction is None and machine.feeding is False                   # and it stands still after
+
+
+def test_mault_pull_back_turns_against_the_saved_feeder_direction(client, machine, mault_one, monkeypatch):
+    client.post("/api/machine/save", json={"reverse": True})
+    assert machine.feeder_defaults()["reverse"] is True
+    feeder = machine._kit.continuous_servo[config.MAULT_FEEDER_CHANNEL]
+    seen = []
+    real = machine.stop_feeder
+    monkeypatch.setattr(machine, "stop_feeder", lambda: (seen.append(feeder.throttle), real())[1])
+    FakeModule(machine, monkeypatch, pulses=2)
+    assert machine.feed_pulsed(speed=0.3)["result"] == "landed"
+    turned = [t for t in seen if t]
+    assert turned[0] == -0.3 and turned[-1] == config.MAULT_PULLBACK_SPEED       # reversed wiring: forward is minus
+
+
+def test_mault_pulsed_feed_gives_up_and_says_nothing_came(machine, mault_one, monkeypatch):
+    module = FakeModule(machine, monkeypatch, cards=0)
+    out = machine.feed_pulsed(speed=0.3)
+    assert out["result"] == "none" and out["pulses"] >= 2
+    assert module.feeds[-1][2] is True              # a half-out card is pulled back in all the same
+    assert machine.feeding is False
+
+
+def test_mault_pulsed_feed_stops_when_asked(machine, mault_one, monkeypatch):
+    module = FakeModule(machine, monkeypatch, cards=0)
+    out = machine.feed_pulsed(speed=0.3, should_stop=lambda: len(module.feeds) >= 2)
+    assert out["result"] == "stopped" and out["pulses"] == 2
+
+
+def test_mault_pulsed_feed_needs_an_empty_gate_and_a_wired_sensor(machine, mault_one, monkeypatch):
+    module = FakeModule(machine, monkeypatch)
+    module.in_gate = True
+    with pytest.raises(RuntimeError, match="already sees a card"):
+        machine.feed_pulsed()
+    module.fitted = False
+    with pytest.raises(RuntimeError, match="Bin-full sensors"):
+        machine.feed_pulsed()
+    assert module.feeds == []
+
+
+def test_mault_push_into_the_bin_jumps_and_the_way_back_glides(client, machine, mault_one, monkeypatch):
+    # Glided out, the push was too soft and the card stopped part way (Nic, 2026-11-30).
+    state = client.get("/api/machine").get_json()["parts"]["m1_push"]
+    channel, centre, left = state["channel"], state["positions"]["centre"], state["positions"]["left"]
+    client.post("/api/machine/move", json={"part": "m1_push", "position": "centre"})
+    sent = []
+    real = machine.set_angle
+    monkeypatch.setattr(machine, "set_angle", lambda ch, a, *k, **kw: (sent.append((ch, a)), real(ch, a, *k, **kw))[1])
+    assert client.post("/api/machine/drop", json={"bin": 1, "wait": False}).status_code == 200
+    angles = [a for ch, a in sent if ch == channel]
+    out = angles.index(left)
+    assert out == 0 or angles[:out] == [centre] * out          # straight to the side: no steps on the way
+    back = angles[out + 1:]
+    assert len(back) >= abs(left - centre) // 2 and back[-1] == centre
+    assert max(abs(b - a) for a, b in zip([left] + back, back)) <= 2.5
+
+
+def test_mault_sort_run_feeds_reads_and_pushes_each_card(mault_one, machine, monkeypatch):
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=3)
+    r = client.post("/api/machine/sort", json={"max_cards": 3})
+    assert r.status_code == 200, r.get_json()
+    d = sort_done(client)
+    assert d["done"] == "did the 3 cards asked for", d
+    assert len(d["cards"]) == 3 and len(module.drops) == 3
+    assert {c["status"] for c in d["cards"]} == {"unknown"}       # no camera here: the unread bin, no waiting
+    assert set(module.drops) <= {1, 2, 5}                         # only bins this build has
+    assert all(c["bin"] == b for c, b in zip(d["cards"], module.drops))
+    # before every feed the module is put back, one part after the other
+    firsts = [i for i, x in enumerate(module.log) if x == "pulse" and module.log[i - 1] != "pulse"]
+    assert len(firsts) == 3
+    for i in firsts:
+        assert module.log[i - 3:i] == ["m1_push centre", "m1_paddle closed", "m1_door closed"]
+    assert machine.feeding is False and machine.run is None
+
+
+def test_mault_sort_run_sends_a_bin_this_build_lacks_to_one_it_has(mault_one, machine, monkeypatch):
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=1)
+    from mtgscanner import sort_rules
+    rules = sort_rules.load() | {"fallback": 3}                   # bin 3 is on module 2, which isn't built
+    assert client.post("/api/machine/sort", json={"max_cards": 1, "rules": rules}).status_code == 200
+    d = sort_done(client)
+    assert d["done"] == "did the 1 cards asked for", d
+    assert module.drops and module.drops[0] in (1, 2, 5) and d["cards"][0]["bin"] == module.drops[0]
+
+
+def test_mault_sort_run_stops_when_the_hopper_is_empty(mault_one, machine, monkeypatch):
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=2)
+    client.post("/api/machine/sort", json={})
+    d = sort_done(client)
+    assert "hopper is empty" in d["done"], d
+    assert len(module.drops) == 2 and machine.feeding is False and machine.run is None
+
+
+def test_mault_sort_run_stops_with_a_card_still_on_the_module(mault_one, machine, monkeypatch):
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=3, stuck=True)
+    client.post("/api/machine/sort", json={})
+    d = sort_done(client)
+    assert "still on the module" in d["done"], d
+    assert len(module.drops) == config.MAULT_DROP_TRIES           # pushed again once, then stopped
+    assert module.log.count("pulse") == module.pulses             # and never fed a second card onto it
+
+
+def test_mault_sort_run_sorts_a_card_already_in_the_gate_without_feeding(mault_one, machine, monkeypatch):
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=0)
+    module.in_gate = True
+    client.post("/api/machine/sort", json={"max_cards": 1})
+    d = sort_done(client)
+    assert d["done"] == "did the 1 cards asked for", d
+    assert len(module.drops) == 1 and module.feeds == []
+
+
+def test_mault_sort_run_needs_the_gate_sensor(mault_one, machine, monkeypatch):
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, fitted=False)
+    client.post("/api/machine/sort", json={})
+    d = sort_done(client)
+    assert "gate sensor" in d["done"] and "Bin-full sensors (TCRT5000) are wired" in d["done"]
+    assert module.feeds == [] and module.drops == []
+
+
+def test_mault_sort_run_never_calls_its_hopper_or_gate_a_full_bin(mault_one, machine, monkeypatch):
+    # The Mault sorter's sensor pins are the hopper and the gates: read as bin-full sensors
+    # they said "Bin 1, 2 is full" all through a run (2026-11-30).
+    from mtgscanner.sort_run import SortRun
+    run = SortRun(None, None, machine)
+    monkeypatch.setattr(run, "_sensed_full", lambda: [1, 2])
+    s = run.status()
+    assert s["warning"] is None and s["full"] == []
+
+
+def test_mault_sort_run_stops_mid_feed_when_stop_is_pressed(mault_one, machine, monkeypatch):
+    client = mault_one
+    monkeypatch.setattr(config, "MAULT_FEED_PULSED_MAX", 5.0)
+    monkeypatch.setattr(config, "MAULT_FEED_PAUSE", 0.05)
+    module = FakeModule(machine, monkeypatch, cards=5, pulses=10 ** 6)   # the card never arrives
+    client.post("/api/machine/sort", json={})
+    time.sleep(0.4)
+    start = time.monotonic()
+    client.post("/api/machine/sort/stop", json={})
+    d = sort_done(client)
+    assert time.monotonic() - start < 1.0
+    assert d["done"] == "stopped" and module.drops == [] and machine.feeding is False
+
+
+def test_mault_waits_for_the_card_in_its_modules_gate_before_pushing(client, logged, mault, monkeypatch):
+    seen = iter([False, False, True])
+    asked = []
+    monkeypatch.setattr(logged, "gates", lambda: (asked.append(len(logged._moves)) or {"hopper": True, 2: next(seen, True), 1: False}))
+    assert client.post("/api/machine/drop", json={"bin": 4}).status_code == 200
+    m = moves(logged)
+    assert len(asked) >= 3 and max(asked[:3]) <= m.index(("m2_paddle", "open"))
+
+
+def test_mault_pushes_anyway_when_no_card_shows_in_the_gate(client, logged, mault, monkeypatch):
+    monkeypatch.setattr(config, "MAULT_GATE_TIMEOUT", 0.1)
+    monkeypatch.setattr(logged, "gates", lambda: {"hopper": True, 1: False, 2: False})
+    assert client.post("/api/machine/drop", json={"bin": 1}).status_code == 200
+    assert ("m1_push", "left") in moves(logged)
+
+
+def test_mault_sensors_show_as_not_fitted_until_ticked(client, mault):
+    assert mault["gates"] == {"hopper": None, "1": None, "2": None}
+
+
+# --- Mault: one module built, and the Calibrate page ------------------------------------------
+
+class FakePin:
+    def __init__(self, active=False):
+        self.is_active = active
+
+
+@pytest.fixture
+def sensors(monkeypatch):
+    """The Mault sensors on fake pins, ticked as wired. pins[16] is the hopper, pins[20] gate 1."""
+    from mtgscanner import bin_sensors
+    pins = {}
+    fake = bin_sensors.BinSensors(make_input=lambda pin: pins.setdefault(pin, FakePin()))
+    monkeypatch.setattr(bin_sensors, "_shared", fake)
+    fake.set_fitted("full", True)
+    return pins
+
+
+def test_the_starting_angles_are_the_build_videos_with_wide_travel(client, mault):
+    m1 = {p: v["positions"] for p, v in mault["parts"].items() if p.startswith("m1_")}
+    assert m1 == {"m1_door": {"closed": 155, "open": 50}, "m1_paddle": {"closed": 155, "open": 50},
+                  "m1_push": {"centre": 90, "left": 70, "right": 110}}
+    assert mault["wide_travel"] is True and mault["pulse"] == [500, 2500]
+    assert mault["percent_ticks"] == [120, 490]
+
+
+def test_one_module_hides_module_2_and_its_bins(client, logged, mault):
+    state = client.post("/api/machine/save", json={"mault_modules": 1}).get_json()
+    assert state["modules"] == 1
+    assert sorted(state["parts"]) == ["m1_door", "m1_paddle", "m1_push"]
+    assert state["bins"] == [1, 2, 5]
+    r = client.post("/api/machine/drop", json={"bin": 3})
+    assert r.status_code == 400 and "module 2" in r.get_json()["error"]
+    # a pass-through only opens module 1's floor
+    assert client.post("/api/machine/drop", json={"bin": 5, "wait": False}).status_code == 200
+    m = moves(logged)
+    assert ("m1_door", "open") in m and not [x for x in m if x[0].startswith("m2_")]
+    # and 2 brings it all back
+    assert client.post("/api/machine/save", json={"mault_modules": 2}).get_json()["bins"] == [1, 2, 3, 4, 5]
+    assert client.post("/api/machine/save", json={"mault_modules": 3}).status_code == 400
+
+
+def test_saved_angles_stay_with_the_mault_sorter_only(client, mault):
+    client.post("/api/machine/save", json={"part": "m1_door", "position": "closed", "angle": 151})
+    assert client.get("/api/machine").get_json()["parts"]["m1_door"]["positions"]["closed"] == 151
+    mk2 = client.post("/api/machine/save", json={"model": "mk2"}).get_json()
+    assert mk2["parts"]["stop"]["positions"] == config.SERVOS_MK2["stop"][1]
+
+
+def test_a_dry_test_move_does_not_wait_for_a_card(client, logged, mault, monkeypatch):
+    monkeypatch.setattr(config, "MAULT_GATE_TIMEOUT", 5.0)
+    monkeypatch.setattr(logged, "gates", lambda: {"hopper": False, 1: False, 2: False})   # no card ever comes
+    start = time.monotonic()
+    assert client.post("/api/machine/drop", json={"bin": 1, "wait": False}).status_code == 200
+    assert time.monotonic() - start < 2       # no 5 s wait for a card that never comes
+    assert ("m1_push", "left") in moves(logged)
+
+
+def test_the_calibrate_page_is_served(client, mault):
+    r = client.get("/machine/calibrate")
+    assert r.status_code == 200 and b"Calibrate" in r.data
+
+
+def test_sensors_read_live_and_catch_a_card_flicking_past(client, mault, sensors, monkeypatch):
+    client.post("/api/machine/save", json={"mault_modules": 1})
+    g = client.get("/api/machine/gates").get_json()
+    assert g["fitted"] is True and g["pins"] == {"hopper": 16, "1": 20}
+    assert g["now"] == {"hopper": False, "1": False}
+    sensors[16].is_active = True
+    flick = threading.Timer(0.05, lambda: setattr(sensors[20], "is_active", True))
+    back = threading.Timer(0.1, lambda: setattr(sensors[20], "is_active", False))
+    flick.start(); back.start()
+    g = client.get("/api/machine/gates?ms=300").get_json()
+    assert g["now"] == {"hopper": True, "1": False} and g["seen"]["1"] is True
+
+
+def test_sensors_not_wired_read_as_none(client, mault):
+    g = client.get("/api/machine/gates?ms=0").get_json()
+    assert g["fitted"] is False and set(g["now"].values()) == {None}
+
+
+def test_feed_to_the_gate_stops_when_gate_1_sees_the_card(client, machine, mault, sensors):
+    feeder = machine._kit.continuous_servo[config.MAULT_FEEDER_CHANNEL]
+    threading.Timer(0.1, lambda: setattr(sensors[20], "is_active", True)).start()
+    r = client.post("/api/machine/feed_gate", json={"speed": 0.6, "max_seconds": 2})
+    assert r.status_code == 200, r.get_json()
+    out = r.get_json()["feed"]
+    assert out["seen"] is True and 0.05 < out["seconds"] < 1
+    assert feeder.fraction is None and machine.feeding is False
+
+
+def test_feed_to_the_gate_gives_up_and_says_so(client, machine, mault, sensors):
+    r = client.post("/api/machine/feed_gate", json={"speed": 0.6, "max_seconds": 0.2}).get_json()
+    assert r["feed"]["seen"] is False and "No card reached gate 1" in r["feed"]["message"]
+    assert machine.feeding is False
+
+
+def test_feed_to_the_gate_without_sensors_is_a_timed_push(client, machine, mault):
+    r = client.post("/api/machine/feed_gate", json={"max_seconds": 0.2}).get_json()
+    assert r["feed"]["seen"] is None and "No gate sensor" in r["feed"]["message"]
+
+
+def test_feed_to_the_gate_is_for_the_mault_sorter_only(client):
+    client.post("/api/machine/save", json={"model": "mk2"})
+    assert client.post("/api/machine/feed_gate", json={}).status_code == 400
+
+
+def test_gate_1_counts_each_card_fed_in(monkeypatch):
+    """Mault: a card in gate 1 after it was clear for MAULT_ARRIVAL_CLEAR is a new card; a
+    flicker at the sensor's edge isn't. The scanner starts afresh on each (Scanner._new_card_check)."""
+    import threading
+    from mtgscanner.machine import Machine
+    monkeypatch.setattr(config, "MACHINE_MODEL", "mault")
+    monkeypatch.setattr(config, "MAULT_ARRIVAL_CLEAR", 0.05)
+    monkeypatch.setattr(config, "MAULT_ARRIVAL_POLL", 0.0)
+    clock = {"t": 0.0}
+    m = Machine()
+    monkeypatch.setattr(m, "model", lambda: "mault")
+    # (time, gate 1 sees a card): clear, card 1, a flicker, gone, card 2, gone, card 3
+    script = [(0.0, False), (0.1, True), (0.11, False), (0.12, True), (0.5, False),
+              (0.6, True), (0.9, False), (1.0, True), (1.1, True)]
+    steps = iter(script)
+
+    class Sensors:
+        lock = threading.Lock()
+
+        def fitted(self):
+            return {"full": True}
+
+    state = {"done": False}
+
+    def sees(_sensors):
+        try:
+            clock["t"], seen = next(steps)
+        except StopIteration:
+            state["done"] = True
+            return None
+        return seen
+
+    monkeypatch.setattr(m, "_gate_1_sees", sees)
+    m._count_arrivals(stop=lambda: state["done"], sensors=Sensors(), clock=lambda: clock["t"], sleep=lambda s: None)
+    assert m.arrivals == 3
+
+
+# --- Sorting again without saving, and sorting in passes (passes.py) --------------------
+
+def test_sort_run_can_sort_cards_again_without_saving_them(watched, quick_sort, db):
+    client, scanner, machine, cams = watched
+    scanner.auto = True                       # the scanner's own Auto-save keeps out of it too
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))     # Card 1, $4.50 -> bin 2
+    r = client.post("/api/machine/sort", json={"max_cards": 2, "speed": 0.8, "save": False})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert d["save"] is False
+    assert [(c["status"], c["bin"], c.get("resort")) for c in d["cards"]] == [("saved", 2, True)] * 2
+    assert d["cards"][0]["price"] == pytest.approx(4.5 * config.USD_TO_CAD, abs=0.01)
+    assert scanner.session == [] and not config.COLLECTION_CSV.exists()     # nothing was saved
+    assert scanner.hold_saves is False        # and the scanner saves again afterwards
+
+
+def test_sorting_in_passes_runs_one_step_of_the_plan(watched, quick_sort, db):
+    """The first machine has bins 1 to 3: piles go into bins 1 and 2, bin 3 is kept for
+    unread cards. Six rarity piles: step 1 splits them 3 and 3, step 2 takes bin 1 again."""
+    from mtgscanner import passes
+    from mtgscanner.library import read_rows
+    client, scanner, machine, cams = watched
+    js = client.get("/api/machine/passes?by=rarity").get_json()
+    assert js["bins"] == [1, 2] and js["unread"] == 3
+    steps = js["plan"]["steps"]
+    assert steps[0]["bins"][0]["piles"] == ["Mythics", "Rares", "Uncommons"] and steps[0]["bins"][0]["next"] == 2
+    assert steps[1]["load"] == {"step": 1, "bin": 1, "label": "Mythics + Rares + Uncommons"}
+    assert [b["piles"] for b in steps[1]["bins"]] == [["Mythics"], ["Rares", "Uncommons"]]
+    # every pile ends up alone in a bin of some step
+    final = sorted(p for s in steps for b in s["bins"] if b["final"] for p in b["piles"])
+    assert final == sorted(p["label"] for p in passes.piles("rarity"))
+    assert client.get("/api/machine/passes?by=nonsense").status_code == 400
+    assert client.post("/api/machine/sort", json={"pass": {"by": "rarity", "step": 99}}).status_code == 400
+
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))     # a rare
+    r = client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "pass": {"by": "rarity", "step": 1}})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert [(c["bin"], c["bin_label"]) for c in d["cards"]] == [(1, "Mythics + Rares + Uncommons")]
+    assert d["save"] is True and len(scanner.session) == 1       # step 1 saves new cards
+    # the saved row says the bin it really dropped into (the Places page asks about bins)
+    assert [r["Bin"] for r in read_rows(config.COLLECTION_CSV)] == ["Mythics + Rares + Uncommons"]
+
+    r = client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "pass": {"by": "rarity", "step": 2}})
+    assert r.status_code == 200, r.get_json()
+    d = wait_sort(client)
+    assert [(c["bin"], c["bin_label"]) for c in d["cards"]] == [(2, "Rares + Uncommons")]
+    assert d["save"] is False and len(scanner.session) == 1      # later steps never save again
+
+
+def test_a_pass_plan_uses_as_few_runs_as_it_can():
+    from mtgscanner import passes
+    p = passes.plan("color", [1, 2, 3, 4], 5)
+    assert p["piles"] == 8 and len(p["steps"]) == 3 and p["rounds"] == 2
+    assert [b["piles"] for b in p["steps"][0]["bins"]] == [["Lands"], ["White"], ["Blue", "Black", "Red"],
+                                                           ["Green", "Multicolor", "Colorless"]]
+    letters = passes.plan("letter", [1, 2, 3, 4], 5)
+    assert letters["piles"] == 27 and len(letters["steps"]) == 9 and letters["rounds"] == 3
+    # the end bin (a tray no rule can name) is the run's unread bin
+    rules = passes.rules_for("color", 1, [1, 2, 3, 4], 5)
+    assert rules["unread"] == 5 and rules["names"]["5"] == rules["names"]["0"] and rules["fallback"] == 0
+    assert rules["names"]["3"] == "Blue + Black + Red"
+    # without a spare tray the last bin is kept for unread cards
+    rules = passes.rules_for("color", 1, [1, 2, 3], 4)
+    assert "unread" not in rules and rules["fallback"] == 4
+
+
+def test_a_runs_own_unread_bin_takes_unread_cards(monkeypatch):
+    from mtgscanner import sort_rules
+    from mtgscanner.sort_run import SortRun
+    monkeypatch.setattr(sort_rules, "trays", lambda: config.SORT_BINS_MAULT)
+    rules = sort_rules.clean({**sort_rules.default_rules(), "unread": 5})
+    assert SortRun.unread_tray(rules) == 5 and SortRun.tray_for(rules, 0) == 5 and SortRun.tray_for(rules, 2) == 2
+    monkeypatch.setattr(sort_rules, "trays", lambda: config.SORT_BINS)       # a sorter with no bin 5
+    assert SortRun.unread_tray(rules) == config.SORT_FALLBACK_BIN

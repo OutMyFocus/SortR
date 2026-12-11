@@ -217,7 +217,7 @@ Pi's address in your router's device list and use that instead.
 
 > **Shortcut for steps 3 to 7 and the updates below:** one command does all of it, and can be
 > run again any time to repair things:
-> `curl -fsSL https://raw.githubusercontent.com/OutMyFocus/HomeLab/main/mtg-sorter/deploy/setup.sh | bash`
+> `curl -fsSL https://raw.githubusercontent.com/OutMyFocus/SortR/main/mtg-sorter/deploy/setup.sh | bash`
 > (see [MAINTENANCE.md](../MAINTENANCE.md)). The steps below are what it does, by hand.
 
 **3. Update and install system packages** (on the Pi)
@@ -240,7 +240,7 @@ sudo raspi-config nonint do_i2c 0
 **5. Get the scanner code and its Python packages**
 
 ```bash
-git clone https://github.com/OutMyFocus/HomeLab.git
+git clone https://github.com/OutMyFocus/SortR.git HomeLab
 cd HomeLab/mtg-sorter
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
