@@ -59,6 +59,7 @@ from mtgscanner.upgrades import add_upgrade_routes
 from mtgscanner.deck_ideas import add_idea_routes
 from mtgscanner.library import add_collection_routes, lookup
 from mtgscanner.lights import Lights, add_lights_routes
+from mtgscanner.shuffler import RemoteShuffler, Shuffler, add_shuffler_routes
 from mtgscanner.auto_straighten import AutoStraighten
 from mtgscanner.wishlist import add_wishlist_routes
 from mtgscanner.play import add_play_routes
@@ -1250,6 +1251,9 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_health_routes(app, scanner, machine, WEB, run)      # the /machine/health page: everything it reports
     add_kindle_routes(app, machine, run)                    # /kindle: the sorter's panel for a Kindle's browser
     add_lights_routes(app, scanner.lights, WEB)  # the /lights page
+    shuffler = (RemoteShuffler(machine) if isinstance(machine, RemoteMachine)
+                else Shuffler(getattr(machine, "_servos", None)))
+    add_shuffler_routes(app, shuffler, WEB)  # the /shuffler page: the card shuffler on the sorter's Pi
     add_system_routes(app, scanner, machine, WEB)  # the /maintenance page
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
