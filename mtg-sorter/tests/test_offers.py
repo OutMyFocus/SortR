@@ -115,3 +115,49 @@ def test_what_each_side_wants(app, tmp_path):  # noqa: F811
     assert mine["decks"] == {"card 3": ["Nic's deck"]}           # he has Card 1 already
     theirs = nic.get("/api/offers/wants", headers={VIEW: "sam"}).get_json()
     assert theirs["user"] == "sam" and theirs["wishlist"] == ["card 1"] and theirs["decks"] == {}
+
+
+def test_the_cards_you_give_in_a_trade_can_be_pulled_from_your_boxes(app, tmp_path):  # noqa: F811
+    """The Bins page fills its wanted list from an open trade: each side sees its own cards."""
+    nic, sam = turn_on(app, tmp_path)
+    sam.post("/api/add", json={"id": "id2"})
+    sam.post("/api/add", json={"id": "id2"})
+    r = nic.post("/api/offers/send", json={"to": "sam", "get": {"id2#normal": 2}, "give": {"id1#normal": 1}})
+    offer = r.get_json()["offers"][0]
+    mine = nic.get("/api/bins/wanted/sources").get_json()["trades"]
+    assert mine == [{"id": offer["id"], "with": "Sam", "cards": 1}]
+    assert nic.post("/api/bins/wanted/list", json={"trade": offer["id"]}).get_json() == {
+        "text": "1 Card 1", "source": "Trade with Sam"}
+    theirs = sam.post("/api/bins/wanted/list", json={"trade": offer["id"]}).get_json()
+    assert theirs["text"] == "2 Card 2" and theirs["source"].startswith("Trade with ")
+    sam.post("/api/offers/answer", json={"id": offer["id"], "action": "decline"})
+    assert nic.get("/api/bins/wanted/sources").get_json() == {"trades": []}
+
+
+def test_trades_that_would_work_are_found(app, tmp_path):  # noqa: F811
+    from mtgscanner import wishlist
+    nic, sam = turn_on(app, tmp_path)
+    sam.post("/api/add", json={"id": "id2"})
+    sam.post("/api/add", json={"id": "id3"})
+    assert nic.get("/api/offers/matches").get_json()["matches"] == []     # nobody wants anything yet
+    with accounts.acting_as("nic"):
+        wishlist.add("Card 3")
+    with accounts.acting_as("sam"):
+        wishlist.add("Card 1")
+        wishlist.add("Card 2")              # Sam's own Card 2 is wanted by Sam: never offered
+    m = nic.get("/api/offers/matches").get_json()["matches"]
+    assert [x["username"] for x in m] == ["sam"]
+    assert [(c["key"], c["qty"], c["why"]) for c in m[0]["get"]] == [("id3#normal", 1, ["wishlist"])]
+    assert [c["key"] for c in m[0]["give"]] == ["id1#normal"]
+    # Sam sees the same trade from the other side.
+    s = sam.get("/api/offers/matches").get_json()["matches"][0]
+    assert s["username"] == "nic" and [c["key"] for c in s["get"]] == ["id1#normal"]
+    assert [c["key"] for c in s["give"]] == ["id3#normal"]
+    # A card Nic's own wishlist holds isn't offered away, unless it is in his trade binder.
+    with accounts.acting_as("nic"):
+        wishlist.add("Card 1")
+    assert nic.get("/api/offers/matches").get_json()["matches"][0]["give"] == []
+    with accounts.acting_as("nic"):
+        play.add_to_binder([{"name": "Card 1", "set": "TST", "number": "1", "card_id": "id1"}])
+    give = nic.get("/api/offers/matches").get_json()["matches"][0]["give"]
+    assert [(c["key"], c["for_trade"]) for c in give] == [("id1#normal", True)]

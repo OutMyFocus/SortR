@@ -258,3 +258,16 @@ def test_wanted_list_from_a_deck_and_the_bins_page(db):  # noqa: F811
     assert choose_bin(db.get_card("id0"))[0] == 2                       # new scans use it too
     bad = client.post("/api/bins/wanted", json={"others": 2})           # bin 2 can't be both
     assert bad.status_code == 400 and bad.get_json()["error"]
+
+
+def test_wanted_list_from_what_a_deck_still_needs(db):  # noqa: F811
+    """Pull from bulk only what the deck is short of: owned cards are left off the list."""
+    client = make_client(db)
+    client.post("/api/add", json={"id": "id1", "foil": False})        # one Card 1 owned
+    deck = client.post("/api/decks/save", json={"name": "Test deck", "text": "2 Card 1\n1 Card 2\n3 Island"}).get_json()["deck"]
+    whole = client.post("/api/bins/wanted/list", json={"deck": deck["id"]}).get_json()
+    assert whole == {"text": "2 Card 1\n1 Card 2\n3 Island", "source": "Test deck"}
+    short = client.post("/api/bins/wanted/list", json={"deck": deck["id"], "missing": True}).get_json()
+    assert short == {"text": "1 Card 1\n1 Card 2", "source": "Test deck (still missing)"}   # basics never count
+    assert client.get("/api/bins/wanted/sources").get_json() == {"trades": []}
+    assert client.post("/api/bins/wanted/list", json={"trade": "nope"}).status_code == 404

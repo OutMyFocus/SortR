@@ -47,7 +47,9 @@ import time
 
 from flask import jsonify, request
 
-from . import accounts, config, health, machine_account, push, sort_rules
+from . import accounts, config, health, machine_account, passes, push, sort_rules
+from .collection import set_bin
+from .sorting import card_price
 from .machine import SENSORS_OFF, PusherOff, claim, release
 
 log = logging.getLogger(__name__)
@@ -68,6 +70,7 @@ class StopHere(RuntimeError):
 class SortRun:
     def __init__(self, watcher, scanner, machine, sensors=None):
         self.watcher, self.scanner, self.machine = watcher, scanner, machine
+        self.sensors = sensors      # Mk2's bin sensors (bin_sensors.py), or None
         self.sensors = sensors      # the bin sensors (bin_sensors.shared() unless given)
         self.lock = threading.Lock()
         self.thread = None
@@ -81,8 +84,10 @@ class SortRun:
 
     # --- control ----------------------------------------------------------------
 
-    def start(self, speed=None, max_cards=None, rules=None) -> dict:
-        """`rules`: Bins page rules sent with the start (from the server); else the saved ones."""
+    def start(self, speed=None, max_cards=None, rules=None, save=True) -> dict:
+        """`rules`: Bins page rules sent with the start (from the server); else the saved ones.
+        `save` False: the cards are in the collection already (they're being sorted again,
+        or it's a later pass of sorting in passes), so they're read and dropped, not saved."""
         rules = sort_rules.clean(rules) if isinstance(rules, dict) else sort_rules.machine_rules()
         # Decks, wishlist and copies owned, from here unless the server sent them along.
         try:
@@ -103,17 +108,22 @@ class SortRun:
             self.stop_asked = False
             self.decision = None
             self.rules, self.taken = rules, {}
+            self.save = bool(save)
+            # the scanner's own Auto-save mustn't save them either while this run reads them
+            self.scanner.hold_saves = not self.save
             # copies of each card before the run, and saved during it ("copies beyond N")
             self.owned, self.seen = owned, {}
             self._model_seen = None          # which machine: asked afresh for each run
             self.state = {"running": True, "cards": [], "done": None, "speed": speed,
-                          "max_cards": max_cards, "started_at": time.time(), "waiting": None}
+                          "max_cards": max_cards, "started_at": time.time(), "waiting": None,
+                          "save": self.save}
             self.thread = threading.Thread(target=self._run, args=(speed, max_cards), daemon=True)
             health.event("run", f"Sort run started (speed {speed}" + (f", {max_cards} cards" if max_cards else "") + ")")
             try:
                 self.thread.start()
             except Exception:
                 self.state["running"] = False
+                self.scanner.hold_saves = False
                 release(self.machine, "sort run")
                 raise
         return self.status()
@@ -255,6 +265,10 @@ class SortRun:
                 if max_cards and len(self.state["cards"]) >= max_cards:
                     reason = f"did the {max_cards} cards asked for"
                     return
+                blocked = self._blocked_bins()
+                if blocked:
+                    reason = blocked
+                    return
                 card = {"n": len(self.state["cards"]) + 1, "status": "none", "bin": None, "name": None}
                 t0 = time.monotonic()
                 card["fed_at"] = t0
@@ -319,6 +333,7 @@ class SortRun:
                 self.machine.stop_feeder()      # never leave the motor turning
             except Exception:
                 pass
+            self.scanner.hold_saves = False
             release(self.machine, "sort run")    # free before the page sees "done"
             with self.lock:
                 self.state["running"] = False
@@ -432,6 +447,25 @@ class SortRun:
                 return True
         return False
 
+    def _blocked_bins(self) -> str | None:
+        """Why the next card can't be fed: a bin full or out (fitted bin sensors only), or
+        None. Checked before the feed, so the run stops with the bed empty, not with a card
+        waiting for a bin it can't go into."""
+        if self.sensors is None or not getattr(config, "SORT_STOP_WHEN_BIN_FULL", True):
+            return None
+        try:
+            b = self.sensors.blocked()
+        except Exception:           # a sensor that can't be read never stops a run
+            return None
+        parts = []
+        if b["full"]:
+            parts.append(f"bin {', '.join(map(str, b['full']))} {'is' if len(b['full']) == 1 else 'are'} full")
+        if b["out"]:
+            parts.append(f"bin {', '.join(map(str, b['out']))} {'is' if len(b['out']) == 1 else 'are'} out")
+        if not parts:
+            return None
+        return " and ".join(parts) + ": empty or seat it, then press Start again"
+
     def _resting(self):
         """Where the held parts go before each card: the trapdoors shut and the stop up.
         Mk2's are its two trapdoors and its stop bar (stop bar first: down, it rests on
@@ -455,6 +489,8 @@ class SortRun:
         """The tray an unread card (or one for bin 0) really drops into. The unread bin
         may be bin 0, which has no tray, and the tray it falls back to may be the one
         kept for wanted cards only: then it goes where the wanted bin's other cards go."""
+        if rules.get("unread") and int(rules["unread"]) in sort_rules.trays():
+            return int(rules["unread"])      # this run's own unread bin (sorting in passes)
         first = SortRun.real_bin(sort_rules.unread_bin(rules))
         return SortRun.real_bin(sort_rules.unread_bin({**rules, "fallback": first}))
 
@@ -645,11 +681,18 @@ class SortRun:
             shown = track.card
             if track.status == "locked" and shown is not None:
                 foil = self.scanner.foil
-                if not track.saved:
-                    self.scanner._save(shown, foil, track, auto=True)
-                saved = self.scanner.session[-1] if self.scanner.session else {}
-                if saved.get("track") != track.id:
-                    saved = {}
+                if not getattr(self, "save", True):
+                    # sorted again, not saved again: only its price is needed, for the rules
+                    saved = {"price": card_price(shown, foil, getattr(self.scanner, "vault", None),
+                                                 getattr(self.scanner, "live", None))[0],
+                             "proxy": bool(getattr(self.scanner, "proxy", False))}
+                    card["resort"] = True
+                else:
+                    if not track.saved:
+                        self.scanner._save(shown, foil, track, auto=True)
+                    saved = self.scanner.session[-1] if self.scanner.session else {}
+                    if saved.get("track") != track.id:
+                        saved = {}
                 # A proxy (the scanner's Proxy switch) is worth nothing and never a wanted card
                 proxy = bool(saved.get("proxy"))
                 # this run's rules (and wanted copies left), not the bin the scan was saved with
@@ -669,6 +712,14 @@ class SortRun:
                 card.update({"status": "saved", "name": shown.name, "set": shown.set_code,
                              "number": shown.collector_number, "price": saved.get("price"),
                              "bin": real, "bin_label": label if real == bin_no else rules["names"][str(real)]})
+                # The saved row says which bin the card really dropped into (the Places page
+                # asks "which box did bin 2 go into"): the scan was saved with the bin of the
+                # saved rules, and this run's rules, a wanted list or bin 0 can mean another.
+                if saved.get("scanned_at") and saved.get("_csv") and card["bin_label"] != saved.get("bin_label"):
+                    try:
+                        set_bin(saved["_csv"], shown.id, saved["scanned_at"], card["bin_label"])
+                    except OSError:
+                        log.warning("Couldn't note the bin of %s", shown.name)
                 return real
             card.update({"status": "unsure" if shown is not None else "unknown",
                          "name": shown.name if shown is not None else None,
@@ -676,10 +727,11 @@ class SortRun:
             return fallback
 
 
-def add_sort_run_routes(app, watcher, scanner, machine):
+def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
     """POST/GET /api/machine/sort and POST /api/machine/sort/stop. On the server (no
-    hardware) the calls go to the Pi, which has the motor, the camera and a scanner."""
-    run = None if watcher is None else SortRun(watcher, scanner, machine)
+    hardware) the calls go to the Pi, which has the motor, the camera and a scanner.
+    `sensors`: the bin sensors, shared with the health page (a GPIO pin opens only once)."""
+    run = None if watcher is None else SortRun(watcher, scanner, machine, sensors)
 
     def answer(action, timeout_error=503):
         try:
@@ -698,7 +750,12 @@ def add_sort_run_routes(app, watcher, scanner, machine):
             # (machine_account.py) written in: the Pi has its own. The Pi is told that
             # account too, so the cards it saves are filed under it here.
             who = machine_account.for_machine(accounts.current())
-            rules = sort_rules.resolve(sort_rules.machine_rules(), accounts.collection_csv(who))
+            try:
+                step_rules, save = passes.from_start(body, machine)   # one step of sorting in passes
+            except ValueError as e:
+                return jsonify(error=str(e)), 400
+            rules = sort_rules.resolve(step_rules or sort_rules.machine_rules(), accounts.collection_csv(who))
+            body = {k: v for k, v in body.items() if k != "pass"} | {"save": save}
 
             def start_on_the_pi():
                 out = machine.sort_start({**body, "rules": rules, "account": machine_account.header_value()})
@@ -710,8 +767,13 @@ def add_sort_run_routes(app, watcher, scanner, machine):
         if "account" in body:   # started from the server: whose account its cards are for
             machine_account.heard(body.get("account"))
 
+        try:
+            step_rules, save = passes.from_start(body, machine)
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+
         def start_here():
-            out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules"))
+            out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules") or step_rules, save)
             if "account" not in body:   # (a run the server started is followed from there)
                 push.watch_run(run.status)
             return out
