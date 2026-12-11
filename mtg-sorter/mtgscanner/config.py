@@ -388,10 +388,11 @@ BIN_FULL_ACTIVE_LOW = True     # a TCRT5000's DO goes low (its second LED lights
 BIN_FULL_SAMPLES = 5
 BIN_FULL_SAMPLE_GAP = 0.05
 BIN_SEATED_ACTIVE_LOW = True   # an A3144 pulls low with a magnet over it
-# A sort run checks the fitted bin sensors before every card and stops, with nothing on the
-# bed, when a bin is full or out. A bin only counts as full (or out) when this many readings
-# this many seconds apart agree, so a card still falling past the sensor doesn't stop it.
-SORT_STOP_WHEN_BIN_FULL = True
+# True: a sort run checks the fitted bin sensors before every card and stops, with nothing on
+# the bed, when a bin is full or out. Off by default: the sort run already waits at a full bin
+# with the card on the bed (Carry on, or send it to the unread bin). A bin only counts as full
+# (or out) when this many readings this many seconds apart agree, so a falling card doesn't.
+SORT_STOP_WHEN_BIN_FULL = False
 BIN_CONFIRM_READS = 3
 BIN_CONFIRM_GAP = 0.1
 # Saved servo angles outside this range warn on the Machine and Machine health pages: a servo
