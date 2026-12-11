@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from flask import jsonify, make_response, redirect, request, send_from_directory
 
-from . import accounts, config, security, system
+from . import accounts, config, demo, security, system
 from .remote_machine import server_allowed
 
 OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
@@ -175,7 +175,7 @@ def install(app, web_dir):
         username = accounts.current()
         return jsonify({"accounts": accounts.enabled(), "me": me_info(username),
                         "perms": {p: accounts.can(p) for p in accounts.PERMS} if (username or not accounts.enabled()) else {},
-                        "local": security.is_local()})
+                        "local": security.is_local(), "demo": demo.ON})
 
     @app.get("/api/collection/members")
     def collection_members():

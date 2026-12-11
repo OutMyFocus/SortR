@@ -191,3 +191,26 @@ The servos and feeder are wired to the sorter's Pi. To drive them from this serv
 page, fill in **Sorter's Pi** (`MTG_MACHINE_URL`, e.g. `http://10.0.0.247:5000`) on the
 container. The Pi can also run this same image, so both have the same version: see
 [PI_DOCKER.md](PI_DOCKER.md).
+
+## A public demo (optional)
+
+A second container that anyone can click around in, with sample cards and every change turned
+off. It has its own data folder, so it never sees your real collection, accounts or machine.
+
+1. Docker tab, **Add Container**, same image `ghcr.io/outmyfocus/mtg-sorter:latest`, with:
+
+   | Field | Value |
+   |---|---|
+   | Name | `sortr-demo` |
+   | Port | container `5000`, host `5060` |
+   | Path | container `/data`, host `/mnt/user/appdata/sortr-demo` (a NEW, empty folder) |
+   | Variable | `MTG_DEMO` = `1` |
+
+   On its first start it downloads one set (Bloomburrow, a few minutes) and fills the
+   collection with 160 sample cards. Another set: add the variable `MTG_DEMO_SETS`, e.g. `fdn`.
+2. In Cloudflare Zero Trust, the same tunnel, **Public Hostname**, add
+   `demo.<your domain>` pointing at `http://<server's IP>:5060`. No login: it's meant to be open.
+
+In the demo, the machine, Maintenance and server pages are hidden, and every button that would
+change something answers "Changes are off in the demo". A bar at the top of each page says so
+and links to this repository.

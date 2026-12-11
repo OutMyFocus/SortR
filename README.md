@@ -127,6 +127,9 @@ while it runs). Unraid users: [step-by-step setup](mtg-sorter/deploy/UNRAID.md).
 
 **From source**, if you want to change the code: see the quick start below.
 
+Want a public demo with sample cards, changes off? Run a second container with `MTG_DEMO=1`
+([how](mtg-sorter/deploy/UNRAID.md#a-public-demo-optional)).
+
 ## Quick start
 
 You need Python 3.11 or newer.
