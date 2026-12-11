@@ -190,6 +190,41 @@
     } catch (e) { toast(e.message); renderCart(); }
   };
 
+  // Trades that would work: /api/offers/matches, one card per member.
+  let found = [];
+  const whyLine = c => (c.why || []).map(w => w === "wishlist" ? "wishlist" : w).join(", ");
+  function matchCards(list, count) {
+    if (!list.length) return '<span class="sub">Nothing yet</span>';
+    return list.slice(0, 8).map(c => `<span class="off-card${c.for_trade ? " ft" : ""}" title="${esc(label(c))} · for ${esc(whyLine(c))}${c.for_trade ? " · in the trade binder" : ""}">${c.image ? `<img src="${esc(small(c.image))}" alt="" loading="lazy">` : ""}<span>${c.qty > 1 ? `<b>${c.qty}×</b> ` : ""}${esc(c.name)}<small>${money(c.price)} · ${esc(whyLine(c))}</small></span></span>`).join("")
+      + (count > 8 ? `<span class="sub more">and ${count - 8} more</span>` : "");
+  }
+  function renderMatches() {
+    $("matchPanel").hidden = !found.length;
+    $("matches").innerHTML = found.map(m => `<article class="offer trade-match" data-user="${esc(m.username)}">
+        <div class="offer-head"><span>With <b>${esc(m.name)}</b></span>${m.get.length && m.give.length ? '<span class="pill st-accepted">Good for both</span>' : ""}</div>
+        <div class="offer-sides">
+          <div><span class="label">You could get · ${money(m.get_value)}</span><div class="off-cards">${matchCards(m.get, m.get_count)}</div></div>
+          <div><span class="label">You could give · ${money(m.give_value)}</span><div class="off-cards">${matchCards(m.give, m.give_count)}</div></div>
+        </div>
+        <div class="offer-acts"><button class="btn primary" data-act="start">Start this trade</button></div>
+      </article>`).join("");
+  }
+  async function loadMatches() {
+    try { found = (await api("/api/offers/matches")).matches || []; } catch { found = []; }
+    renderMatches();
+  }
+  $("matches").onclick = async e => {
+    const art = e.target.closest(".trade-match"); if (!art || !e.target.closest("[data-act=start]")) return;
+    const m = found.find(x => x.username === art.dataset.user); if (!m) return;
+    withUser = m.username; $("withPick").value = withUser; counterOf = ""; $("newTitle").textContent = `Trade with ${m.name}`;
+    await loadTheirs();
+    get.clear(); give.clear();
+    for (const c of m.get) { const t = theirs.find(x => x.key === c.key); if (t) get.set(c.key, { card: t, qty: Math.min(c.qty, t.qty) }); }
+    for (const c of m.give) { const mc = mine.find(x => x.key === c.key); if (mc) give.set(c.key, { card: mc, qty: Math.min(c.qty, mc.qty) }); }
+    renderCart(); renderTheirs(); renderMine();
+    $("newPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   async function start() {
     try { state = await api("/api/offers"); } catch (e) { toast(e.message); return; }
     if (!state.accounts) {
@@ -199,6 +234,7 @@
     $("withPick").innerHTML = '<option value="">Pick a member</option>' +
       state.members.map(m => `<option value="${esc(m.username)}">${esc(m.name)}${m.name !== m.username ? ` (${esc(m.username)})` : ""}</option>`).join("");
     renderOffers();
+    loadMatches();
     await loadSides();
     const counter = params.get("counter"), want = (params.get("with") || "").toLowerCase();
     if (["binder", "wish", "decks", "want"].includes(params.get("show"))) { $("theirShow").value = params.get("show"); renderTheirs(); }

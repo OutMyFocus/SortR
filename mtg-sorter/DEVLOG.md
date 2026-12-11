@@ -12,7 +12,10 @@ Weeks run Monday to Sunday. Pull request numbers (#NN) link the work to the code
 | [2](#week-2-oct-26-to-nov-1-the-machine-moves-and-the-web-app-grows) | Oct 26 to Nov 1 | The machine moves; the web app grows to a dozen pages |
 | [3](#week-3-nov-2-to-8-a-server-phones-and-a-sorter-that-runs-on-its-own) | Nov 2 to 8 | Home server, phone scanning, accounts, the sorter runs on its own |
 | [4](#week-4-nov-9-to-15-ghost-cards-a-broken-bed-mk2-and-sortr) | Nov 9 to 15 | Ghost cards, a broken bed, the Mk2 redesign and the SortR app |
-| [5](#week-5-nov-16-to-22-phone-scanning-accuracy-and-the-capstone-plan) | Nov 16 to 22 | Phone scanning accuracy and the capstone plan (in progress) |
+| [5](#week-5-nov-16-to-22-phone-scanning-accuracy-and-the-capstone-plan) | Nov 16 to 22 | Phone scanning accuracy and the capstone plan |
+| [6](#week-6-nov-23-to-29-mk2-sorts-then-the-mault-sorter-takes-over) | Nov 23 to 29 | Mk2 sorts, then the Mault sorter takes over; a big week for the app |
+| [7](#week-7-nov-30-to-dec-6-exact-prices-trades-and-a-tablet-app) | Nov 30 to Dec 6 | Exact Montreal prices, trades, a React Native tablet app |
+| [8](#week-8-dec-7-to-13-tilt-flaps-and-a-tidy-repository) | Dec 7 to 13 | Tilt-flap modules and a tidy repository (in progress) |
 
 ---
 
@@ -210,8 +213,6 @@ def look_likeness(a, b) -> float:
 
 ## Week 5: Nov 16 to 22. Phone scanning accuracy and the capstone plan
 
-*In progress.*
-
 **Progress**
 
 - The phone camera now comes back by itself after the browser pauses it (#118).
@@ -250,6 +251,122 @@ def _cards_from_sides(pts, near, min_area, shape):
 
 - Get the proposal approved.
 - Start the Express API with logins and MongoDB, with tests.
+
+---
+
+## Week 6: Nov 23 to 29. Mk2 sorts, then the Mault sorter takes over
+
+**Progress**
+
+- Brought the Mk2 to life: power relay and power button (#129, #130), sort runs with servo
+  end-angle warnings (#131), trapdoors that shut before every drop (#135), pushers that move
+  slowly and glide instead of jerking (#133, #136, #152), and runs that wait instead of
+  dropping into a full bin (#151, #154).
+- A Machine health page that shows everything the sorter reports in one place: temperature,
+  power, camera, every servo, feeder and sensor, jams and errors (#139).
+- Switched to the open Mault sorter design, driven by my own Pi, servo board and SortR
+  instead of its own controller (#155, #156), with a Calibrate page (#164).
+- A big week for the app: a binder view and multi-select in the Collection (#140), condition,
+  language, price paid and tags for every card (#142), a rule builder for the bins (#141),
+  price history with this week's movers (#146), proxies (#158), building a deck from the cards
+  I own (#160) and a polish pass over every page (#153, #162).
+- The scanner reads double-faced cards' backs and has a test bench to measure changes (#157).
+
+**Challenges and how I solved them**
+
+- *Cards jammed when the pushers moved at full speed.* The servos jumped to their angle in
+  one step and flicked the card. Moving them in small steps over half a second fixed it, and
+  a check makes sure the card really left the bed before the next one comes (#147, #148).
+- *The Mk2 kept needing reprints.* After a week of fixes I compared it with the open Mault
+  design, which already solves the paper handling, and kept my electronics and software.
+  Retiring my own design was hard, but the machine is what matters.
+
+**What I learned**
+
+- Separate the machine's mechanics from its software: because SortR talks to "a machine
+  profile", moving from the Mk2 to the Mault sorter was a new profile, not a rewrite.
+- A rule builder (conditions joined by all/any/not) is more useful than a dozen fixed
+  options, and it was easier to test.
+
+![Bins page: ready-made setups and the rule builder](../docs/screenshots/bins.png)
+
+**Next week**
+
+- Make Start sorting drive the Mault sorter.
+- Better prices: the exact printing, from the stores I actually buy from.
+
+---
+
+## Week 7: Nov 30 to Dec 6. Exact prices, trades and a tablet app
+
+**Progress**
+
+- Start sorting drives the Mault sorter, with pushers that hold and glide, and a camera
+  calibration that copes with half-hidden dots (#165 to #170).
+- Every card is priced by its exact printing and finish, from Montreal stores first (Face to
+  Face Games, Card Brawlers, L'Univers de la Carte), then Hobbiesville, then Scryfall's US
+  price in Canadian dollars (#182).
+- Members can trade cards with each other: offers, counter-offers and filters for what's on
+  my wishlist or missing from my decks (#176, #179).
+- SortR Panel, a React Native (Expo, TypeScript) control panel for a tablet next to the
+  machine, built as an Android APK by GitHub Actions (#177).
+- A Kindle control page and a KOReader plugin in Lua (#178, #180, #181).
+- Phone improvements: camera options, a smooth scanner video, a Play page table view, the
+  screen stays on, and settings that follow your account to every device (#171 to #175,
+  #183 to #185).
+
+**Challenges and how I solved them**
+
+- *Store prices were sometimes for the wrong printing.* A search for a card returns every
+  printing, and the old code took the first price. The fix reads each store's product title
+  and SKU and only accepts a price when the name, set, collector number and finish all match.
+  When it can't be sure, the card gets no store price rather than a wrong one.
+
+```python
+# mtgscanner/exact.py: does a store's collector number match the card's?
+def number_match(shown, wanted) -> int:
+    """2 when a store's number is the card's, 1 when it is the card's without its star (the
+    stores mostly leave the star out), 0 when it's another number."""
+```
+
+**What I learned**
+
+- A wrong answer that looks right is worse than no answer, especially for prices.
+- React Native with Expo let me build a real Android app from the same API the website uses,
+  and CI builds the APK so I never build it by hand.
+
+**Next week**
+
+- Make the Mault sorter's bins more reliable.
+- Clean up the repository for the capstone hand-in.
+
+---
+
+## Week 8: Dec 7 to 13. Tilt flaps and a tidy repository
+
+*In progress.*
+
+**Progress**
+
+- Copies of the same card fed back to back now each count (#186).
+- Tilt-flap sorting modules: instead of pushing a card sideways, a flap lifts slowly and the
+  card slides off into its bin. The Calibrate page has a switch between pushers and flaps,
+  and the flaps are the default.
+- Polished the repository: a new front page with screenshots and an architecture diagram,
+  an MIT licence, and links updated to the new repository name, SortR.
+
+**Challenges and how I solved them**
+
+- *Pushers kept snapping their posts and flicking cards.* Lifting a flap over 1.5 seconds
+  uses gravity instead of force, so there is less to break and the card lands gently.
+
+**What I learned**
+
+- Sometimes the fix for a mechanism is a different mechanism, not a stronger part.
+
+**Next week**
+
+- Print and test the tilt-flap modules, then full sort runs on the Mault sorter.
 
 ---
 

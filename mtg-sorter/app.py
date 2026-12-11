@@ -42,7 +42,7 @@ from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
 from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, push, sort_rules, speed, system, wishlist
+from mtgscanner import accounts, assets, demo, logins, machine_account, offers, pi_sync, prefs, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.places import add_places_routes
@@ -59,12 +59,14 @@ from mtgscanner.upgrades import add_upgrade_routes
 from mtgscanner.deck_ideas import add_idea_routes
 from mtgscanner.library import add_collection_routes, lookup
 from mtgscanner.lights import Lights, add_lights_routes
+from mtgscanner.shuffler import RemoteShuffler, Shuffler, add_shuffler_routes
 from mtgscanner.auto_straighten import AutoStraighten
 from mtgscanner.wishlist import add_wishlist_routes
 from mtgscanner.play import add_play_routes
 from mtgscanner.vault import add_vault_routes
 from mtgscanner.live import Live
 from mtgscanner.feed_watch import add_feed_watch_routes
+from mtgscanner.bin_sensors import BinSensors
 from mtgscanner.health import add_health_routes
 from mtgscanner.tuning import add_tuning_routes
 from mtgscanner.machine import Machine, add_machine_routes, home_at_startup
@@ -1224,6 +1226,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     app = Flask(__name__, static_folder=None)
 
     speed.install(app)  # gzip, "same as before" answers and long-lived scripts; first, so it runs last
+    demo.install(app, scanner)  # the public demo (MTG_DEMO=1): sample cards, looking only
 
     # On the server, MTG_MACHINE_URL points at the sorter's Pi, which does the moving.
     machine = machine or (RemoteMachine(remote_url()) if remote_url() else Machine())
@@ -1239,11 +1242,18 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_machine_routes(app, machine, WEB)  # the /machine test page
     watcher = add_feed_watch_routes(app, scanner, machine)  # Feed one card, watching the camera
     add_tuning_routes(app, watcher, machine)               # the tuning run round the bins
+    # Mk2's bin sensors: one set for the sort run and the health page (a GPIO pin opens only once)
+    sensors = None if isinstance(machine, RemoteMachine) else BinSensors()
+    run = add_sort_run_routes(app, watcher, scanner, machine, sensors)   # Start sorting: the machine on its own
+    add_health_routes(app, scanner, machine, WEB, run, sensors)      # the /machine/health page: everything it reports
     run = add_sort_run_routes(app, watcher, scanner, machine)   # Start sorting: the machine on its own
     add_passes_routes(app, machine, WEB)                    # /machine/passes: more piles than bins
     add_health_routes(app, scanner, machine, WEB, run)      # the /machine/health page: everything it reports
     add_kindle_routes(app, machine, run)                    # /kindle: the sorter's panel for a Kindle's browser
     add_lights_routes(app, scanner.lights, WEB)  # the /lights page
+    shuffler = (RemoteShuffler(machine) if isinstance(machine, RemoteMachine)
+                else Shuffler(getattr(machine, "_servos", None)))
+    add_shuffler_routes(app, shuffler, WEB)  # the /shuffler page: the card shuffler on the sorter's Pi
     add_system_routes(app, scanner, machine, WEB)  # the /maintenance page
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
