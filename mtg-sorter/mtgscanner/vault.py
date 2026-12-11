@@ -75,11 +75,24 @@ def resolve(live, cards: list[dict]) -> dict:
     found: dict = {}
     if not live:
         return found
-    exact = [c for c in cards if c.get("set") and c.get("cn")]
-    by_name = [c for c in cards if not (c.get("set") and c.get("cn"))]
-
     def key(c):
         return (c["n"], (c.get("set") or "").upper(), str(c.get("cn") or ""))
+
+    by_id = [c for c in cards if c.get("sid")]
+    rest = [c for c in cards if not c.get("sid")]
+    for start in range(0, len(by_id), 75):          # the exact printing, when the file names it
+        chunk = by_id[start:start + 75]
+        page = live._get(f"{API}/cards/collection", {"identifiers": [{"id": c["sid"]} for c in chunk]})
+        if not page:
+            return found
+        got = {js["id"]: js for js in page.get("data", [])}
+        for c in chunk:
+            if js := got.get(c["sid"]):
+                found[key(c)] = js
+            else:
+                rest.append(c)
+    exact = [c for c in rest if c.get("set") and c.get("cn")]
+    by_name = [c for c in rest if not (c.get("set") and c.get("cn"))]
 
     for start in range(0, len(exact), 75):
         chunk = exact[start:start + 75]
@@ -150,9 +163,77 @@ def to_rows(scanner, cards: list[dict], source: str, added: str) -> list[dict]:
     return rows
 
 
+# What each app's own export looks like: columns only that app writes (lowercase).
+APPS = [
+    ("Dragon Shield", {"folder name", "trade quantity", "price bought"}),
+    ("Deckbox", {"tradelist count", "artist proof"}),
+    ("Deckbox", {"tradelist count", "card number"}),
+    ("Moxfield", {"tradelist count", "edition"}),
+    ("TCGplayer", {"simple name", "product id"}),
+    ("TCGplayer", {"tcgplayer id"}),
+    ("Archidekt", {"edition code", "finish"}),
+    ("Archidekt", {"multiverse id", "edition name"}),
+    ("Delver Lens", {"quantityx"}),
+    ("Delver Lens", {"collector's number"}),
+    ("Helvault", {"oracle_id", "scryfall_id", "extras"}),
+    ("ManaBox", {"manabox id"}),
+    ("ManaBox", {"binder name", "binder type"}),
+    ("SortR", {"scanned at", "set code"}),
+]
+LIST_LINE = re.compile(r"^(?:(\d+)\s*x?\s+)?(.+?)(?:\s+[(\[]([A-Za-z0-9]{2,6})[)\]](?:\s+([A-Za-z0-9★†-]+))?)?"
+                       r"(\s+\*[FE]\*)?\s*$")
+LIST_HEADS = {"deck", "commander", "sideboard", "maybeboard", "companion", "mainboard", "main", "tokens", "about"}
+
+
+MAX_IMPORT = 60000     # rows in one imported file
+
+
+def which_app(head: list[str]) -> str:
+    """The app a CSV came from, by the columns only it writes ("" when it could be any)."""
+    have = set(head)
+    return next((name for name, cols in APPS if cols <= have), "")
+
+
+def list_cards(text: str) -> list[dict]:
+    """Cards from a plain list, one per line: "4 Lightning Bolt", "1x Sol Ring (C21) 263",
+    "2 Counterspell [MH2] *F*". Section titles and comments are skipped."""
+    cards = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "//")) or line.rstrip(":").lower() in LIST_HEADS:
+            continue
+        m = LIST_LINE.match(line)
+        if not m or not m.group(2).strip():
+            continue
+        cards.append({"n": m.group(2).strip(), "q": max(1, min(int(m.group(1) or 1), 9999)),
+                      "set": m.group(3) or "", "cn": m.group(4) or "", "f": 1 if m.group(5) else 0})
+    if not cards:
+        raise ValueError("No cards found: use one card per line, like 4 Lightning Bolt")
+    return cards
+
+
+def read_import(text: str) -> tuple[list[dict], str]:
+    """(cards, where the file came from) for anything the import box is given: a CSV from
+    ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or
+    Helvault, or a plain list of cards."""
+    text = text.lstrip("\ufeff")
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    if first.strip().lower().replace('"', "").startswith("sep="):      # Dragon Shield's first line
+        text = text.split(first, 1)[1]
+        first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    head = [h.strip().lower() for h in next(csv.reader([first]), [])]
+    if not ({"name", "card name", "card"} & set(head)):
+        if re.search(r",\S", first) or "\t" in first or ";" in first:   # a table, not a list of names
+            raise ValueError("This file has no Name column, so the cards can't be read")
+        return list_cards(text), "a list of cards"
+    return manabox_cards(text), which_app(head) or "a CSV file"
+
+
 def manabox_cards(text: str) -> list[dict]:
-    """The cards in a ManaBox CSV export (or any CSV with a Name column)."""
-    reader = csv.reader(io.StringIO(text.lstrip("﻿")))
+    """The cards in a ManaBox CSV export (or any CSV with a Name column: the column names
+    of Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens and Helvault
+    are all known here)."""
+    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
     rows = [r for r in reader if any(x.strip() for x in r)]
     if len(rows) < 2:
         raise ValueError("The file has no card rows")
@@ -161,10 +242,13 @@ def manabox_cards(text: str) -> list[dict]:
     def col(*names):
         return next((head.index(n) for n in names if n in head), -1)
 
-    i_name, i_qty, i_set = col("name", "card name"), col("quantity", "count", "qty"), col("set code", "edition", "set")
-    i_cn, i_foil = col("collector number", "card number", "number"), col("foil", "finish")
+    i_name, i_qty = col("name", "card name", "card"), col("quantity", "count", "qty", "quantityx", "amount")
+    i_set = col("set code", "edition code", "set_code", "edition", "set")
+    i_cn = col("collector number", "card number", "collector's number", "collector_number", "number")
+    i_foil = col("foil", "finish", "printing", "extras")
     i_price, i_cur, i_proxy = col("purchase price", "price cad"), col("purchase price currency"), col("proxy")
     i_cond, i_lang = col("condition"), col("language")
+    i_sid = col("scryfall id", "scryfall_id")
     if i_name < 0:
         raise ValueError("This doesn't look like a ManaBox export: it has no Name column")
     cards = []
@@ -174,7 +258,7 @@ def manabox_cards(text: str) -> list[dict]:
         if not name:
             continue
         try:
-            q = max(1, int(float(cell(i_qty) or 1)))
+            q = max(1, int(float(cell(i_qty).lower().rstrip("x") or 1)))
         except ValueError:
             q = 1
         price = None
@@ -183,8 +267,11 @@ def manabox_cards(text: str) -> list[dict]:
                 price = float(cell(i_price))
             except ValueError:
                 pass
-        card = {"n": name, "q": q, "set": cell(i_set), "cn": cell(i_cn),
-                "f": 1 if cell(i_foil).lower() not in ("", "normal", "nonfoil", "no", "false", "0") else 0}
+        code = cell(i_set)
+        card = {"n": name, "q": q, "set": code if re.fullmatch(r"[A-Za-z0-9]{2,6}", code) else "", "cn": cell(i_cn),
+                "f": 1 if cell(i_foil).lower() not in ("", "normal", "nonfoil", "non-foil", "no", "false", "0") else 0}
+        if re.fullmatch(r"[0-9a-fA-F-]{36}", cell(i_sid)):
+            card["sid"] = cell(i_sid).lower()
         if price is not None:
             card["pr"] = price
         if cell(i_cond):
@@ -684,11 +771,13 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
         """{csv: the file's text, name: what to call this source}."""
         js = body()
         try:
-            cards = manabox_cards(str(js.get("csv") or ""))
+            cards, app_name = read_import(str(js.get("csv") or ""))
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+        if len(cards) > MAX_IMPORT:
+            return jsonify({"error": f"That is {len(cards)} rows: import up to {MAX_IMPORT} at a time"}), 400
         if js.get("preview"):
-            return jsonify({"cards": sum(c["q"] for c in cards), "rows": len(cards),
+            return jsonify({"cards": sum(c["q"] for c in cards), "rows": len(cards), "app": app_name,
                             "repeats": [f"{c['q']}x {c['n']}" for c in cards
                                         if c["q"] >= 5 and c["n"].lower() not in ca_prices.BASICS][:12]})
         with scanner.lock:

@@ -410,8 +410,15 @@ def clean(data) -> dict:
     for b in BINS:
         name = str((data.get("names") or {}).get(str(b), "")).strip()[:40]
         names[str(b)] = name or (config.NO_PRICE_BIN[1] if b == config.NO_PRICE_BIN[0] else f"Bin {b}")
-    return {"rules": rules, "fallback": _bin(data.get("fallback", 0)), "names": names,
-            "wanted": clean_wanted(data.get("wanted"))}
+    out = {"rules": rules, "fallback": _bin(data.get("fallback", 0)), "names": names,
+           "wanted": clean_wanted(data.get("wanted"))}
+    # One run's own unread bin (sorting in passes, passes.py): a tray no rule can name, like
+    # the Mault sorter's end bin, kept for cards that weren't read or fit no rule.
+    unread = data.get("unread")
+    if isinstance(unread, int) and not isinstance(unread, bool) and 1 <= unread <= 9:
+        out["unread"] = unread
+        names.setdefault(str(unread), names["0"])
+    return out
 
 
 def parse_wanted(text) -> list[dict]:

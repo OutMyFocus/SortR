@@ -108,6 +108,7 @@
         <select id="fSet" aria-label="Set"><option value="">All sets</option></select>
         <select id="fBin" aria-label="Bin"><option value="">All bins</option></select>
         <select id="fTag" aria-label="Tag"><option value="">All tags</option></select>
+        <select id="fPlace" aria-label="Where it's kept" hidden><option value="">Any place</option></select>
         <select id="fCond" aria-label="Condition"><option value="">Any condition</option></select>
         <select id="fLang" aria-label="Language"><option value="">Any language</option></select>
         <select id="fFoil" aria-label="Finish">
@@ -165,11 +166,14 @@
     <section class="panel vault sources-panel" style="padding: var(--pad)">
       <div class="panel-head"><h3>Sources and imports</h3><span class="sub">Where your cards came from. Removing a source deletes its cards.</span></div>
       <div class="toolbar">
-        <input type="file" id="mbFile" accept=".csv,text/csv" aria-label="ManaBox CSV file">
+        <input type="file" id="mbFile" accept=".csv,.txt,text/csv,text/plain" aria-label="A file exported from another app">
         <input class="field grow" id="mbName" placeholder="Name this source, like New pulls" aria-label="Source name">
-        <button class="btn primary" id="mbImport" disabled>Import a ManaBox CSV</button>
+        <button class="btn primary" id="mbImport" disabled>Import</button>
       </div>
-      <p class="sub" id="mbPreview">In ManaBox: Collection, Export, CSV. Each import becomes its own source here. Everything from Commander Vault comes in from Settings.</p>
+      <details class="paste-box"><summary>Or paste a list of cards</summary>
+        <textarea class="field" id="mbPaste" rows="5" spellcheck="false" placeholder="4 Lightning Bolt&#10;1 Sol Ring (C21) 263&#10;2 Counterspell [MH2] *F*" aria-label="A list of cards, one per line"></textarea>
+      </details>
+      <p class="sub" id="mbPreview">Pick the file another app exported: ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or Helvault. SortR works out which one it is. Each import becomes its own source here. Everything from Commander Vault comes in from Settings.</p>
       <div id="sourceList"></div>
     </section>
     <p class="hint center">Everything here is <code>data/collection.csv</code>, the file ManaBox and Moxfield also read. Shortcuts: <kbd>/</kbd> search, <kbd>G</kbd>/<kbd>L</kbd>/<kbd>B</kbd> pictures, list or binder, <kbd>S</kbd> select, <kbd>N</kbd> add a card, <kbd>E</kbd> export, <kbd>←</kbd>/<kbd>→</kbd> turn the page or go to the next card.</p>
@@ -207,6 +211,8 @@
             <div class="paid-row"><label class="paid">$<input id="dPaid" type="number" min="0" step="0.01" inputmode="decimal" placeholder="each" aria-label="What you paid for each copy"></label><small id="dGain"></small></div>
             <span class="cd-label">Tags</span>
             <div class="tag-edit"><span id="dTags"></span><input id="dTagInput" list="tagList" placeholder="Add a tag" aria-label="Add a tag" maxlength="30" enterkeyhint="done"></div>
+            <span class="cd-label">Kept in</span>
+            <div class="tag-edit"><span id="dPlaces"></span><input id="dPlaceInput" list="placeList" placeholder="A box, binder or deck" aria-label="Where these copies are kept" maxlength="40" enterkeyhint="done"></div>
           </div>
           <div class="detail-acts">
             <button class="toggle" id="dFoil" aria-pressed="false"><svg><use href="#i-sparkle" /></svg>Foil</button>
@@ -225,6 +231,7 @@
   </div>
 
   <datalist id="tagList"></datalist>
+  <datalist id="placeList"></datalist>
 
   <!-- change the picked cards (Select) -->
   <div class="modal" id="bulk" hidden>
@@ -238,6 +245,8 @@
         <div class="bulk-row"><input class="field" id="bTagInput" list="tagList" placeholder="Like Binder 2, Cube or To sell" maxlength="30" aria-label="Tag to add"><button class="btn primary" id="bTagAdd">Add</button></div>
         <span class="cd-label" id="bTagsLabel">Take a tag off</span>
         <div class="bulk-row" id="bTags"></div>
+        <span class="cd-label">Kept in</span>
+        <div class="bulk-row"><input class="field" id="bPlaceInput" list="placeList" placeholder="Like Box A or Trade binder" maxlength="40" aria-label="Where the picked cards are kept"><button class="btn primary" id="bPlaceSet">Put them there</button><button class="link-btn" id="bPlaceClear">No place</button></div>
         <span class="cd-label">Proxy or real</span>
         <div class="bulk-row"><button class="btn ghost" id="bProxyOn"><svg><use href="#i-proxy" /></svg>Mark as proxies</button><button class="btn ghost" id="bProxyOff">Mark as real cards</button></div>
         <span class="cd-label">Condition</span>

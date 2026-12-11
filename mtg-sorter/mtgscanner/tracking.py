@@ -94,6 +94,7 @@ class Track:
     seen: np.ndarray | None = None  # the outline the camera found when corners was last set
     piece: bool = False             # only a piece of the card shows right now
     printing_lead: float = 0.0      # how clearly the card's printing was told from its look-alikes
+    lookalikes: tuple = ()          # ids of the printings the fingerprint couldn't tell from it
 
     @property
     def center(self) -> np.ndarray:

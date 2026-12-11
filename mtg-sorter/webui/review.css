@@ -1,0 +1,20 @@
+/* Check scans: cards the scanner saved without being sure. */
+.rv-list { display: grid; gap: var(--gap); margin-top: 12px; }
+.rv { border: 1px solid var(--line); border-radius: 16px; background: var(--raised); padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.rv-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rv-top b { font-size: 1.02rem; }
+.rv-why { padding: 3px 10px; border-radius: 999px; font-size: .78rem; font-weight: 700; background: color-mix(in oklab, var(--warn, #f5a524) 20%, transparent); color: var(--warn, #f5a524); }
+.rv-top .sub { margin-left: auto; }
+.rv-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
+.rv-pick { flex: none; width: 150px; border: 2px solid var(--line); border-radius: 14px; background: var(--panel-solid); color: var(--text); padding: 8px; cursor: pointer; font: inherit; text-align: left; display: grid; gap: 6px; scroll-snap-align: start; }
+.rv-pick img, .rv-pick .ph { width: 100%; aspect-ratio: 63 / 88; border-radius: 7px; object-fit: cover; background: var(--hover); display: block; }
+.rv-pick .tag { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.rv-pick .set { font-weight: 700; }
+.rv-pick small { color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-pick:hover { border-color: var(--accent); }
+.rv-pick.saved { border-color: var(--accent); background: var(--tint); }
+.rv-pick.saved .tag { color: var(--accent); }
+.rv-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.rv-none { color: var(--muted); text-align: center; padding: 36px 10px; }
+.rv-none svg { width: 40px; height: 40px; color: var(--good); display: block; margin: 0 auto 8px; }
+@media (max-width: 600px) { .rv-pick { width: 128px; } }

@@ -162,15 +162,53 @@ def add_bins_routes(app, scanner, web_dir):
     def bins_page():
         return send_from_directory(web_dir, "bins.html")
 
+    def trades_to_pull() -> list[dict]:
+        """The open trades the logged-in member gives cards in: [{id, with, cards}]."""
+        me = accounts.current() if accounts.enabled() else None
+        if not me:
+            return []
+        from . import offers
+        out = []
+        for o in offers.load():
+            if o.get("status") != offers.OPEN or me not in (o.get("from"), o.get("to")):
+                continue
+            mine = o.get("give") if o.get("from") == me else o.get("get")
+            if mine:
+                other = o["to"] if o.get("from") == me else o["from"]
+                out.append({"id": o["id"], "with": offers.name_of(other), "cards": sum(c["qty"] for c in mine),
+                            "_cards": mine})
+        return out
+
+    @app.get("/api/bins/wanted/sources")
+    def bins_wanted_sources():
+        """What the wanted list can be filled from, besides the decks: the open trades."""
+        return jsonify({"trades": [{k: v for k, v in t.items() if k != "_cards"} for t in trades_to_pull()]})
+
     @app.post("/api/bins/wanted/list")
     def bins_wanted_list():
-        """A list for the wanted panel, from {deck: id} or {wishlist: true}: {text, source}."""
+        """A list for the wanted panel: {text, source}. From {deck: id} (with missing: true
+        only the cards the deck is still short of), {wishlist: true} or {trade: offer id}
+        (the cards you give in that trade, to pull them out of your boxes)."""
         js = body()
+        if js.get("trade"):
+            t = next((t for t in trades_to_pull() if t["id"] == str(js["trade"])), None)
+            if t is None:
+                return jsonify({"error": "That trade isn't open any more"}), 404
+            return jsonify({"text": "\n".join(f"{c['qty']} {c['name']}" for c in t["_cards"]),
+                            "source": f"Trade with {t['with']}"})
         if js.get("deck"):
             deck = next((d for d in decks.load_decks() if d["id"] == str(js["deck"])), None)
             if deck is None:
                 return jsonify({"error": "That deck isn't saved"}), 404
-            return jsonify({"text": deck.get("text") or "", "source": deck.get("name") or "Deck"})
+            name = deck.get("name") or "Deck"
+            if js.get("missing"):
+                with scanner.lock:
+                    rows = read_rows(accounts.collection_csv())
+                found = decks.check(deck.get("text") or "", rows, scanner.matcher, scanner.vault, None)
+                short = [x for x in found["lines"] if x["missing"]]
+                return jsonify({"text": "\n".join(f"{x['missing']} {x['asked']}" for x in short),
+                                "source": f"{name} (still missing)"})
+            return jsonify({"text": deck.get("text") or "", "source": name})
         if js.get("wishlist"):
             items = wishlist.load_items()
             return jsonify({"text": "\n".join(f"{max(1, int(i.get('qty') or 1))} {i['name']}" for i in items),

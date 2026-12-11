@@ -5,6 +5,8 @@
   const money = v => "$" + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", M: "Multicolor", C: "Colorless" };
   let info = null, draft = null, saved = null, previewT, toastT;
+  let trades = [];     // open trades you give cards in: the wanted list can be filled from one
+  api("/api/bins/wanted/sources").then(js => { trades = js.trades || []; if (draft) renderWanted(false); }).catch(() => {});
   // The same page edits two things: the sorter's bins, or the logged-in account's own piles
   // for the cards it scans by hand (/api/piles, the same rules kept with its cards).
   let MODE = location.hash === "#piles" ? "piles" : "bins";
@@ -313,9 +315,16 @@
     if (full || (document.activeElement !== $("wText") && w.text === undefined)) $("wText").value = w.text ?? listText(w);
     $("wSource").textContent = w.source ? `From ${w.source}` : "";
     const decks = info.decks || [];
-    if ($("wDeck").options.length !== decks.length + 1)
-      $("wDeck").innerHTML = '<option value="">Fill from a deck…</option>' + decks.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("");
-    $("wDeck").hidden = !decks.length;
+    const sig = JSON.stringify([decks.map(d => d.id), trades.map(t => t.id)]);
+    if ($("wDeck").dataset.sig !== sig) {
+      $("wDeck").dataset.sig = sig;
+      const opts = (label, list) => list.length ? `<optgroup label="${label}">${list.join("")}</optgroup>` : "";
+      $("wDeck").innerHTML = '<option value="">Fill from a deck or trade…</option>'
+        + opts("A deck: only the cards it still needs", decks.map(d => `<option value="need:${esc(d.id)}">${esc(d.name)}</option>`))
+        + opts("A deck: every card in it", decks.map(d => `<option value="deck:${esc(d.id)}">${esc(d.name)}</option>`))
+        + opts("A trade: the cards you're giving", trades.map(t => `<option value="trade:${esc(t.id)}">${esc(t.with)} (${t.cards} card${t.cards === 1 ? "" : "s"})</option>`));
+    }
+    $("wDeck").hidden = !decks.length && !trades.length;
     $("wWish").hidden = !info.wishlist;
     const f = $("wFound");
     if (!sum.cards) { f.innerHTML = w.on ? "The list is empty: add some cards." : ""; return; }
@@ -343,8 +352,13 @@
     toast(`Filled from ${source}. Press Save to use it`);
   }
   $("wDeck").onchange = async () => {
-    const id = $("wDeck").value; if (!id) return;
-    try { const js = await api("/api/bins/wanted/list", { deck: id }); fill(js.text, js.source); }
+    const [kind, id] = $("wDeck").value.split(/:(.*)/s); if (!id) return;
+    const ask = kind === "trade" ? { trade: id } : { deck: id, missing: kind === "need" };
+    try {
+      const js = await api("/api/bins/wanted/list", ask);
+      if (!js.text.trim()) toast(kind === "need" ? `${js.source}: nothing is missing, you have every card` : "That list is empty");
+      else fill(js.text, js.source);
+    }
     catch (e) { toast(e.message); }
     $("wDeck").value = "";
   };

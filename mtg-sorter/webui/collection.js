@@ -191,12 +191,18 @@
   $("topStrip").onclick = e => { const t = e.target.closest(".tile"); if (t) openDetail(t.dataset.key); };
 
   // ---------- filters and sorting ----------
-  const FILTER_IDS = ["q", "fColor", "fRarity", "fSet", "fBin", "fTag", "fCond", "fLang", "fFoil", "fProxy", "fMin", "fMax"];
+  const FILTER_IDS = ["q", "fColor", "fRarity", "fSet", "fBin", "fTag", "fPlace", "fCond", "fLang", "fFoil", "fProxy", "fMin", "fMax"];
   function fillSelect(id, options, first) {
     const sel = $(id), keep = sel.value;
     sel.innerHTML = `<option value="">${first}</option>` + options.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join("");
     sel.value = options.some(([v]) => String(v) === keep) ? keep : "";
   }
+  // Which of your saved decks use each card (the Decks page's shared cards), by name.
+  let deckUse = {};
+  const nameKey = n => String(n || "").split(" // ")[0].split("/")[0].trim().toLowerCase();
+  if (!new URLSearchParams(location.search).get("member")) api("/api/decks/allocation").then(js => { deckUse = js.uses || {}; }).catch(() => {});
+  const NO_PLACE = "(none)";
+  const inPlace = (c, p) => p === NO_PLACE ? (c.loose || 0) > 0 : (c.places || []).some(w => w.place === p);
   function fillFilters() {
     const cards = data.cards;
     const colors = Object.keys(COLORS).filter(k => cards.some(c => c.color === k));
@@ -210,6 +216,13 @@
     fillSelect("fTag", tags.map(t => [t.tag, `${t.tag} (${t.cards})`]), tags.length ? "All tags" : "No tags yet");
     $("fTag").hidden = !tags.length && !$("fTag").value;
     $("tagList").innerHTML = tags.map(t => `<option value="${esc(t.tag)}">`).join("");
+    // Where cards are kept (the Places page): every place with cards in it, and "No place yet".
+    const kept = {}; let loose = 0;
+    for (const c of cards) { for (const w of c.places || []) kept[w.place] = (kept[w.place] || 0) + w.qty; loose += c.loose || 0; }
+    const placed = Object.entries(kept).sort((a, b) => a[0].localeCompare(b[0]));
+    fillSelect("fPlace", [...placed.map(([p, n]) => [p, `${p} (${n.toLocaleString()})`]), ...(placed.length && loose ? [[NO_PLACE, `No place yet (${loose.toLocaleString()})`]] : [])], "Any place");
+    $("fPlace").hidden = !placed.length && !$("fPlace").value;
+    $("placeList").innerHTML = [...new Set([...(data.places || []), ...placed.map(([p]) => p)])].map(p => `<option value="${esc(p)}">`).join("");
     const conds = data.condOrder.map(([k]) => k).filter(k => cards.some(c => c.condition === k));
     fillSelect("fCond", conds.map(k => [k, `${k} · ${data.conditions[k]}`]), "Any condition");
     $("fCond").hidden = conds.length < 2 && !$("fCond").value;
@@ -240,10 +253,10 @@
     const q = $("q").value.trim().toLowerCase(), f = id => $(id).value;
     const min = parseFloat(f("fMin")), max = parseFloat(f("fMax"));
     return data.cards.filter(c =>
-      (!q || `${c.name} ${c.set} ${c.set_name} #${c.number} ${c.number}`.toLowerCase().includes(q)) &&
+      (!q || `${c.name} ${c.set} ${c.set_name} #${c.number} ${c.number} ${(c.places || []).map(w => w.place).join(" ")}`.toLowerCase().includes(q)) &&
       (!f("fColor") || c.color === f("fColor")) && (!f("fRarity") || c.rarity === f("fRarity")) &&
       (!f("fSet") || c.set === f("fSet")) && (!f("fBin") || String(c.bin) === f("fBin")) &&
-      (!f("fTag") || (c.tags || []).includes(f("fTag"))) && (!f("fCond") || c.condition === f("fCond")) &&
+      (!f("fTag") || (c.tags || []).includes(f("fTag"))) && (!f("fPlace") || inPlace(c, f("fPlace"))) && (!f("fCond") || c.condition === f("fCond")) &&
       (!f("fLang") || c.language === f("fLang")) &&
       (!f("fFoil") || c.foil === (f("fFoil") === "foil")) &&
       (!f("fProxy") || !!c.proxy === (f("fProxy") === "proxy")) &&
@@ -257,7 +270,7 @@
 
   // The filters live in the address too, so Back, a refresh or a bookmark keeps them
   // (/collection?color=U&rarity=mythic&min=5).
-  const URL_KEYS = { q: "q", color: "fColor", rarity: "fRarity", set: "fSet", bin: "fBin", tag: "fTag", cond: "fCond", lang: "fLang", foil: "fFoil", proxy: "fProxy", min: "fMin", max: "fMax" };
+  const URL_KEYS = { q: "q", color: "fColor", rarity: "fRarity", set: "fSet", bin: "fBin", tag: "fTag", place: "fPlace", cond: "fCond", lang: "fLang", foil: "fFoil", proxy: "fProxy", min: "fMin", max: "fMax" };
   function syncUrl() {
     const ps = new URLSearchParams();
     if (MEMBER) ps.set("member", MEMBER);   // looking at another member's cards (members.js)
@@ -277,6 +290,7 @@
     if (f("fSet")) out.push(["fSet", label("fSet")]);
     if (f("fBin")) out.push(["fBin", label("fBin")]);
     if (f("fTag")) out.push(["fTag", "Tag: " + f("fTag")]);
+    if (f("fPlace")) out.push(["fPlace", f("fPlace") === NO_PLACE ? "No place yet" : "In " + f("fPlace")]);
     if (f("fCond")) out.push(["fCond", label("fCond")]);
     if (f("fLang")) out.push(["fLang", label("fLang")]);
     if (f("fFoil")) out.push(["fFoil", label("fFoil")]);
@@ -538,6 +552,8 @@
       ["Color", COLORS[c.color] ?? "Unknown"],
       ["Bin now", `${c.bin} · ${c.bin_label}`],
       c.sorted_into && c.sorted_into !== c.bin_label ? ["Sorted into", c.sorted_into] : null,
+      deckUse[nameKey(c.name)] ? ["In decks", deckUse[nameKey(c.name)].decks.map(d => d.qty > 1 ? `${d.name} ×${d.qty}` : d.name).join(", ") + ` (${deckUse[nameKey(c.name)].free} spare)`] : null,
+      (c.places || []).length ? ["Kept in", c.places.map(w => c.qty > 1 ? `${w.place} ×${w.qty}` : w.place).join(", ") + (c.loose ? `, ${c.loose} not put away` : "")] : null,
       c.scanned_price != null ? ["When scanned", money(c.scanned_price) + (c.change ? ` (${signed(c.change)} since)` : "")] : null,
       c.first ? ["First scanned", new Date(c.first).toLocaleString()] : null,
       c.last && c.last !== c.first ? ["Last scanned", new Date(c.last).toLocaleString()] : null,
@@ -602,7 +618,28 @@
     $("dGain").textContent = c.paid == null ? "Add it to see what it gained" : c.gain == null ? "" :
       `${signed(c.gain)}${c.paid_qty !== c.qty ? ` on ${c.paid_qty} of ${c.qty}` : c.qty > 1 ? ` on all ${c.qty}` : ""}`;
     $("dTags").innerHTML = (c.tags || []).map(t => `<button class="chip" data-untag="${esc(t)}" aria-label="Take off ${esc(t)}">${esc(t)}<svg><use href="#i-close"/></svg></button>`).join("");
+    $("dPlaces").innerHTML = (c.places || []).map(w => `<button class="chip" data-unplace aria-label="Take them out of ${esc(w.place)}">${esc(w.place)}${c.qty > 1 ? ` ×${w.qty}` : ""}<svg><use href="#i-close"/></svg></button>`).join("");
+    $("dPlaceInput").placeholder = (c.places || []).length ? "Move them all to…" : "A box, binder or deck";
   }
+  // Where the copies are kept. Typing a place puts every copy of this printing there.
+  const setPlace = () => {
+    const c = byKey(detailKey), p = $("dPlaceInput").value.replace(/,/g, " ").trim(); if (!c || !p) return;
+    $("dPlaceInput").value = "";
+    details([c.key], { location: p }, `Kept in ${p}`);
+  };
+  $("dPlaceInput").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); setPlace(); } };
+  $("dPlaceInput").onchange = () => { if ($("dPlaceInput").value && [...$("placeList").options].some(o => o.value === $("dPlaceInput").value)) setPlace(); };
+  $("dPlaces").onclick = e => {
+    const c = byKey(detailKey); if (!e.target.closest("[data-unplace]") || !c) return;
+    details([c.key], { location: "" }, "Not put away any more");
+  };
+  $("bPlaceSet").onclick = () => {
+    const p = $("bPlaceInput").value.replace(/,/g, " ").trim(); if (!p) return $("bPlaceInput").focus();
+    $("bPlaceInput").value = "";
+    bulk({ location: p }, `Put ${picked.size.toLocaleString()} in ${p}`);
+  };
+  $("bPlaceInput").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("bPlaceSet").click(); } };
+  $("bPlaceClear").onclick = () => bulk({ location: "" }, "No place for those now");
   async function details(keys, change, message) {
     try {
       setData(await api("/api/collection/details", { keys, ...change }));
@@ -868,7 +905,7 @@
     if (sort && [...$("sort").options].some(o => o.value === sort)) { prefs.sort = sort; $("sort").value = sort; }
     // Home links here with one filter set (/collection?color=U, ?bin=3); applied once the lists are filled.
     var linked = { fColor: ps.get("color"), fBin: ps.get("bin"), fRarity: ps.get("rarity"), fSet: ps.get("set"), fFoil: ps.get("foil"),
-      fTag: ps.get("tag"), fCond: ps.get("cond"), fLang: ps.get("lang"), fProxy: ps.get("proxy") }; }
+      fTag: ps.get("tag"), fPlace: ps.get("place"), fCond: ps.get("cond"), fLang: ps.get("lang"), fProxy: ps.get("proxy") }; }
   // The search palette's "Export the collection" and "Add a card" land here as #export / #add.
   load().then(() => {
     let changed = false;

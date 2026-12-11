@@ -359,3 +359,29 @@ body.modal-open { overflow: hidden; }
   .idea-acts .sub { width: 100%; }
   .idea-acts .btn { flex: 1 1 auto; }
 }
+
+/* Cards your decks share, and what's still to buy for real (alloc.js). */
+.alloc { padding: var(--pad); }
+.alloc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.alloc-tile { border: 1px solid var(--line); border-radius: 14px; background: var(--raised); padding: 10px 12px; display: grid; gap: 2px; }
+.alloc-tile b { font-size: 1.35rem; line-height: 1.15; }
+.alloc-tile span { color: var(--muted); font-size: .82rem; }
+.alloc-tile.bad b { color: var(--bad, #f87171); }
+.alloc-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.alloc-card { border: 1px solid var(--line); border-radius: 14px; background: var(--raised); padding: 10px 12px; display: grid; gap: 7px; min-width: 0; }
+.alloc-card.short { border-color: color-mix(in oklab, var(--bad, #f87171) 55%, transparent); }
+.alloc-top { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; min-width: 0; }
+.alloc-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alloc-top .has { flex: none; font-size: .82rem; font-weight: 700; color: var(--muted); }
+.alloc-card.short .has { color: var(--bad, #f87171); }
+.alloc-card.ok .has { color: var(--good); }
+.alloc-pips { display: flex; gap: 4px; }
+.alloc-pips i { width: 16px; height: 22px; border-radius: 3px; border: 1.5px solid var(--line-strong); display: block; }
+.alloc-pips i.real { background: var(--accent); border-color: var(--accent); }
+.alloc-pips i.prox { background: repeating-linear-gradient(45deg, var(--accent) 0 3px, transparent 3px 6px); border-color: var(--accent); }
+.alloc-decks { display: flex; flex-wrap: wrap; gap: 5px; }
+.alloc-decks span { padding: 2px 9px; border-radius: 999px; font-size: .8rem; background: var(--hover); white-space: nowrap; }
+.alloc-card .sub { font-size: .8rem; }
+.alloc-none { color: var(--muted); padding: 10px 2px; grid-column: 1 / -1; }
+.alloc-foot { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.alloc-foot:empty { display: none; }
