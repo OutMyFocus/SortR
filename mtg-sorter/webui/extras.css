@@ -97,3 +97,5 @@
   .session-sum .topcard { grid-column: 1 / -1; }
   .session-sum .topcard:empty { display: none; }
 }
+.about .about-tip { font-size: .8rem; opacity: .85; }
+.about .about-tip a { color: inherit; }

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="SortR's Home page: collection value, best cards, machine status and stats" width="900">
+  <img src="docs/screenshots/tour.gif" alt="A tour of SortR: the Home page, the Collection page and the Bins rule builder" width="900">
 </p>
 
 ## What it does
@@ -109,6 +109,24 @@ published.
 | [`mtg-sorter/deploy/`](mtg-sorter/deploy/) | Raspberry Pi setup, services, Unraid template, Kindle plugin |
 | [`sortr-panel/`](sortr-panel/) | The React Native control panel for a tablet next to the machine |
 
+## Try it
+
+You don't need the machine to use SortR. A webcam or a phone is enough to scan cards, price
+them and manage your collection. The sorting machine is optional.
+
+**With Docker** (a home server, a NAS, a Raspberry Pi, or your own computer):
+
+```bash
+docker run -d --name sortr --restart unless-stopped -p 5000:5000 \
+  -v "$PWD/sortr-data":/data ghcr.io/outmyfocus/mtg-sorter:latest
+```
+
+Then open http://localhost:5000. The first time, open **Maintenance** and press
+**Download every card** so it can recognize every printing (30 to 60 minutes; scanning works
+while it runs). Unraid users: [step-by-step setup](mtg-sorter/deploy/UNRAID.md).
+
+**From source**, if you want to change the code: see the quick start below.
+
 ## Quick start
 
 You need Python 3.11 or newer.
@@ -151,6 +169,19 @@ How the project was built, week by week, with pictures: [DEVLOG.md](mtg-sorter/D
 - Full sort runs on the Mault sorter with the tilt-flap modules
 - More bins with a third sorting module
 - Better recognition of foils under glare and of non-English cards
+
+## Feedback and support
+
+SortR gets better from what people tell me, so please do:
+
+- [Report a problem](https://github.com/OutMyFocus/SortR/issues/new?template=bug.yml) or
+  [suggest an idea](https://github.com/OutMyFocus/SortR/issues/new?template=idea.yml).
+  In the app, **Settings > About SortR** has the same buttons.
+- Questions, or pictures of your own build: [Discussions](https://github.com/OutMyFocus/SortR/discussions).
+- Want to help with code? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+SortR is free and stays free. If it saves you time, you can
+[leave a tip](https://www.paypal.com/paypalme/nicolastsibanoulis), any amount. A star on the repo helps too.
 
 ## Licence and credits
 
