@@ -115,7 +115,10 @@ def web():
 
 @pytest.fixture
 def news(web):
-    return News(online=True, fetch_text=web.text, fetch_json=web.json)
+    # A clock stopped two days after the test ban announcement (2026-11-10): the banner only
+    # shows announcements from the last 3 weeks, so the real clock failed this from 2026-12-01.
+    when = datetime(2026, 11, 12, 12, tzinfo=timezone.utc).timestamp()
+    return News(online=True, fetch_text=web.text, fetch_json=web.json, clock=lambda: when)
 
 
 @pytest.fixture

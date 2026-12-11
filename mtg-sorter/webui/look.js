@@ -1,5 +1,6 @@
 // Applies the look picked in the scanner's Customize panel (theme, accent, bin colors,
-// font, corners, spacing) to the other pages. Saved in this browser only, by app.js.
+// font, corners, spacing) to the other pages. Saved by app.js, and it follows your account
+// to every device (prefs.js).
 (() => {
   const FONTS = {
     sans: '"Inter Var", "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif',
@@ -12,6 +13,7 @@
     const L = .2126 * r + .7152 * g + .0722 * b;   // whichever ink reads better on it (WCAG contrast)
     return 1.05 / (L + .05) >= (L + .05) / (.0069 + .05) ? "#ffffff" : "#121417";
   }
+  function applyLook() {
   let look = {};
   try { look = JSON.parse(localStorage.getItem("mtg-scanner-look") || "{}") || {}; } catch (e) {}
   // SortR (look version 2) has a new default accent and corners. A look saved before that with
@@ -30,5 +32,9 @@
   if (FONTS[look.font]) css.setProperty("--font", FONTS[look.font]);
   if (look.radius != null) css.setProperty("--radius", look.radius + "px");
   if (look.size) css.fontSize = look.size + "px";
-  for (const k of ["glow", "motion", "keys"]) if (look[k] === false) root.classList.add("no-" + k);
+  for (const k of ["glow", "motion", "keys"]) root.classList.toggle("no-" + k, look[k] === false);
+  }
+  applyLook();
+  // Changed on another device while this page sat open (prefs.js): show it straight away.
+  addEventListener("sortr-prefs", e => { if (e.detail && "mtg-scanner-look" in e.detail) applyLook(); });
 })();

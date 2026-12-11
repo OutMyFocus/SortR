@@ -26,6 +26,7 @@ import zipfile
 import zlib
 import logging
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 from . import config
@@ -48,6 +49,10 @@ IN_DOCKER = bool(os.environ.get("MTG_IN_DOCKER")) or Path("/.dockerenv").exists(
 # The app can't use sudo from inside the container, so it asks the Pi for root jobs by
 # dropping a file in data/host/ that deploy/mtg-sorter-host picks up. See deploy/PI_DOCKER.md.
 HOST_BRIDGE = IN_DOCKER and bool(os.environ.get("MTG_HOST_BRIDGE"))
+# Which copy of the app this is: the Docker image's commit, else when it started. Every answer
+# carries it (speed.py), so an open page notices an update and loads the new version itself.
+APP_VERSION = os.environ.get("MTG_VERSION", "")[:7] or f"run-{int(time.time())}"
+SELF_UPDATE_QUIET = 30 * 60   # the server's updater reports every 5 minutes; silent this long, it's off
 
 
 def host_dir() -> Path:
@@ -264,6 +269,36 @@ def update_status() -> dict | None:
 _autoupdate = {"at": -1e9, "on": None}
 
 
+def server_updates_itself(st: dict | None = None) -> bool:
+    """True on the server (Docker) while deploy/unraid/auto-update.sh keeps reporting: the
+    container is then updated by the server itself, and nobody has to press Update."""
+    st = update_status() if st is None else st
+    if not (IN_DOCKER and not HOST_BRIDGE and st and st.get("by") == "unraid"):
+        return False
+    try:
+        age = time.time() - datetime.fromisoformat(st.get("time", "")).timestamp()
+    except (TypeError, ValueError):
+        return False
+    return -3600 < age < SELF_UPDATE_QUIET
+
+
+_held = [0.0]
+
+
+def hold_updates():
+    """Somebody is in the middle of something a restart would interrupt (scanning with a
+    phone, a price check): say so, and the server's updater waits with a new version. The
+    mark is a file it looks at, good for 3 minutes, so it's touched again while it lasts."""
+    now = time.monotonic()
+    if now - _held[0] < 30:
+        return
+    _held[0] = now
+    try:
+        (config.DATA_DIR / "update_hold").touch()
+    except OSError:
+        pass
+
+
 def auto_updates_on() -> bool | None:
     if HOST_BRIDGE:   # asked of the Pi at most once a minute (every page's header checks)
         if time.monotonic() - _autoupdate["at"] > 60:
@@ -333,7 +368,8 @@ def memory_check() -> dict:
     m = memory()
     if not m:
         return check("memory", "Memory", "off", "Only measured on the Pi.")
-    text = f"{m['free_mb']} MB free of {m['total_mb']} MB"
+    mb = lambda n: f"{n / 1024:.1f} GB" if n >= 1024 else f"{n} MB"
+    text = f"{mb(m['free_mb'])} free of {mb(m['total_mb'])}"
     if m["free_mb"] < 200:
         return check("memory", "Memory", "warn", text + ": low.", "Restart the app, or reboot the Pi.", "restart")
     return check("memory", "Memory", "ok", text)
@@ -477,8 +513,16 @@ def updates_check() -> dict:
                      "The Pi checks for a new one every 5 minutes.", None, "update")
     if IN_DOCKER:
         built = f" Version {v['commit']}." if v.get("commit") else ""
+        if server_updates_itself(st):
+            if st.get("result") == "failed":
+                return check("updates", "Updates", "warn", st.get("message", "The last update didn't work."),
+                             "The server tries again every 5 minutes. If it keeps failing, press Update next "
+                             "to mtg-sorter on Unraid's Docker tab.")
+            return check("updates", "Updates", "ok", (st.get("message") or "Up to date.")
+                         + " The server checks for a new version every 5 minutes and installs it by itself.")
         return check("updates", "Updates", "off", "Running in Docker: updates arrive as a new image." + built,
-                     "On Unraid's Docker tab, press Check for updates, then Update next to mtg-sorter.")
+                     "On Unraid's Docker tab, press Check for updates, then Update next to mtg-sorter. "
+                     "The server can do that by itself: see Updates in deploy/UNRAID.md.")
     if not v.get("available"):
         return check("updates", "Updates", "off", "Not a git copy, so it can't update itself.")
     if not ON_PI:
@@ -538,6 +582,8 @@ def summary(scanner, machine) -> dict:
         "uptime_s": up,
         "version": version(),
         "update": update_status(),
+        "self_updating": server_updates_itself(),
+        "app_version": APP_VERSION,
         "auto_updates": auto_updates_on(),
         "helper": admin_installed(),
         "service": as_service(),

@@ -42,6 +42,7 @@ jobs:
         run: |
           sed -i 's/^opencv-python>/opencv-python-headless>/' requirements.txt
           pip install -r requirements.txt
+          pip install lupa   # runs the Kindle app's Lua in the tests
 
       - name: Run the tests
         env:

@@ -88,6 +88,7 @@ PROJECTS = {
         ("4 Blank showcase cards (WHITE, optional)", ["bins_label"] * 3),
         ("5 Organizer 2x2 (brim)", ["bins_organizer_2x2"]),
         ("6 Organizer 1x2 (brim)", ["bins_organizer_1x2"]),
+    ],
     "MTG_Sorter_Scan_Bed_v3.3mf": [
         ("1 Scan bed v3 plate (WHITE)", ["bed_chute_bed_plate3"]),
         ("2 Solid hopper weight (any colour, 100% infill)", ["feeder_weight_solid"]),

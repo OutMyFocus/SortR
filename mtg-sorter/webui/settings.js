@@ -6,12 +6,23 @@
   // ---------- prices and card data (the weekly jobs) ----------
   let pollT;
   const when = iso => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  function ago(iso) {
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (isNaN(s)) return iso;
+    if (s < 90) return "a minute ago";
+    if (s < 3600) return Math.round(s / 60) + " minutes ago";
+    if (s < 36 * 3600) return Math.round(s / 3600) === 1 ? "an hour ago" : Math.round(s / 3600) + " hours ago";
+    return Math.round(s / 86400) + " days ago";
+  }
   async function loadVault() {
     clearTimeout(pollT);
     let st; try { st = await api("/api/vault"); } catch (e) { $("vPrices").textContent = e.message; return; }
     const p = st.prices, c = st.carddb;
     $("vPrices").textContent = p.cards ? `${p.cards.toLocaleString()} cards and ${p.printings} exact printings, ${p.checked ? "checked " + when(p.checked) : "from Commander Vault, " + p.date}` : "Not checked yet";
     $("vCards").textContent = c.cards ? `${c.cards.toLocaleString()} cards, updated ${when(c.built)}` : "Not downloaded yet";
+    $("vAuto").innerHTML = (st.auto || []).map(a => `<li class="${esc(a.state)}"><i class="dot"></i><span><b>${esc(a.label)}</b>
+      <small>${esc(a.every)}${a.last ? " · last " + esc(ago(a.last)) : a.state === "late" ? " · not yet" : ""}${a.note ? " · " + esc(a.note) : ""}</small></span></li>`).join("");
     $("vJob").textContent = st.job ? st.message : st.error || (st.offline ? "The app was started with --offline, so it can't reach the stores or Scryfall." : "");
     $("vRunPrices").disabled = $("vRunCards").disabled = !!st.job || st.offline;
     if (st.job) pollT = setTimeout(loadVault, 3000);

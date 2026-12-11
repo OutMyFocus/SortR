@@ -5,39 +5,57 @@ from . import config, sort_rules
 from .database import Card
 from .vault_prices import VaultPrices
 
-# Which Scryfall price to use, best first. If a card was never printed in the finish you
-# picked (a foil-only promo scanned with Foil off, or an etched foil), the next one is used
-# instead of leaving the card without a price.
-_FINISH_ORDER = {
-    False: [("usd", ""), ("usd_foil", "foil price"), ("usd_etched", "etched price")],
-    True: [("usd_foil", ""), ("usd_etched", "etched price"), ("usd", "non-foil price")],
-}
+# Which Scryfall price is this copy's: the price of its own finish only. A non-foil copy is
+# never priced as a foil or the other way round. The one exception is a printing that was
+# never made in the finish you picked (Scryfall's "finishes" say so): a foil-only promo
+# scanned with Foil off, or an etched-only card marked Foil, gets the price of the finish
+# that printing really comes in.
+_OWN = {False: "usd", True: "usd_foil"}
+_MADE_AS = [("nonfoil", "usd", "non-foil price"), ("foil", "usd_foil", "foil price"),
+            ("etched", "usd_etched", "etched price")]
 
 
-def _pick_usd(prices: dict, foil: bool) -> tuple[float | None, str]:
-    for key, note in _FINISH_ORDER[foil]:
-        try:
-            if prices.get(key):
-                return float(prices[key]), note
-        except (TypeError, ValueError):
-            continue
+def _usd(prices: dict, key: str) -> float | None:
+    try:
+        value = prices.get(key)
+        return float(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _pick_usd(prices: dict, foil: bool, finishes: list | None = None) -> tuple[float | None, str]:
+    """(USD price of this finish, note). Another finish's price only when `finishes` shows
+    the printing was never made in this one."""
+    if (usd := _usd(prices, _OWN[foil])) is not None:
+        return usd, ""
+    if foil and (not finishes or "foil" not in finishes) and (usd := _usd(prices, "usd_etched")) is not None:
+        return usd, "etched price"   # an etched foil is the foil of its printing
+    want = "foil" if foil else "nonfoil"
+    if finishes and want not in finishes and not (foil and "etched" in finishes):
+        for finish, key, note in _MADE_AS:
+            if finish in finishes and (usd := _usd(prices, key)) is not None:
+                return usd, f"{note}, the only finish this printing comes in"
     return None, ""
 
 
 def card_price(card: Card, foil: bool, vault: VaultPrices | None = None, live=None) -> tuple[float | None, str]:
     """Return (price in CAD, where it came from). Price is None if nobody has one.
 
-    Order: Commander Vault's Canadian price, then today's Scryfall price (if live lookups
-    are on and the card has been fetched), then the Scryfall price saved in the database.
+    Order: the Canadian store price of this exact printing (set, collector number and
+    finish), then today's Scryfall price of this printing (if live lookups are on and the
+    card has been fetched), then the Scryfall price saved in the database. Every one of
+    them is for this printing only: a price of another printing of the same card is never
+    used.
     """
     if vault and (found := vault.price(card, foil)):
         return found
     usd, note, source = None, "", ""
+    finishes = live.finishes(card.id) if live and hasattr(live, "finishes") else None
     if live and (prices := live.prices(card.id)):
-        usd, note = _pick_usd(prices, foil)
+        usd, note = _pick_usd(prices, foil, finishes)
         source = "Scryfall today"
     if usd is None:
-        usd, note = _pick_usd({"usd": card.price_usd, "usd_foil": card.price_usd_foil}, foil)
+        usd, note = _pick_usd({"usd": card.price_usd, "usd_foil": card.price_usd_foil}, foil, finishes)
         source = "Scryfall"
     if usd is None:
         return None, ""

@@ -4,7 +4,7 @@
 # touches your collection, card database or training (mtg-sorter/data/).
 #
 #   On a freshly flashed Pi (user nic, connected to Wi-Fi):
-#     curl -fsSL https://raw.githubusercontent.com/OutMyFocus/HomeLab/main/mtg-sorter/deploy/setup.sh | bash
+#     curl -fsSL https://raw.githubusercontent.com/OutMyFocus/SortR/main/mtg-sorter/deploy/setup.sh | bash
 #   On a Pi that already has it:
 #     mtg repair        (or: bash ~/HomeLab/mtg-sorter/deploy/setup.sh)
 #
@@ -22,7 +22,7 @@ USER_NAME=nic
 HOME_DIR=/home/$USER_NAME
 REPO=$HOME_DIR/HomeLab
 APP=$REPO/mtg-sorter
-REPO_URL=https://github.com/OutMyFocus/HomeLab.git
+REPO_URL=https://github.com/OutMyFocus/SortR.git
 CONFIG=/boot/firmware/config.txt
 reboot_needed=0
 

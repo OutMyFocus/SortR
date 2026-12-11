@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from mtgscanner import config
+from mtgscanner import config, exact
 from mtgscanner.collection import add_card
 from mtgscanner.database import Card, Matcher, connect
 from mtgscanner.sorting import card_price, choose_bin
@@ -104,18 +104,23 @@ VAULT = VaultPrices({
         "Card 0": {"f2f": [12.99, 1, 20.0], "401": [11.0, 1, None]},
         "Card 1": {"401": [0.35, 1, None], "hob": [0.25, 0, 0.5]},
     },
-    "printings": {"Card 1|TST|1|0": [3.49, 1, "Hobbiesville"]},
+    "printings": {"Card 1|TST|1|0": [3.49, 1, "Hobbiesville"], "Card 0|TST|0|0": [12.99, 1, "Face to Face Games"]},
+    "rules": exact.RULES,
 })
 
 
 def test_vault_exact_printing_wins(db):
-    assert card_price(db.get_card("id1"), False, VAULT) == (3.49, "Hobbiesville")
+    assert card_price(db.get_card("id1"), False, VAULT) == (3.49, "Hobbiesville, this printing")
 
 
-def test_vault_face_to_face_then_cheapest_store(db):
-    assert card_price(db.get_card("id0"), False, VAULT) == (12.99, "Face to Face Games")
-    assert card_price(db.get_card("id0"), True, VAULT) == (20.0, "Face to Face Games")
-    assert card_price(db.get_card("id1"), True, VAULT) == (0.5, "Hobbiesville")
+def test_vault_never_uses_another_printings_price(db):
+    # Card 0's foil and Card 1's foil have store prices for the card name only (any
+    # printing): those aren't used, the printing's own Scryfall price is.
+    for card_id in ("id0", "id1"):
+        card = db.get_card(card_id)
+        price, source = card_price(card, True, VAULT)
+        assert "Scryfall" in source or price is None, (card_id, price, source)
+        assert price not in (20.0, 0.5)
 
 
 def test_falls_back_to_scryfall_usd_in_cad(db):
