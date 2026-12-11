@@ -21,6 +21,7 @@ GET_NEEDS = [
     ("/maintenance", "admin"), ("/api/system/", "admin"), ("/api/system", "admin"),
     ("/api/accounts", "admin"), ("/api/pi_sync", "admin"),
     ("/machine", "machine"), ("/api/machine", "machine"), ("/lights", "machine"), ("/api/lights", "machine"),
+    ("/shuffler", "machine"), ("/api/shuffler", "machine"),
     ("/api/training", "machine"), ("/captures/", "machine"),
 ]
 # Pressing these needs a permission. Ones that only look (export, check, preview) need none.
@@ -33,6 +34,8 @@ POST_NEEDS = {
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
              "/api/decks/save", "/api/decks/delete",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
+             "/api/history/delete", "/api/vault/import", "/api/offers/"],
+    "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/shuffler/", "/api/bins", "/api/train", "/api/forget", "/api/label"],
              "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/"],
     "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
     "admin": ["/api/system/", "/api/accounts", "/api/vault/run", "/api/lock/"],
