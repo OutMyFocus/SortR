@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from flask import jsonify, make_response, redirect, request, send_from_directory
 
-from . import accounts, config, security, system
+from . import accounts, config, demo, security, system
 from .remote_machine import server_allowed
 
 OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
@@ -21,6 +21,7 @@ GET_NEEDS = [
     ("/maintenance", "admin"), ("/api/system/", "admin"), ("/api/system", "admin"),
     ("/api/accounts", "admin"), ("/api/pi_sync", "admin"),
     ("/machine", "machine"), ("/api/machine", "machine"), ("/lights", "machine"), ("/api/lights", "machine"),
+    ("/shuffler", "machine"), ("/api/shuffler", "machine"),
     ("/api/training", "machine"), ("/captures/", "machine"),
 ]
 # Pressing these needs a permission. Ones that only look (export, check, preview) need none.
@@ -33,6 +34,8 @@ POST_NEEDS = {
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
              "/api/decks/save", "/api/decks/delete",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
+             "/api/history/delete", "/api/vault/import", "/api/offers/"],
+    "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/shuffler/", "/api/bins", "/api/train", "/api/forget", "/api/label"],
              "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/"],
     "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
     "admin": ["/api/system/", "/api/accounts", "/api/vault/run", "/api/lock/"],
@@ -175,7 +178,7 @@ def install(app, web_dir):
         username = accounts.current()
         return jsonify({"accounts": accounts.enabled(), "me": me_info(username),
                         "perms": {p: accounts.can(p) for p in accounts.PERMS} if (username or not accounts.enabled()) else {},
-                        "local": security.is_local()})
+                        "local": security.is_local(), "demo": demo.ON})
 
     @app.get("/api/collection/members")
     def collection_members():

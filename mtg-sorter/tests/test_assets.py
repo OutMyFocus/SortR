@@ -24,3 +24,27 @@ def test_pages_link_versioned_scripts(db, tmp_path, monkeypatch):  # noqa: F811
     assert v == hashlib.sha256((WEB / "accounts.js").read_bytes()).hexdigest()[:10]
     # The scripts themselves still load with the version on.
     assert client.get(f"/static/accounts.js?v={v}").status_code == 200
+
+
+def test_settings_has_quiet_feedback_and_tip_links(db, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "COLLECTION_CSV", tmp_path / "collection.csv")
+    client = create_app(Scanner(db, None, source=None)).test_client()
+    html = client.get("/settings").get_data(as_text=True)
+    about = html[html.index('id="aboutPanel"'):]
+    assert "issues/new?template=bug.yml" in about and "issues/new?template=idea.yml" in about
+    assert "paypal" in about and "optional" in about
+    # Only on Settings, never on the everyday pages.
+    for page in ("/", "/collection"):
+        assert "paypal" not in client.get(page).get_data(as_text=True).lower()
+    v = re.search(r"/static/about\.js\?v=(\w+)", html).group(1)
+    js = client.get(f"/static/about.js?v={v}").get_data(as_text=True)
+    assert "X-SortR-Version" in js and "&version=" in js
+
+
+def test_issue_templates_exist():
+    from pathlib import Path
+    gh = Path(__file__).resolve().parents[2] / ".github"
+    for name in ("bug.yml", "idea.yml", "config.yml"):
+        assert (gh / "ISSUE_TEMPLATE" / name).is_file()
+    assert "paypal" in (gh / "FUNDING.yml").read_text()

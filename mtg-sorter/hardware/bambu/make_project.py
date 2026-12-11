@@ -246,7 +246,7 @@ def main(PLATES=PLATES, OUT=OUT):
              ' <metadata name="Application">%s</metadata>\n'
              ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
              ' <metadata name="Title">MTG Sorter enclosure</metadata>\n'
-             ' <metadata name="Designer">OutMyFocus/HomeLab mtg-sorter</metadata>\n'
+             ' <metadata name="Designer">OutMyFocus/SortR mtg-sorter</metadata>\n'
              ' <resources>\n%s </resources>\n <build>\n%s </build>\n</model>\n') % (APP, "".join(resources), "".join(build))
     model_cfg = ('<?xml version="1.0" encoding="UTF-8"?>\n<config>\n%s%s  <assemble>\n%s  </assemble>\n</config>\n'
                  % ("".join(objects_cfg), "".join(plates_cfg), "".join(assemble)))

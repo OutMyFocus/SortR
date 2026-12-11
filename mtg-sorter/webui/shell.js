@@ -24,6 +24,7 @@
     play: '<rect x="4" y="4" width="16" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/><circle cx="15" cy="15" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>',
     health: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
     lights: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    shuffler: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3.5v6.3M20.5 12h-6.3M12 20.5v-6.3M3.5 12h6.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     maintenance: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
     settings: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     sets: '<rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 16.5h7M16.5 13v7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
@@ -61,11 +62,14 @@
     { key: "health", href: "/machine/health", label: "Machine health", desc: "Everything the sorter reports, live" },
     { key: "bins", href: "/bins", label: "Bins", desc: "What goes in each bin" },
     { key: "lights", href: "/lights", label: "Lights", desc: "Color of the light strip" },
+    { key: "shuffler", href: "/shuffler", label: "Shuffler", desc: "Shuffle a deck of sleeved cards" },
     { key: "settings", href: "/settings", label: "Settings", desc: "Accounts, alerts, PIN lock and the look" },
     { key: "maintenance", href: "/maintenance", label: "Maintenance", desc: "Health, updates, backups" },
   ];
   const LINKS = ["home", "scan", "collection", "decks", "cards", "offers", "play", "settings"];
   const GROUPS = [
+    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "history", "news"] },
+    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "calibrate", "health", "bins", "lights", "shuffler", "maintenance"] },
     { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "places", "review", "history", "news"] },
     { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "passes", "calibrate", "health", "bins", "lights", "maintenance"] },
   ];
@@ -535,8 +539,21 @@
   if (here !== "/lock") setInterval(() => { if (!document.hidden && !newVersion) fetch("/api/me").catch(() => {}); }, 10 * 60000);
 
   // ---------- who's logged in ----------
-  const NEEDS = { machine: "machine", calibrate: "machine", health: "machine", lights: "machine", maintenance: "admin" };
+  const NEEDS = { machine: "machine", calibrate: "machine", health: "machine", lights: "machine", shuffler: "machine", maintenance: "admin" };
   fetch("/api/me").then(r => r.ok ? r.json() : null).then(s => {
+    if (s && s.demo) {   // the public demo (demo.py): no machine or server pages, and a bar saying so
+      blocked = new Set([...Object.keys(NEEDS), "passes"]);
+      document.documentElement.classList.add("demo");
+      hideBlocked();
+      healthCard.hidden = true;
+      window.MTGMe = s;
+      const bar = document.createElement("div");
+      bar.className = "demo-bar";
+      bar.innerHTML = 'Demo with sample cards: look around, changes are off. ' +
+        '<a href="https://github.com/OutMyFocus/SortR#try-it" target="_blank" rel="noopener">Get SortR free</a>';
+      document.body.prepend(bar);
+      return;
+    }
     if (!s || !s.accounts) return;
     blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => !s.perms[perm]).map(([key]) => key));
     if (!s.perms.machine) {

@@ -330,6 +330,12 @@ python scan.py --image card1.jpg card2.jpg --save
   own a copy for each, and what is still to buy for real (missing, or a proxy stands in).
 - **Wanted cards** (Bins page) can be filled from what a deck is still missing, or from the
   cards you give in an open trade.
+- **Trades that would work** (Trades page): for each member, their spare cards you are after
+  and your spare cards they are after. Spare means in the trade binder, or copies past what
+  their own decks use. One button fills in the trade; nothing is sent until you press Send.
+- **Import from other apps** (Collection, Sources and imports): pick the file ManaBox,
+  Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or Helvault exported
+  and SortR works out which one it is, or paste a list like `4 Lightning Bolt`.
 
 ## Accounts: everyone has their own cards
 

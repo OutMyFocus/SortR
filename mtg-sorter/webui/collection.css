@@ -351,3 +351,6 @@ html.viewing .member-bar { border-color: var(--accent, currentColor); }
   .member-pick { flex: 1 1 100%; }
   .member-pick select { flex: 1 1 auto; min-width: 0; }
 }
+.paste-box { margin: 8px 0; }
+.paste-box summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+.paste-box textarea { width: 100%; margin-top: 8px; font-family: ui-monospace, monospace; font-size: .86rem; resize: vertical; }

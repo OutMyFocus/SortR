@@ -166,11 +166,14 @@
     <section class="panel vault sources-panel" style="padding: var(--pad)">
       <div class="panel-head"><h3>Sources and imports</h3><span class="sub">Where your cards came from. Removing a source deletes its cards.</span></div>
       <div class="toolbar">
-        <input type="file" id="mbFile" accept=".csv,text/csv" aria-label="ManaBox CSV file">
+        <input type="file" id="mbFile" accept=".csv,.txt,text/csv,text/plain" aria-label="A file exported from another app">
         <input class="field grow" id="mbName" placeholder="Name this source, like New pulls" aria-label="Source name">
-        <button class="btn primary" id="mbImport" disabled>Import a ManaBox CSV</button>
+        <button class="btn primary" id="mbImport" disabled>Import</button>
       </div>
-      <p class="sub" id="mbPreview">In ManaBox: Collection, Export, CSV. Each import becomes its own source here. Everything from Commander Vault comes in from Settings.</p>
+      <details class="paste-box"><summary>Or paste a list of cards</summary>
+        <textarea class="field" id="mbPaste" rows="5" spellcheck="false" placeholder="4 Lightning Bolt&#10;1 Sol Ring (C21) 263&#10;2 Counterspell [MH2] *F*" aria-label="A list of cards, one per line"></textarea>
+      </details>
+      <p class="sub" id="mbPreview">Pick the file another app exported: ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or Helvault. SortR works out which one it is. Each import becomes its own source here. Everything from Commander Vault comes in from Settings.</p>
       <div id="sourceList"></div>
     </section>
     <p class="hint center">Everything here is <code>data/collection.csv</code>, the file ManaBox and Moxfield also read. Shortcuts: <kbd>/</kbd> search, <kbd>G</kbd>/<kbd>L</kbd>/<kbd>B</kbd> pictures, list or binder, <kbd>S</kbd> select, <kbd>N</kbd> add a card, <kbd>E</kbd> export, <kbd>←</kbd>/<kbd>→</kbd> turn the page or go to the next card.</p>

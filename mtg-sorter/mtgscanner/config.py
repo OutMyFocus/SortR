@@ -349,6 +349,12 @@ MAULT_ARRIVAL_CLEAR = 0.3     # gate 1 clear this long, then a card in it = a ne
 MAULT_ARRIVAL_POLL = 0.03     # how often gate 1 is read for that
 MAULT_GATE_TIMEOUT = 3.0      # wait this long at most for a card to reach its module's gate
 MAULT_FEED_MAX_SECONDS = 3.0  # "Feed to the gate" turns the feeder this long at most, waiting for gate 1 to see a card
+# The card shuffler (hardware/shuffler/SHUFFLER.md), wired to the same Pi: the wheel's 28BYJ-48 through a
+# ULN2003 board (IN1-IN4), and its two TCRT5000 sensors (on 3.3 V). Its servos are channels 8 and 9
+# of the servo board, set on the Shuffler page.
+SHUFFLER_STEP_PINS = (18, 23, 24, 25)
+SHUFFLER_HOME_PIN = 4
+SHUFFLER_HOPPER_PIN = 19
 # Mault's own app sets its servos in percent: PCA9685 ticks 120 (0 %) to 490 (100 %) at 50 Hz
 # (one tick is 1e6 / 50 / 4096 = 4.88 us). The Calibrate page shows each angle in that percent
 # too, so the numbers in Mault's build video can be matched.
@@ -382,6 +388,12 @@ BIN_FULL_ACTIVE_LOW = True     # a TCRT5000's DO goes low (its second LED lights
 BIN_FULL_SAMPLES = 5
 BIN_FULL_SAMPLE_GAP = 0.05
 BIN_SEATED_ACTIVE_LOW = True   # an A3144 pulls low with a magnet over it
+# A sort run checks the fitted bin sensors before every card and stops, with nothing on the
+# bed, when a bin is full or out. A bin only counts as full (or out) when this many readings
+# this many seconds apart agree, so a card still falling past the sensor doesn't stop it.
+SORT_STOP_WHEN_BIN_FULL = True
+BIN_CONFIRM_READS = 3
+BIN_CONFIRM_GAP = 0.1
 # Saved servo angles outside this range warn on the Machine and Machine health pages: a servo
 # pushed to its own stop at 0 or 180 strains and wears out (a level 1 pusher did, 2026-11-24).
 SERVO_SAFE_RANGE = (10, 170)

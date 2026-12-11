@@ -6,6 +6,8 @@
 machine), out of service since its tilting bed broke on 2026-11-09. It's kept for reference
 and for the parts Mk2 reuses (the feeder v4 and the scan bed ideas).
 
+Shuffling decks? The [sleeve shuffler](shuffler/SHUFFLER.md) is a side machine on the same Pi.
+
 Mk1 step-by-step build: [ASSEMBLY.md](ASSEMBLY.md). Mk1 power (one plug, one button): [POWER.md](POWER.md).
 
 - [Feeder test rig](#feeder-test-rig): the first piece of the full sifter
