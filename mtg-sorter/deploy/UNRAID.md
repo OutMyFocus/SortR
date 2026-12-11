@@ -29,15 +29,36 @@ Rather than typing the fields: copy [`unraid/mtg-sorter.xml`](unraid/mtg-sorter.
 the template dropdown of Add Container.
 
 > If the pull fails with "denied", the image is still private on GitHub. On
-> github.com/OutMyFocus/HomeLab, open **Packages → mtg-sorter → Package settings → Change
+> github.com/OutMyFocus/SortR, open **Packages → mtg-sorter → Package settings → Change
 > visibility → Public** (needed once). The image is built by the `mtg-sorter image` workflow
 > every time `mtg-sorter/` changes on `main`.
 
 ### Updates
 
 Unraid's Docker tab: **Check for updates**, then **Update** next to mtg-sorter. Your data
-stays in `/mnt/user/appdata/mtg-sorter` and is never touched by an update. (The app's own
-Maintenance page says the same; it can't update itself inside Docker.)
+stays in `/mnt/user/appdata/mtg-sorter` and is never touched by an update. (The app can't
+update itself from inside Docker.)
+
+**Let the server do it by itself.** `deploy/unraid/auto-update.sh` does those two presses
+every 5 minutes: it downloads the newest image and, when it's new, runs Unraid's own update
+for the container, so the Docker tab and the container's settings stay as they are. It waits
+while someone is scanning or a price check is running, and the app's Maintenance page shows
+what it did under Updates. Switch it on once, in Unraid's terminal (the `>_` button):
+
+```bash
+mkdir -p /boot/config/plugins/mtg-sorter
+curl -fsSL https://raw.githubusercontent.com/OutMyFocus/SortR/main/mtg-sorter/deploy/unraid/auto-update.sh \
+     -o /boot/config/plugins/mtg-sorter/auto-update.sh
+bash /boot/config/plugins/mtg-sorter/auto-update.sh install
+```
+
+It lives on the flash drive, so it's still there after the server restarts. To switch it off:
+`bash /boot/config/plugins/mtg-sorter/auto-update.sh remove`. A container with another
+name: put `MTG_CONTAINER=its-name` in front of the commands.
+
+Pages that are open when an update arrives (a phone's home-screen app too) load the new
+version by themselves the next time they're out of sight, or from the small "SortR was
+updated" bar.
 
 ### If the container stops and stays stopped
 
@@ -170,3 +191,26 @@ The servos and feeder are wired to the sorter's Pi. To drive them from this serv
 page, fill in **Sorter's Pi** (`MTG_MACHINE_URL`, e.g. `http://10.0.0.247:5000`) on the
 container. The Pi can also run this same image, so both have the same version: see
 [PI_DOCKER.md](PI_DOCKER.md).
+
+## A public demo (optional)
+
+A second container that anyone can click around in, with sample cards and every change turned
+off. It has its own data folder, so it never sees your real collection, accounts or machine.
+
+1. Docker tab, **Add Container**, same image `ghcr.io/outmyfocus/mtg-sorter:latest`, with:
+
+   | Field | Value |
+   |---|---|
+   | Name | `sortr-demo` |
+   | Port | container `5000`, host `5060` |
+   | Path | container `/data`, host `/mnt/user/appdata/sortr-demo` (a NEW, empty folder) |
+   | Variable | `MTG_DEMO` = `1` |
+
+   On its first start it downloads one set (Bloomburrow, a few minutes) and fills the
+   collection with 160 sample cards. Another set: add the variable `MTG_DEMO_SETS`, e.g. `fdn`.
+2. In Cloudflare Zero Trust, the same tunnel, **Public Hostname**, add
+   `demo.<your domain>` pointing at `http://<server's IP>:5060`. No login: it's meant to be open.
+
+In the demo, the machine, Maintenance and server pages are hidden, and every button that would
+change something answers "Changes are off in the demo". A bar at the top of each page says so
+and links to this repository.

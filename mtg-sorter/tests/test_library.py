@@ -76,9 +76,29 @@ def test_offline_keeps_database_prices(db, monkeypatch):  # noqa: F811
     assert lv.fetch_many(["id1", "id2"]) == 0
 
 
-def test_foil_without_a_foil_price_uses_the_normal_one(db):  # noqa: F811
-    price, source = card_price(db.get_card("id1"), True)
-    assert price is not None and "non-foil price" in source
+def test_foil_is_never_priced_with_the_non_foil_price(db):  # noqa: F811
+    assert card_price(db.get_card("id1"), True) == (None, "")
+
+
+def test_a_finish_the_printing_never_came_in_uses_its_real_one(db):  # noqa: F811
+    class Only:
+        def __init__(self, finishes, prices):
+            self.f, self.p = finishes, prices
+
+        def finishes(self, card_id):
+            return self.f
+
+        def prices(self, card_id):
+            return self.p
+    card = db.get_card("id1")
+    # A foil-only promo scanned with Foil off: its foil price is the price of that card.
+    price, source = card_price(card, False, None, Only(["foil"], {"usd": None, "usd_foil": "10.00"}))
+    assert price == round(10 * config.USD_TO_CAD, 2) and "only finish" in source
+    # An etched-only card marked Foil: the etched price.
+    price, source = card_price(card, True, None, Only(["etched"], {"usd_etched": "3.00"}))
+    assert price == round(3 * config.USD_TO_CAD, 2) and "etched" in source
+    # Made in both finishes, but no foil price today: no price, not the non-foil one.
+    assert card_price(card, True, None, Only(["nonfoil", "foil"], {"usd": "1.00"}))[0] is None
 
 
 def test_fetch_many_batches_and_skips_fresh_cards(live):
@@ -587,7 +607,7 @@ def test_big_json_is_gzipped_and_streams_are_left_alone(client):
     assert zipped.headers["Content-Encoding"] == "gzip" and "Accept-Encoding" in zipped.headers["Vary"]
     assert int(zipped.headers["Content-Length"]) == len(zipped.data) < len(plain.data)
     assert json.loads(gzip.decompress(zipped.data))["summary"]["cards"] == 300
-    small = client.get("/api/history", headers={"Accept-Encoding": "gzip"})
+    small = client.get("/api/me", headers={"Accept-Encoding": "gzip"})
     assert "Content-Encoding" not in small.headers                # small answers aren't worth it
     res = client.get("/test-stream", headers={"Accept-Encoding": "gzip"})
     assert "Content-Encoding" not in res.headers and res.get_data(as_text=True) == big
@@ -695,3 +715,63 @@ def test_new_columns_are_added_to_an_old_file(client):
     client.post("/api/add", json={"id": "id2"})                      # a scan rewrites the header first
     assert list(rows()[0]) == library.COLUMNS and len(rows()) == 2
     assert client.get("/api/collection").get_json()["cards"][0]["condition"] == "NM"
+
+
+# --- Proxies ---------------------------------------------------------------------------------
+
+def test_proxy_keys():
+    assert library.make_key("id1", False, True) == "id1#normal#proxy"
+    assert library.split_key("id1#foil#proxy") == ("id1", True, True)
+    assert library.split_key("id1#normal") == ("id1", False, False)
+    assert library.row_proxy({"Proxy": "yes"}) and not library.row_proxy({"Proxy": ""}) and not library.row_proxy({})
+
+
+def test_a_proxy_is_kept_but_not_counted_in_the_value(client):
+    client.post("/api/add", json={"id": "id1"})
+    real = client.get("/api/collection").get_json()["summary"]
+    client.post("/api/collection/add", json={"id": "id1", "qty": 2, "proxy": True})
+    js = client.get("/api/collection").get_json()
+    cards = {c["key"]: c for c in js["cards"]}
+    assert set(cards) == {"id1#normal", "id1#normal#proxy"}       # kept apart from the real copy
+    p = cards["id1#normal#proxy"]
+    assert p["proxy"] and p["qty"] == 2 and p["value"] == 0.0 and p["price"] == cards["id1#normal"]["price"]
+    s = js["summary"]
+    assert s["value"] == real["value"] and s["cards"] == 3 and s["proxies"] == 2
+    assert s["proxy_value"] == round(p["price"] * 2, 2) and s["top"] == ["id1#normal"] and s["unpriced"] == 0
+    assert js["history"][-1]["value"] == real["value"]             # the value chart leaves it out too
+    assert [r["Proxy"] for r in rows()] == ["", "yes", "yes"]
+
+
+def test_mark_cards_as_proxies_and_back(client):
+    client.post("/api/add", json={"id": "id1"})
+    client.post("/api/add", json={"id": "id2"})
+    js = client.post("/api/collection/details", json={"keys": ["id1#normal", "id2#normal"], "proxy": True}).get_json()
+    assert sorted(c["key"] for c in js["cards"]) == ["id1#normal#proxy", "id2#normal#proxy"]
+    assert js["summary"]["value"] == 0 and js["summary"]["proxies"] == 2
+    # the proxy's own key works for every other change
+    client.post("/api/collection/edit", json={"key": "id1#normal#proxy", "step": 1})
+    client.post("/api/collection/edit", json={"key": "id1#normal#proxy", "foil": True})
+    js = client.post("/api/collection/details", json={"keys": ["id2#normal#proxy"], "proxy": False}).get_json()
+    assert {c["key"]: c["qty"] for c in js["cards"]} == {"id1#foil#proxy": 2, "id2#normal": 1}
+    assert js["summary"]["value"] > 0
+    assert client.post("/api/collection/details", json={"keys": ["id2#normal"], "proxy": "yes"}).status_code == 400
+    res = client.post("/api/collection/delete", json={"cards": {"id1#foil#proxy": 2}})
+    assert res.status_code == 200 and [c["key"] for c in res.get_json()["cards"]] == ["id2#normal"]
+
+
+def test_the_scanner_saves_proxies_when_asked(client):
+    assert client.post("/api/settings", json={"proxy": True}).get_json()["proxy"] is True
+    s = client.post("/api/add", json={"id": "id1"}).get_json()
+    assert s["session"][0]["proxy"] is True and s["totals"]["value"] == 0
+    client.post("/api/settings", json={"proxy": False})
+    client.post("/api/add", json={"id": "id2"})
+    assert [r["Proxy"] for r in rows()] == ["yes", ""]
+    assert [c["key"] for c in client.get("/api/collection").get_json()["cards"] if c["proxy"]] == ["id1#normal#proxy"]
+
+
+def test_exports_mark_proxies(client):
+    client.post("/api/collection/add", json={"id": "id1", "proxy": True})
+    mox = client.get("/api/collection/export?format=moxfield").get_data(as_text=True).splitlines()
+    assert mox[1].split(",")[11] == "True"                          # Moxfield's Proxy column
+    sheet = client.get("/api/collection/export?format=prices").get_data(as_text=True).splitlines()
+    assert sheet[0].endswith(",Proxy") and sheet[1].endswith(",yes")

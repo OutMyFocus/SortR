@@ -5,6 +5,7 @@
   const money = v => v == null ? "No price" : "$" + v.toFixed(2);
   // Bin names come from the Bins page (state.bin_names); these are the defaults until it answers.
   let BIN_NAMES = { 0: "Unknown", 1: "Bulk", 2: "$1–10", 3: "$10+" };
+  let BIN_WORD = "Bin";
   let state = null, shownId = null, toastT;
   // This page's own scanner, once its device becomes a camera: a token the page made up,
   // which names that scanner in every request (and the name typed as "who's scanning").
@@ -13,6 +14,11 @@
   const device = { on: false, want: false, stream: null, token: null, facing: "environment", torch: false, who: "",
     name: /Mobi|Android|iPhone|iPad/.test(navigator.userAgent) ? "Phone camera" : "Computer camera" };
   try { device.token = sessionStorage.getItem("mtg-cam-token"); device.who = localStorage.getItem("mtg-scanner-who") || ""; } catch (e) {}
+  // "Cards go into" for this device's scans (an admin's pick, kept on this device; "" = your own).
+  try { device.scanFor = localStorage.getItem("mtg-scan-for") || ""; } catch (e) { device.scanFor = ""; }
+  let deviceFor = null;
+  // The camera picked in the camera menu (a phone used as a laptop's webcam, say), kept for next time.
+  try { device.camId = localStorage.getItem("mtg-cam-id") || ""; } catch (e) { device.camId = ""; }
   if (!device.token) {
     device.token = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
     try { sessionStorage.setItem("mtg-cam-token", device.token); } catch (e) {}
@@ -61,7 +67,7 @@
     if (ev.reason?.fromApi) { ev.preventDefault(); toast(ev.reason.message); }
   });
 
-  // ---------- look (saved in this browser only) ----------
+  // ---------- look (saved in this browser, and to your account by prefs.js) ----------
   const LOOK_KEY = "mtg-scanner-look";
   const ACCENTS = [
     ["Aether", "#7c5cff"], ["Ember", "#e8772e"], ["Plains", "#d6a93c"], ["Island", "#3b8eea"], ["Swamp", "#9a6bdc"],
@@ -205,12 +211,14 @@
       drawing = `<rect class="drawing" x="${f(Math.min(ax, bx) * w)}" y="${f(Math.min(ay, by) * h)}" width="${f(Math.abs(bx - ax) * w)}" height="${f(Math.abs(by - ay) * h)}" vector-effect="non-scaling-stroke" ${dashes}/>`;
     }
     setHTML(svg, slots + cards + drawing);
+    localView(s);
   }
 
   function render(s) {
     const prevStatus = state?.status;
     state = s;
     if (s.bin_names) BIN_NAMES = s.bin_names;
+    BIN_WORD = s.piles ? "Pile" : "Bin";   // your own piles for hand scans (the Bins page), or the sorter's bins
     $("meta").classList.remove("down");
     $("metaText").textContent = `${s.db_count.toLocaleString()} cards` + (s.learned ? ` + ${s.learned.toLocaleString()} learned` : "") + ` · ${s.prices}`;
     const others = (s.scanners || []).map(o => o.owner || o.name);
@@ -236,6 +244,7 @@
     $("modeText").textContent = slotsOn ? "Slots" : "Auto";
     renderFocus(s.camera?.focus);
     renderView(s);
+    keepView(s);
     $("editSlotsBtn").hidden = !slotsOn;
     $("editSlotsBtn").textContent = editing ? "Done" : "Edit slots";
     $("editSlotsBtn").setAttribute("aria-pressed", editing);
@@ -254,14 +263,19 @@
       $("cardArt").classList.toggle("foil", !!c.foil);
       $("cardName").textContent = c.name;
       $("cardSet").textContent = `${c.set_name} · ${c.set} #${c.number} · ${c.rarity}${c.foil ? " · foil" : ""}`;
-      $("cardPrice").textContent = money(c.price);
+      // With Proxies on, what it's saved as: a proxy, worth nothing to the collection
+      $("cardPrice").innerHTML = esc(money(c.price)) + (s.proxy ? '<span class="proxy-tag" title="Saved as a proxy: not counted in your collection\'s value">PROXY</span>' : "");
       $("cardSource").textContent = c.price_source ? c.price_source : "";
       window.Montreal?.show($("cardMontreal"), c);  // today's prices at Face to Face Games and other Montreal stores
-      const b = $("cardBin"); b.textContent = `Bin ${c.bin} · ${c.bin_label}`; b.className = "bin bin-" + c.bin;
+      const b = $("cardBin"); b.textContent = `${BIN_WORD} ${c.bin} · ${c.bin_label}`; b.className = "bin bin-" + c.bin;
+      b.href = BIN_WORD === "Pile" ? "/bins#piles" : "/bins";
       const m = $("cardMatch"); m.className = "match opt-match " + (c.match || "good");
-      $("cardWanted").hidden = !c.wanted;
+      const why = lookingFor(c);
+      $("cardWanted").hidden = !why; $("cardWanted").textContent = why;
+      $("cardWanted").title = c.needed?.length ? `Still missing from: ${c.needed.join(", ")}` : "";
+      $("cardView").classList.toggle("looked-for", !!why);
       m.textContent = c.match == null ? "You picked this" : c.match === "good" ? "Good match" : "Fair match: check the set";
-    } else { shownId = null; window.Montreal?.show($("cardMontreal"), null); }
+    } else { shownId = null; window.Montreal?.show($("cardMontreal"), null); $("cardView").classList.remove("looked-for"); }
 
     const value = s.cards.reduce((v, x) => v + (x.card?.price || 0), 0);
     $("tableCount").textContent = s.cards.length ? s.cards.length : "";
@@ -273,7 +287,7 @@
       const thumb = x.card ? `<img src="${esc(x.card.image.replace("version=normal", "version=small"))}" alt="" loading="lazy">` : "<i></i>";
       const end = x.saved ? '<span class="done" title="Saved"><svg><use href="#i-check"/></svg></span>'
         : x.card ? `<span class="pill bin-${x.card.bin}">${x.card.bin}</span><button class="mini" data-save="${x.track}" title="Save this card"><svg><use href="#i-check"/></svg></button>` : "";
-      return `<div class="tcard s-${x.status}${x.saved ? " saved" : ""}${x.track === selected ? " sel" : ""}" data-track="${x.track}">
+      return `<div class="tcard s-${x.status}${x.saved ? " saved" : ""}${x.track === selected ? " sel" : ""}${lookingFor(x.card) ? " wanted" : ""}" data-track="${x.track}"${lookingFor(x.card) ? ` title="${esc(lookingFor(x.card))}"` : ""}>
         <span class="num">${x.number}</span><span class="thumb">${thumb}</span>
         <span class="info"><b>${name}</b><small>${sub}</small></span>${end}</div>`;
     }).join(""));
@@ -289,6 +303,7 @@
     $("learnSwitch").checked = s.learn;
     showSorter(s);
     $("foilBtn").setAttribute("aria-pressed", s.foil);
+    $("proxyBtn").setAttribute("aria-pressed", !!s.proxy);
     $("autoBtn").setAttribute("aria-pressed", s.auto);
     $("collectBtn").setAttribute("aria-pressed", s.collect);
     $("collectSwitch").checked = s.collect;
@@ -306,8 +321,8 @@
 
     announce(s);
     const more = (s.session_count || s.session.length) - s.session.length;
-    setHTML($("sessionRows"), (s.session.length ? s.session.map(r => `<tr${r.wanted ? ' class="wanted"' : ""}>
-        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}</td>
+    setHTML($("sessionRows"), (s.session.length ? s.session.map(r => `<tr${lookingFor(r) ? ' class="wanted"' : ""}>
+        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}${lookingFor(r) ? `<span class="wanted-tag small">${esc(lookingFor(r))}</span>` : ""}</td>
         <td>${esc(r.set)} #${esc(r.number)}</td>
         <td class="num">${money(r.price)}</td>
         <td><span class="pill bin-${r.bin}">${r.bin} · ${esc(r.bin_label || BIN_NAMES[r.bin])}</span></td>
@@ -315,6 +330,15 @@
       : '<tr class="empty-row"><td colspan="5">No cards saved yet</td></tr>')
       + (more > 0 ? `<tr class="empty-row"><td colspan="5">and ${more.toLocaleString()} earlier this session, on the <a href="/history">History</a> page</td></tr>` : ""));
     $("undoBtn").disabled = !s.session.length;
+  }
+
+  // What you're looking for a card for: a deck still missing it, the Bins page's wanted
+  // list, or your wishlist. "" when nothing is.
+  function lookingFor(c) {
+    if (!c) return "";
+    const n = c.needed || [];
+    if (n.length) return `Needed for ${n[0]}${n.length > 1 ? ` +${n.length - 1} more` : ""}`;
+    return c.wanted ? "On your wishlist" : "";
   }
 
   // ---------- alerts: a valuable card or a wishlist card was just saved (Settings page) ----------
@@ -329,15 +353,16 @@
     lastSeq = newest;
     const a = s.alerts || {};
     const big = a.big_card != null ? fresh.filter(r => (r.price || 0) >= a.big_card).sort((x, y) => y.price - x.price)[0] : null;
-    const wish = a.wishlist ? fresh.find(r => r.wanted) : null;
+    const wish = a.wishlist ? fresh.find(r => lookingFor(r)) : null;
     const hit = wish || big;
     if (!hit) return;
     const b = $("alertBanner");
+    const what = hit === wish ? `${lookingFor(hit)}!` : "Valuable card!";
     b.className = "alert-banner" + (hit === wish ? " wish" : "");
-    b.innerHTML = `<img src="${esc(hit.image.replace("version=normal", "version=small"))}" alt=""><span>${hit === wish ? "On your wishlist!" : "Valuable card!"} ${esc(hit.name)}<small>${money(hit.price)} · ${esc(hit.set)} · bin ${hit.bin}</small></span>`;
+    b.innerHTML = `<img src="${esc(hit.image.replace("version=normal", "version=small"))}" alt=""><span>${esc(what)} ${esc(hit.name)}<small>${money(hit.price)} · ${esc(hit.set)} · ${BIN_WORD.toLowerCase()} ${hit.bin}</small></span>`;
     b.hidden = true; void b.offsetWidth; b.hidden = false;
     clearTimeout(bannerT); bannerT = setTimeout(() => b.hidden = true, 5000);
-    speak(`${hit === wish ? "On your wishlist!" : "Valuable card!"} ${hit.name}, ${money(hit.price)}, bin ${hit.bin}`);
+    speak(`${what} ${hit.name}, ${money(hit.price)}, ${BIN_WORD.toLowerCase()} ${hit.bin}`);
     if (a.sound) window.mtgChime?.(hit === wish ? "wish" : "big");
   }
   $("alertBanner").onclick = () => $("alertBanner").hidden = true;
@@ -348,21 +373,29 @@
   // With this device's own camera, the page shows its video straight from the camera
   // (no round trip) and the scanner's outlines are drawn over it.
   let camShown = null, streamRetry;
+  // This device's camera always shows its own video, which is smooth and has no delay.
+  // When its picture is turned, cropped or straightened, the page turns, crops and
+  // straightens the video itself the same way (localView), so the outlines and a new crop
+  // box still land where they belong. (It used to show the scanner's picture then, which
+  // went to the server and back and lagged, most of all over the internet.)
+  const streamSrc = () => "/stream.mjpg?" + Date.now();
+  const viewChanged = v => !!(v && (v.rotate || v.crop || v.straight));
   function showCamera(on) {
-    const want = on ? (device.on ? "local" : "stream") : "off";
+    const want = !on ? "off" : !device.on ? "stream" : "local";
     if (want === camShown) return;
     camShown = want;
     document.querySelector(".camera").classList.toggle("no-cam", !on);
     $("noCamera").hidden = on;
     $("localCam").hidden = want !== "local";
-    if (want === "stream") $("stream").src = "/stream.mjpg?" + Date.now(); else $("stream").removeAttribute("src");
+    if (want === "stream") $("stream").src = streamSrc(); else $("stream").removeAttribute("src");
     $("stream").hidden = want === "local";
   }
   $("stream").onerror = () => {   // the stream dropped (the app restarted, Wi-Fi blinked): try again
     if (camShown !== "stream") return;
     $("camStatus").textContent = "Reconnecting to the camera…";
     clearTimeout(streamRetry);
-    streamRetry = setTimeout(() => { if (camShown === "stream") $("stream").src = "/stream.mjpg?" + Date.now(); }, 3000);
+    const was = camShown;
+    streamRetry = setTimeout(() => { if (camShown === was) $("stream").src = streamSrc(); }, 3000);
   };
   $("usePhotosBtn").onclick = () => showTab("photos");
 
@@ -377,14 +410,32 @@
   let sendT = null;
 
   // Open the camera (the back one on a phone, by default) and show it in the picture box.
-  async function openDeviceStream() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: { ideal: device.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  // camId: a camera picked by its id (the camera menu, or the iPhone's all-lens camera).
+  const isIOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  async function openDeviceStream(camId = device.camId || device.autoCam) {
+    // 1080p at 30 a second is plenty (the scanner gets at most 1280 wide): a 4K camera
+    // (a mirrorless camera used as a webcam) otherwise sends four times the pixels, which
+    // the browser has to unpack every frame and makes the video stutter.
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+    // A phone or laptop holds the camera while it's open: let it go before asking for another one.
+    if (camId && device.stream) { device.stream.getTracks().forEach(t => t.stop()); }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: camId ? { deviceId: { exact: camId }, ...size } : { facingMode: { ideal: device.facing }, ...size } });
+    } catch (e) {
+      if (!camId || e.name === "NotAllowedError") throw e;
+      // That camera is gone (the phone app closed, unplugged): the usual one instead.
+      device.autoCam = "";
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: { facingMode: { ideal: device.facing }, ...size } });
+    }
     device.stream?.getTracks().forEach(t => t.stop());
     device.stream = stream;
     const v = $("localCam"); v.srcObject = stream;
     try { await v.play(); } catch (e) {}
     const track = stream.getVideoTracks()[0];
+    device.camLabel = track.label || "";
     // The phone took the camera away (screen locked, another app, a call): get it back
     // as soon as the page is in front again, instead of giving up on scanning.
     track.onended = () => { if (device.want) resumeDevice(false); };
@@ -396,17 +447,106 @@
     const caps = track.getCapabilities?.() || {};
     $("torchBtn").hidden = !caps.torch;
     $("torchBtn").setAttribute("aria-pressed", "false"); device.torch = false;
-    try {
-      const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
-      $("flipCamBtn").hidden = cams.length < 2;
-    } catch (e) { $("flipCamBtn").hidden = true; }
+    keepFocusing(track, caps);
+    $("focusBtn").hidden = false;
+    let cams = [];
+    try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput"); } catch (e) {}
+    const now = track.getSettings?.().deviceId || "";
+    // An iPhone with two or three back lenses opens only its main one, which blurs a card
+    // held closer than about 15 cm. Its "Back Dual Wide" or "Back Triple" camera switches to
+    // the close-up lens by itself, so that one is used (unless a camera was picked by hand).
+    if (isIOS && !device.camId && !device.autoCam && device.facing === "environment" && !device.triedAuto) {
+      device.triedAuto = true;
+      const all = [/back triple/i, /back dual wide/i, /back dual/i]
+        .map(re => cams.find(c => re.test(c.label))).find(Boolean);
+      if (all && all.deviceId !== now) {
+        device.autoCam = all.deviceId;
+        try { await openDeviceStream(all.deviceId); return; } catch (e) { device.autoCam = ""; }
+      }
+    }
+    device.cams = cams.filter(c => c.deviceId);
+    device.camNow = device.cams.some(c => c.deviceId === now) ? now : (device.camId || device.autoCam || now);
+    $("flipCamBtn").hidden = cams.length < 2;
   }
+  // Keep the camera focusing by itself, where the browser lets the page ask (Chrome on
+  // Android does; an iPhone always focuses by itself and doesn't let the page ask).
+  function keepFocusing(track, caps) {
+    const modes = caps.focusMode || [];
+    if (modes.includes("continuous")) track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+  }
+  // The Focus button: focus on the middle of the picture again. Where the page can't steer
+  // the focus (an iPhone), opening the camera again makes it focus afresh.
+  $("focusBtn").onclick = async () => {
+    const track = device.stream?.getVideoTracks()[0]; if (!track) return;
+    const caps = track.getCapabilities?.() || {}, modes = caps.focusMode || [];
+    toast("Focusing…");
+    try {
+      if (modes.includes("single-shot") || caps.pointsOfInterest) {
+        const ask = {};
+        if (caps.pointsOfInterest) ask.pointsOfInterest = [{ x: 0.5, y: 0.5 }];
+        if (modes.includes("single-shot")) ask.focusMode = "single-shot";
+        await track.applyConstraints({ advanced: [ask] });
+        setTimeout(() => keepFocusing(track, caps), 1500);
+      } else {
+        await openDeviceStream();
+      }
+    } catch (e) { toast("This camera can't be focused from here"); }
+  };
   function fitDeviceBox() {
     const v = $("localCam"), box = document.querySelector(".camera");
-    if (device.on && v.videoWidth && v.videoHeight) box.style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
+    const f = state?.frame, turned = viewChanged(state?.view) && f && f.w > 1 && f.h > 1;
+    // the box takes the shape of the picture the scanner sees (after a crop, say)
+    if (device.on && turned) box.style.aspectRatio = `${f.w} / ${f.h}`;
+    else if (device.on && v.videoWidth && v.videoHeight) box.style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`;
     else box.style.aspectRatio = "";
     if (state) drawOutlines(state);
   }
+
+  // The video turned, cropped and straightened on this device just as the scanner does it
+  // to the pictures it gets (view.py: turn, then crop, then the straighten warp), as one
+  // CSS perspective transform, so the browser does it on the graphics card every frame.
+  // The matrix takes a point in the video's own pixels to a point in the box on screen.
+  const mul = (a, b) => [0, 1, 2].flatMap(r => [0, 1, 2].map(c => a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]));
+  function viewMatrix(view, vw, vh, fw, fh, bw, bh) {
+    let m = [1, 0, 0, 0, 1, 0, 0, 0, 1], w = vw, h = vh;
+    const r = view.rotate || 0;   // clockwise, as cv2.rotate
+    if (r === 90) { m = [0, -1, vh, 1, 0, 0, 0, 0, 1]; w = vh; h = vw; }
+    else if (r === 180) m = [-1, 0, vw, 0, -1, vh, 0, 0, 1];
+    else if (r === 270) { m = [0, 1, 0, -1, 0, vw, 0, 0, 1]; w = vh; h = vw; }
+    const [x0, y0, x1, y1] = view.crop || [0, 0, 1, 1];
+    const cw = (x1 - x0) * w, ch = (y1 - y0) * h;
+    m = mul([1, 0, -x0 * w, 0, 1, -y0 * h, 0, 0, 1], m);    // crop
+    m = mul([fw / cw, 0, 0, 0, fh / ch, 0, 0, 0, 1], m);     // to the scanner's picture size
+    const warp = view.warp;
+    if (warp && warp.m?.length === 9 && warp.size) {          // straighten, scaled to this size
+      const sx = fw / warp.size[0], sy = fh / warp.size[1];
+      m = mul([sx, 0, 0, 0, sy, 0, 0, 0, 1], mul(warp.m, mul([1 / sx, 0, 0, 0, 1 / sy, 0, 0, 0, 1], m)));
+    }
+    const k = Math.min(bw / fw, bh / fh);                    // fit in the box, as the outlines do
+    return mul([k, 0, (bw - fw * k) / 2, 0, k, (bh - fh * k) / 2, 0, 0, 1], m);
+  }
+  let localViewKey = "";
+  function localView(s) {
+    const v = $("localCam"), box = v.parentElement, f = s?.frame;
+    const on = device.on && viewChanged(s?.view) && f && f.w > 1 && f.h > 1 && v.videoWidth && v.videoHeight;
+    if (!on) {
+      if (!localViewKey) return;
+      localViewKey = ""; v.classList.remove("turned");
+      v.style.width = v.style.height = v.style.transform = "";
+      fitDeviceBox();   // back to the camera's own shape
+      return;
+    }
+    box.style.aspectRatio = `${f.w} / ${f.h}`;   // the shape of the scanner's picture
+    const bw = box.clientWidth, bh = box.clientHeight;
+    const key = JSON.stringify([s.view.rotate, s.view.crop, s.view.warp, f.w, f.h, v.videoWidth, v.videoHeight, bw, bh]);
+    if (key === localViewKey) return;
+    localViewKey = key;
+    v.classList.add("turned");
+    const [a, b, c, d, e, g, p, q, i] = viewMatrix(s.view, v.videoWidth, v.videoHeight, f.w, f.h, bw, bh);
+    v.style.width = v.videoWidth + "px"; v.style.height = v.videoHeight + "px";
+    v.style.transform = `matrix3d(${[a, d, 0, p, b, e, 0, q, 0, 0, 1, 0, c, g, 0, i].map(x => +x.toFixed(9)).join(",")})`;
+  }
+  new ResizeObserver(() => { if (state) localView(state); }).observe(document.querySelector(".camera"));
 
   async function startDeviceCamera() {
     if (device.on) return true;
@@ -419,6 +559,7 @@
       return false;
     }
     device.on = device.want = true; camIndex = "browser";
+    window.MTGWake?.start();   // the screen stays on while this phone scans
     showDeviceTools();
     device.who = $("whoInput").value.trim().slice(0, 40);
     try { localStorage.setItem("mtg-scanner-who", device.who); } catch (e) {}
@@ -431,9 +572,24 @@
     return true;
   }
 
+  // Switch camera: the next one this phone or computer has (a phone has its back and
+  // front ones, and an iPhone a few back ones; a laptop its own and a phone used as a
+  // webcam). The one picked is kept for next time.
   $("flipCamBtn").onclick = async () => {
-    device.facing = device.facing === "environment" ? "user" : "environment";
-    try { await openDeviceStream(); } catch (e) { toast("Couldn't switch camera"); }
+    const cams = device.cams || [];
+    if (cams.length < 2) {
+      device.facing = device.facing === "environment" ? "user" : "environment";
+      try { await openDeviceStream(""); restoreView(); } catch (e) { toast("Couldn't switch camera"); }
+      return;
+    }
+    const at = cams.findIndex(c => c.deviceId === device.camNow);
+    const next = cams[(at + 1) % cams.length];
+    device.camId = next.deviceId; device.autoCam = "";
+    if (/front|user|facetime/i.test(next.label)) device.facing = "user";
+    else if (/back|rear|environment/i.test(next.label)) device.facing = "environment";
+    try { localStorage.setItem("mtg-cam-id", device.camId); } catch (e) {}
+    try { await openDeviceStream(device.camId); toast(next.label ? `Camera: ${next.label}` : "Camera switched"); restoreView(); }
+    catch (e) { toast("Couldn't switch camera"); }
   };
   $("torchBtn").onclick = async () => {
     const track = device.stream?.getVideoTracks()[0]; if (!track) return;
@@ -454,14 +610,40 @@
   // up) drops the odd request, so a failed ask is tried again a few times before giving up.
   async function claimScanner() {
     const ask = { index: "browser", name: device.name, token: device.token, who: device.who };
+    if (device.scanFor) ask.for = device.scanFor;   // whose account an admin picked for this device's scans
     let wait = 600;
     for (let tries = 0; ; tries++) {
-      try { return await api("/api/camera", ask); }
+      try {
+        const s = await api("/api/camera", ask);
+        device.viewFor = null; setTimeout(restoreView, 0);   // the scanner may be a new one: give it this camera's view
+        if (deviceFor) deviceFor.load();   // and show whose account its cards go into
+        return s;
+      }
       catch (e) {
         if (e.message === "Locked" || e.status === 400 || e.status === 403 || tries >= 3 || !device.on) throw e;
         await new Promise(res => setTimeout(res, wait)); wait *= 2;
       }
     }
+  }
+
+  // A phone's or computer's view (turned, cropped, straightened, Whole cards only) is kept
+  // on this device, for each of its cameras, and handed back to its scanner each time it
+  // starts scanning (the scanner itself forgets it once the page is gone).
+  // Kept by the camera's name ("Back Triple Camera", "HD Webcam"): its id can change from
+  // one visit to the next.
+  const viewKey = () => "mtg-cam-view:" + (device.camLabel || device.camNow || device.camId || device.facing);
+  async function restoreView() {
+    const key = viewKey();
+    if (!device.on || device.viewFor === key) return;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(key) || "null"); } catch (e) {}
+    try { render(await api("/api/settings", { restore_view: saved || {} })); device.viewFor = key; } catch (e) {}
+  }
+  function keepView(s) {
+    const keep = s.view?.keep, key = viewKey();
+    if (!device.on || !keep || !s.camera?.browser || device.viewFor !== key) return;
+    const text = JSON.stringify(keep);
+    try { if (localStorage.getItem(key) !== text) localStorage.setItem(key, text); } catch (e) {}
   }
 
   // One picture after another: the next one goes as soon as the scanner took the last,
@@ -578,6 +760,7 @@
     clearTimeout(sendT);
     const was = device.on;
     device.on = device.want = false; showResume(false);
+    window.MTGWake?.stop();
     device.stream?.getTracks().forEach(t => t.stop());
     device.stream = null; $("localCam").srcObject = null;
     document.querySelector(".camera").classList.remove("device");
@@ -704,22 +887,26 @@
 
   // ---------- rotate and crop the machine camera's picture (kept on the scanner) ----------
   function renderView(s) {
-    const machineCam = !!s.camera && !s.camera.browser, v = s.view || {};
-    if (!machineCam) cropping = false;
-    $("rotateBtn").hidden = $("cropBtn").hidden = !machineCam;
-    $("uncropBtn").hidden = !machineCam || !v.crop || cropping;
+    // Every camera can be turned, cropped and straightened: the machine's, and a phone's
+    // or computer's (that one's view is kept on this device, for each camera: keepView).
+    const machineCam = !!s.camera && !s.camera.browser, anyCam = !!s.camera, v = s.view || {};
+    $("scanForWrap").hidden = !machineCam;   // whose account the machine scans into
+    $("deviceForWrap").hidden = !s.camera?.browser;   // ...or this device's scans
+    if (!anyCam) cropping = false;
+    $("rotateBtn").hidden = $("cropBtn").hidden = !anyCam;
+    $("uncropBtn").hidden = !anyCam || !v.crop || cropping;
     $("cropBtn").setAttribute("aria-pressed", cropping);
     $("cropBtn").querySelector("span").textContent = cropping ? "Cancel" : "Crop";
     $("cropHint").hidden = !cropping;
-    $("straightBtn").hidden = !machineCam || cropping;
+    $("straightBtn").hidden = !anyCam || cropping;
     $("straightBtn").textContent = v.straight ? "Straighten again" : "Straighten";
-    $("unstraightBtn").hidden = !machineCam || !v.straight || cropping;
-    $("autoStraightBtn").hidden = !machineCam || cropping;
+    $("unstraightBtn").hidden = !anyCam || !v.straight || cropping;
+    $("autoStraightBtn").hidden = !anyCam || cropping;
     $("autoStraightBtn").setAttribute("aria-pressed", !!v.auto_straight);
     $("autoStraightBtn").textContent = v.auto_straight
       ? (v.straight ? "Auto straighten: on" : `Auto straighten: learning (${v.straight_samples || 0} cards)`)
       : "Auto straighten: off";
-    $("wholeCardsBtn").hidden = !machineCam || cropping;
+    $("wholeCardsBtn").hidden = !anyCam || cropping;
     $("wholeCardsBtn").setAttribute("aria-pressed", v.min_card != null);
     $("wholeCardsBtn").textContent = v.min_card != null ? "Whole cards only: on" : "Whole cards only: off";
     $("emptyBedBtn").hidden = !machineCam || cropping || v.min_card == null;
@@ -850,6 +1037,8 @@
     const w = running && d.waiting;
     $("sortWait").hidden = !w;
     if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;
+    // a full bin waits for you to empty it: its "look again" button means carry on
+    for (const b of document.querySelectorAll('[data-decide="retry"]')) b.textContent = w && w.kind === "full" ? "Bin emptied: carry on" : "Look again";
     if (running && !sortT) sortT = setInterval(pollSortRun, 2000);
     if (!running && sortT) { clearInterval(sortT); sortT = null; }
   }
@@ -885,6 +1074,7 @@
     pollSortRun();
   }
   $("foilBtn").onclick = () => setting("foil");
+  $("proxyBtn").onclick = () => setting("proxy").then(() => toast(state.proxy ? "Proxies on: cards you save are marked as proxies" : "Proxies off: cards save as real cards"));
   $("autoBtn").onclick = () => setting("auto");
   $("collectBtn").onclick = () => setting("collect").then(() => toast(state.collect ? "Collecting scans" : "Stopped collecting"));
   $("collectSwitch").onchange = e => api("/api/settings", { collect: e.target.checked }).then(render);
@@ -909,6 +1099,7 @@
     if ($("tab-live").hidden) return;
     if (e.code === "Space") { e.preventDefault(); saveCurrent(); }
     else if (e.key === "f" || e.key === "F") setting("foil");
+    else if (e.key === "x" || e.key === "X") $("proxyBtn").click();
     else if (e.key === "a" || e.key === "A") setting("auto");
     else if (e.key === "r" || e.key === "R") $("collectBtn").click();
     else if (e.key === "s" || e.key === "S") $("modeBtn").click();
@@ -1127,7 +1318,7 @@
         <img src="${esc(p.card.image)}" alt="${esc(p.card.name)}" loading="lazy">
         <div class="name">${esc(p.card.name)}</div>
         <div class="sub">${esc(p.card.set)} #${esc(p.card.number)}${p.card.match === "fair" ? " · check the set" : ""}</div>
-        <div class="row"><b>${money(p.card.price)}</b><span class="pill bin-${p.card.bin}">Bin ${p.card.bin}</span></div>
+        <div class="row"><b>${money(p.card.price)}</b><span class="pill bin-${p.card.bin}">${BIN_WORD} ${p.card.bin}</span></div>
         <div class="row"><label><input type="checkbox" data-foil="${i}" ${p.foil ? "checked" : ""} ${p.added ? "disabled" : ""}> Foil</label>
           <button class="btn ${p.added ? "saved" : ""}" data-add="${i}" ${p.added ? "disabled" : ""}>${p.added ? "Added ✓" : "Add"}</button></div>
       </div>` : `<div class="panel photo">
@@ -1161,6 +1352,12 @@
 
   buildControls();
   applyLook();
+  if (window.scanFor) scanFor($("scanForRow"), $("scanFor"), { toast });
+  if (window.scanFor) deviceFor = scanFor($("deviceForRow"), $("deviceFor"), { toast, device: true, headers: scannerHeaders, ready: () => device.on,
+    changed: (d) => {
+      device.scanFor = d.user === d.me ? "" : d.user;
+      try { localStorage.setItem("mtg-scan-for", device.scanFor); } catch (e) {}
+    } });
   // Other pages link straight to a tab (/scan#photos) or to the look (/scan?customize).
   if (/^#(photos|train)$/.test(location.hash)) showTab(location.hash.slice(1));
   if (new URLSearchParams(location.search).has("customize")) setDrawer(true);

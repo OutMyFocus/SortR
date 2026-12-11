@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question or share your setup
+    url: https://github.com/OutMyFocus/SortR/discussions
+    about: Help installing, printing or wiring, and pictures of your own build.

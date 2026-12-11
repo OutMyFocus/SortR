@@ -10,7 +10,8 @@ It has three parts, built in this order:
 | 1. Scanner software | Webcam recognizes cards, saves a collection CSV | **Done (this folder)** |
 | 2. Raspberry Pi + camera rig | Same software on a Pi 5 with Camera Module 3 and light bars | **Done** (the Pi can run the same Docker image as the server: [`deploy/PI_DOCKER.md`](deploy/PI_DOCKER.md)) |
 | 3. Feeder & sorter, Mk1 | Feeder, scan bed, tilting tray and trapdoors in the enclosure | Built and tested; out of service since its tilting bed broke on 2026-11-09 |
-| 4. Sorter Mk2 | Screwless rebuild: slide-in modules, 4 bins, 450-card magazine, one plug | Printed and being put together: [`hardware/mk2/MK2.md`](hardware/mk2/MK2.md). The app still drives Mk1 until Mk2 is built and its software changes are in |
+| 4. Sorter Mk2 | Screwless rebuild: slide-in modules, 4 bins, 450-card magazine | Built and run; retired on 2026-11-26 in favour of the Mault sorter. Kept for reference: [`hardware/mk2/MK2.md`](hardware/mk2/MK2.md) |
+| 5. Mault sorter | The open Mault design (two modules, 4 bins + end bin), driven by the Pi and SortR with the Mk2's electronics | **Current machine**, being printed: [`hardware/mault/MAULT.md`](hardware/mault/MAULT.md). Servo moves and test buttons are in; full sort runs follow once it is built |
 
 **How it was built:** the week-by-week development log is in [DEVLOG.md](DEVLOG.md).
 
@@ -92,7 +93,8 @@ Then open **http://localhost:5000** in your browser. You get:
   a number on the picture and a row in **On the table**, with its price (CAD) and bin. Click a
   row to see that card big. **Save all** (Space) saves every recognized card, or save them one
   at a time with the check button. **Foil** (F) and **Auto-save** (A) are toggles: with
-  auto-save on, each card is saved as soon as it's recognized. Spread the cards out so they
+  auto-save on, each card is saved as soon as it's recognized. **Proxies** (X) saves every card
+  as a proxy while it's on (handy for a proxy deck). Spread the cards out so they
   don't overlap. Cards in a pile or cut off at the edge of the picture can't be read.
 - **This session**: every card you've saved, with totals per bin, **Undo last**, and
   **Download CSV** for ManaBox or Moxfield.
@@ -143,7 +145,9 @@ Then open **http://localhost:5000** in your browser. You get:
   filters, sorts and a breakdown for them. With **Select**, **Tag, condition…** changes all the
   picked cards at once. ManaBox imports bring their condition, language and purchase price, and the
   Moxfield, Archidekt, Deckbox and ManaBox exports send them back out. Tap a card to change how many you have, mark it foil, pick a different
-  printing or delete it. **Add a card** adds one you didn't scan. It shows the total value,
+  printing or delete it. **Proxy** marks it as a proxy (Select can mark many at once): proxies are
+  kept and shown with a PROXY badge, but left out of the value, its charts, the most valuable
+  cards, set completion, spares and the wishlist. **Add a card** adds one you didn't scan. It shows the total value,
   how much it changed since you scanned the cards, a value-over-time chart, a breakdown by
   color, rarity, bin and set, and your 10 most valuable cards. Each printing's price is also noted
   once a day (`data/card_prices.json`, about a year kept), so a card's page shows a small price
@@ -189,6 +193,15 @@ Then open **http://localhost:5000** in your browser. You get:
   Pi for a week, in data/edhrec/), or with the most played Commander cards when EDHREC can't be
   reached. Set a most-per-card budget, keep Game Changers out, and press **Swap** or **Make
   these swaps** to change the deck.
+  **Build a deck from your cards** (top of the Decks page) suggests Commander decks your
+  collection can make, best first: for each commander you own, and the most played ones you
+  don't, it picks your cards that fit its colors and theme (a creature type like Goblins, go wide
+  with tokens, +1/+1 counters, the graveyard...), covers ramp, card draw, removal and board wipes,
+  and fills the mana base with your lands and basics. Each idea shows how ready it is to play.
+  Filter by style or colors, only commanders you own, or only spare cards (not already in your
+  other decks), or type any commander's name. Open one to see the whole list and choose what goes
+  in the slots your cards can't fill (EDHREC's picks to get, more lands, or leave them open);
+  **Build this deck** saves it and opens it in the deck builder to change anything.
 - **Card lookup**: search every Commander card (the whole database is on the Pi, so it's
   instant), by name, text, type, color or set and number. Filter by role (ramp, draw, removal…),
   see a card's prices at each Canadian store, every printing, how many you own, which of your
@@ -212,7 +225,7 @@ Then open **http://localhost:5000** in your browser. You get:
   **Prices and card data** shows when the weekly Canadian price check and card database update
   last ran, with buttons to run them now. **Bring in Commander Vault** imports everything from
   a Commander Vault export file (see below).
-- **Bins**: choose what goes into each of the Mk2's four bins with a rule builder, without
+- **Bins**: choose what goes into each of the sorter's bins with a rule builder, without
   editing any code. A rule is any mix of conditions (all or any of them, each one can be
   turned around with NOT): price, no price, foil, extra copies beyond the first N, card type
   (lands, tokens, creatures...), words in the type line, color, color identity, number of
@@ -296,6 +309,34 @@ No webcam yet? Scan photos from your phone instead:
 python scan.py --image card1.jpg card2.jpg --save
 ```
 
+## Where cards are, sorting in passes, checking scans
+
+- **Places** (`/places`): name your boxes, binders and deck boxes. After a sort run (or a
+  session by hand), say which box each bin was emptied into, and every card from that bin
+  remembers it. "Where is this card?" then answers with the box. The Collection page can
+  filter by place and move picked cards. Each copy's place is the `Location` column of
+  `collection.csv`.
+- **Sort in passes** (`/machine/passes`): more piles than the sorter has bins. Pick a way to
+  sort (by color, card type, A to Z, price, mana value or rarity) and the page draws the
+  plan: which stack goes in the hopper for each run and which piles land in which bin. Bins
+  that hold more than one pile go round again. Eight color piles take three runs on four
+  bins. Unread cards drop into a bin of their own. From the second run on (or with "already
+  in my collection" ticked, also on the Machine page) cards are sorted but not saved twice.
+- **Check scans** (`/review`): cards the scanner saved without being sure (a printing with
+  look-alikes it couldn't tell apart, or a match that was only "likely"). Each is shown next
+  to the other cards it could be: tap the right one and that copy is fixed and priced again.
+  The doubt is the `Check` column of `collection.csv`, so it comes along from the Pi.
+- **Cards your decks share** (Decks page): which saved decks list the same card, whether you
+  own a copy for each, and what is still to buy for real (missing, or a proxy stands in).
+- **Wanted cards** (Bins page) can be filled from what a deck is still missing, or from the
+  cards you give in an open trade.
+- **Trades that would work** (Trades page): for each member, their spare cards you are after
+  and your spare cards they are after. Spare means in the trade binder, or copies past what
+  their own decks use. One button fills in the trade; nothing is sent until you press Send.
+- **Import from other apps** (Collection, Sources and imports): pick the file ManaBox,
+  Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or Helvault exported
+  and SortR works out which one it is, or paste a list like `4 Lightning Bolt`.
+
 ## Accounts: everyone has their own cards
 
 Settings, **Accounts**, Turn on accounts. You become the owner: an admin with every
@@ -321,6 +362,22 @@ again to get them back). `data/users.json.bak` next to it is a copy from the las
 which the app uses by itself if `users.json` gets damaged. If neither can be read, the pages
 say "users.json is damaged, so nobody can log in" and only the Pi or server itself gets in:
 put back `users.json` from a backup, or delete it to turn accounts off.
+
+### Trading between members
+
+Every member can look at every other member's collection: **Whose cards** at the top of the
+Collection page (read-only for members; the owner can change any member's cards from there).
+Tap one of their cards and **Ask to trade for this**, or **Select** a few and **Ask to trade**,
+or start on the **Trades** page: pick their cards you want and your cards you'd give, add a
+note and send the offer. They **Accept**, **Decline** or **Counter** it (a counter is a new
+offer back, with the cards already picked); you can cancel yours while it waits. When an
+offer is accepted the cards move between the two collections, with their condition, language
+and tags (not the price paid), and cards that are gone come off the trade binder. If either
+side no longer has a card, nothing is traded. Offers are kept in `data/trade_offers.json`.
+On the Trades page each side's list can show only the cards the other person wants: **On my
+wishlist**, **Missing from my decks** (cards your saved decks need more copies of), or either;
+your own list the same for their wishlist and decks. Wanted cards are marked and listed first.
+Viewers (no Edit permission) can look but not trade.
 
 ## Commander Vault is part of the app now
 
@@ -352,25 +409,54 @@ in `mtgscanner/config.py`. Defaults:
 
 Once a week the app checks the Near Mint price of every card in your collection, decks,
 wishlist and trade binder at Face to Face Games (the main price), then 401 Games, The Mythic
-Store, Hobbiesville, Card Brawlers and L'Univers de la Carte, and saves them in `data/vault_prices.json`. Valuable cards (foils,
-special numbers, $1.50 and up) also get their exact printing's price. The same week it
+Store, Hobbiesville, Card Brawlers and L'Univers de la Carte, and saves them in `data/vault_prices.json`. Every printing
+you own also gets its own price (up to 2,000 printings, the most valuable first), and that
+is the price your card is valued at:
+
+1. **Face to Face Games' price for that exact printing**, in stock or sold out.
+2. If Face to Face Games doesn't list that printing: the next Montreal store that does
+   (Card Brawlers, then L'Univers de la Carte), then Hobbiesville. A price from a store
+   that has none left says "sold out there": it's the store's price, but nobody can buy
+   at it today.
+3. If no store lists it: Scryfall's US price of that same printing and finish, converted
+   with the Bank of Canada's exchange rate for the day. The card's price then says
+   "Scryfall US price", so you can tell an estimate from a store's price.
+
+"That exact printing" means the product a store sells has the card's name, its set, its
+collector number and its finish, in English and Near Mint (`mtgscanner/exact.py` reads each
+store's titles and SKUs). A store price for another printing of the same card is never
+used, a foil copy is never priced as a non-foil one, and signed, serial-numbered, oversized
+and other-language copies are left out. When the app can't be sure a product is your
+printing, the card gets no store price rather than a wrong one. Two limits: a printing sold
+as both foil and etched foil under one collector number is priced as the foil, and prices
+are for Near Mint copies whatever your copy's condition.
+
+The per-name prices are only used where there is no printing, like the Commander card list
+and decklists. Store prices are kept honest between checks: a printing the stores stopped
+listing loses its price, one whose store didn't answer keeps its last price for three weeks
+at most, and after an update that changes how printings are matched every saved printing
+price is thrown out and looked up again. The same week it
 updates the Commander card database (`data/carddb.json`, from Scryfall's bulk data) that Card
-lookup and the deck builder use. **Settings, Prices and card data** runs either one now. Cards
-the stores haven't priced fall
-back to Scryfall's USD price, converted with the Bank of Canada's exchange rate for the
-day. While the app runs it also checks Scryfall for today's price of each card it
-recognizes (start it with `--offline` to skip that and use the database's prices). The rate is fetched once a day and saved in `data/usd_cad.json`. Offline, it uses the
+lookup and the deck builder use. **Settings, Prices and card data** runs either one now.
+While the app runs it also fetches today's Scryfall prices for your whole collection twice
+a day, and for each card it recognizes (start it with `--offline` to skip that and use the
+database's prices). The rate is fetched once a day and saved in `data/usd_cad.json`. Offline, it uses the
 last saved rate, or `USD_TO_CAD` in `config.py`. The `data/` folder is never committed, so
 your prices stay on your computer.
 
 ### Montreal prices
 
 When the scanner recognizes a card, the card panel shows what it costs in Montreal today:
-Face to Face Games first, then Card Brawlers and L'Univers de la Carte. Each store's price
-is for that exact printing when the store has it ("this printing"), otherwise its cheapest
-copy ("cheapest"), and each one links to the store's page. Answers are kept for 12 hours.
-The Collection has a **Montreal** column (Face to Face Games' price, or the next Montreal
-store's) from the weekly price check, and each card's details list every Montreal store.
+Face to Face Games first, then Card Brawlers and L'Univers de la Carte. Only that exact
+printing counts (the collector number and the set must both match, and the finish): a
+store that only has other printings of the card shows nothing rather than a wrong price.
+Each price links to the store's page for that printing, and a sold-out copy says so.
+Answers are kept for 12 hours. What the stores say is also saved as that printing's price
+right away, so a card you scan today is valued at Montreal's price today instead of waiting
+for the weekly check.
+The Collection has a **Montreal** column (Face to Face Games' price for that printing, or
+the next Montreal store's when Face to Face Games doesn't list it), and each card's details
+list every Montreal store.
 
 Carta Magica and L'Expédition run on Crystal Commerce, which refuses automated requests, and
 Le Valet d'Coeur sits behind a bot check, so the app can't read their prices. The card panel
@@ -398,10 +484,12 @@ pytest
 
 The parts list is [SHOPPING.md](SHOPPING.md): a Raspberry Pi 5 with Camera Module 3, four
 MG90S servos on a PCA9685 servo board (with its own 5 V supply, apart from the Pi's), and the
-feeder motor and its driver. The Mk2 build is in [`hardware/mk2/MK2.md`](hardware/mk2/MK2.md).
+feeder motor and its driver. The current machine is the Mault sorter: how the same electronics
+fit it is in [`hardware/mault/MAULT.md`](hardware/mault/MAULT.md). The machine before it, the
+Sorter Mk2, is in [`hardware/mk2/MK2.md`](hardware/mk2/MK2.md).
 
-Sorting already works: **Machine → Start sorting** feeds each card, scans it, and drops it
-into its bin ([`mtgscanner/machine.py`](mtgscanner/machine.py) moves the parts,
+On the Sorter Mk2 and the first machine, **Machine → Start sorting** feeds each card, scans it,
+and drops it into its bin (on the Mault sorter the bin and feed test buttons work; full runs follow) ([`mtgscanner/machine.py`](mtgscanner/machine.py) moves the parts,
 [`mtgscanner/sort_run.py`](mtgscanner/sort_run.py) runs the sort).
 
 **Machine → Machine health** (`/machine/health`) shows everything the sorter reports in one

@@ -20,7 +20,7 @@ from flask import jsonify, request, send_from_directory
 from . import accounts, config
 from .ca_prices import BASICS
 from .database import Card
-from .library import holdings, read_rows
+from .library import holdings, qty, read_rows
 from .live import card_from_scryfall
 from .sorting import card_price
 
@@ -134,8 +134,11 @@ def check(text: str, rows: list[dict], matcher, vault=None, live=None) -> dict:
             "missing": missing, "found": found or basic, "image": image, "extra": extra, "basic": basic,
             "price": price if missing else None,
             "cost": round(price * missing, 2) if missing and price is not None else None,
-            "where": [{"set": i["set"], "number": i["number"], "foil": i["foil"], "qty": i["qty"],
-                       "bin": i["bin"], "sorted_into": i["sorted_into"]} for i in mine],
+            "where": [{"set": i["set"], "number": i["number"], "foil": i["foil"], "proxy": i["proxy"],
+                       "qty": i["qty"], "bin": i["bin"], "sorted_into": i["sorted_into"]} for i in mine],
+            # How many of the copies used are proxies: they fill the deck, but aren't the real card
+            # (the real copies are used first).
+            "proxies": 0 if basic else max(0, have - sum(i["qty"] for i in mine if not i["proxy"])),
         })
     counted = [x for x in lines if not x["extra"]]
     need = sum(x["need"] for x in counted)
@@ -149,6 +152,7 @@ def check(text: str, rows: list[dict], matcher, vault=None, live=None) -> dict:
         "unpriced": sum(x["missing"] for x in counted if x["missing"] and x["cost"] is None),
         "unknown": [x["asked"] for x in counted if not x["found"]],
         "percent": round(100 * have / need) if need else 0,
+        "proxies": sum(x["proxies"] for x in counted),
     }
 
 
@@ -225,6 +229,53 @@ def delete_deck(deck_id: str) -> bool:
             return False
         _write(keep)
         return True
+
+
+# --- Cards your decks still need (the Scan page marks them) ----------------------------
+
+def _mtime(path: Path):
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+_needs_cache: dict = {}
+_needs_lock = threading.Lock()
+
+
+def deck_needs() -> dict[str, list[str]]:
+    """{name key: [deck names]}: the cards your saved decks are still short of (fewer copies
+    in your collection than the deck asks for), for whoever is acting. Basic lands,
+    Maybeboard and Tokens never count. Re-worked only when the decks or the collection
+    change: the Scan page asks several times a second."""
+    dpath, cpath = decks_file(), accounts.collection_csv()
+    sign = (str(dpath), _mtime(dpath), str(cpath), _mtime(cpath))
+    with _needs_lock:
+        hit = _needs_cache.get(str(dpath))
+        if hit and hit[0] == sign:
+            return hit[1]
+    out: dict[str, list[str]] = {}
+    decks = load_decks()
+    if decks:
+        owned: dict[str, int] = {}
+        for r in read_rows(cpath):
+            key = name_key(r.get("Name") or "")
+            owned[key] = owned.get(key, 0) + qty(r)
+        for d in decks:
+            need: dict[str, int] = {}
+            for w in parse(d.get("text", "")):
+                key = name_key(w["name"])
+                if w["section"] in EXTRA_SECTIONS or key in BASICS:
+                    continue
+                need[key] = need.get(key, 0) + w["qty"]
+            name = str(d.get("name") or "Untitled deck")
+            for key, n in need.items():
+                if owned.get(key, 0) < n:
+                    out.setdefault(key, []).append(name)
+    with _needs_lock:
+        _needs_cache[str(dpath)] = (sign, out)
+    return out
 
 
 # --- Web routes ------------------------------------------------------------------------------

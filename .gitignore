@@ -3,3 +3,7 @@ __pycache__/
 .pytest_cache/
 mtg-sorter/data/
 AfterDark/
+mtg-sorter/bench/cache
+.coverage
+htmlcov/
+node_modules/

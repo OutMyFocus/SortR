@@ -1,5 +1,6 @@
-// Montreal store prices for one card: Face to Face Games first, then Card Brawlers and
-// L'Univers de la Carte (see mtgscanner/montreal.py). Used by the scanner's card panel
+// Montreal store prices for one exact printing (set, collector number, foil): Face to Face
+// Games first, then Card Brawlers and L'Univers de la Carte (see mtgscanner/montreal.py).
+// A store that only has other printings of the card shows nothing. Used by the scanner's card panel
 // and the Collection's card details:  Montreal.show(element, card)
 window.Montreal = (() => {
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -34,12 +35,11 @@ window.Montreal = (() => {
     const when = d.checked === "today" ? "today" : d.date ? `price check of ${d.date}` : "";
     const rows = (d.stores || []).map((s, i) => `<li class="${i === 0 ? "first" : ""} ${s.in_stock === false ? "out" : ""}">
         ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title || s.store)}">${esc(s.store)}</a>` : `<span>${esc(s.store)}</span>`}
-        <span class="tag ${s.exact ? "exact" : ""}">${[s.exact ? "this printing" : d.checked === "today" && s.checked !== "weekly" ? "cheapest" : "",
-            d.checked === "today" && s.checked === "weekly" ? "weekly price" : ""].filter(Boolean).join(" · ")}${s.in_stock === false ? " · out of stock" : ""}</span>
+        <span class="tag exact">${["this printing", s.checked === "weekly" && d.checked === "today" ? "weekly price" : ""].filter(Boolean).join(" · ")}${s.in_stock === false ? " · out of stock" : ""}</span>
         <b>${money(s.price)}</b></li>`).join("");
     const links = (d.links || []).map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.store)}</a>`).join(" · ");
     el.innerHTML = `<div class="mtl-head">Montreal stores <small>${esc(when)}${d.foil ? " · foil" : ""} · Near Mint</small></div>
-      ${rows ? `<ul>${rows}</ul>` : `<div class="note">No Montreal store lists this card right now.</div>`}
+      ${rows ? `<ul>${rows}</ul>` : `<div class="note">No Montreal store lists this exact printing${d.foil ? " in foil" : ""} right now.</div>`}
       ${links ? `<div class="mtl-links">Also check: ${links}</div>` : ""}`;
   }
 
@@ -62,11 +62,13 @@ window.Montreal = (() => {
     }
   }
 
-  // The Collection table's Montreal cell: Face to Face Games' price, else the next store's.
+  // The Collection table's Montreal cell: Face to Face Games' price for this exact printing,
+  // or the next Montreal store's (named under the price) when it doesn't list it.
   function cell(c) {
     if (!c.mtl) return "";
-    const f2f = c.mtl.store === "Face to Face Games";
-    return `${money(c.mtl.price)}${f2f ? "" : `<small class="mtl-store">${esc(c.mtl.store)}</small>`}`;
+    const notes = [c.mtl.store === "Face to Face Games" ? "" : c.mtl.store, c.mtl.in_stock === false ? "sold out" : ""];
+    const note = notes.filter(Boolean).join(" · ");
+    return `${money(c.mtl.price)}${note ? `<small class="mtl-store">${esc(note)}</small>` : ""}`;
   }
 
   return { show, cell };

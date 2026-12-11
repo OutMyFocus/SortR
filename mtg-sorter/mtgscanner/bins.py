@@ -84,12 +84,17 @@ def add_bins_routes(app, scanner, web_dir):
 
     def answer(rules=None):
         rules = rules or sort_rules.load()
+        piles = sort_rules.whose() != sort_rules.MACHINE
         taken: dict[str, int] = {}
         split = preview(rules, items(), taken, getattr(scanner, "live", None))
         hits = split.pop("_rules")
         return jsonify({
             "rules": rules,
             "custom": sort_rules.is_custom(),
+            # "piles": the logged-in account's own piles for hand scans; "bins": the sorter's
+            "mode": "piles" if piles else "bins",
+            "can": {"bins": not accounts.enabled() or accounts.can("machine"),
+                    "piles": bool(accounts.enabled() and accounts.current() and accounts.can("scan"))},
             "preview": split,
             "rule_hits": hits,
             "types": sort_rules.TYPES,
@@ -101,24 +106,19 @@ def add_bins_routes(app, scanner, web_dir):
             "rarities": sort_rules.RARITIES,
             "bins": sort_rules.BINS,
             # the bins with a tray on this sorter; a card for any other bin (bin 0 on the
-            # Mk1) drops into fallback_tray, as a sort run does it with these rules
-            "trays": sorted(sort_rules.trays()),
-            "fallback_tray": SortRun.tray_for(rules, 0),
+            # Mk1) drops into fallback_tray, as a sort run does it with these rules.
+            # Piles are on a table: every numbered pile is real.
+            "trays": [b for b in sort_rules.BINS if b] if piles else sorted(sort_rules.trays()),
+            "fallback_tray": None if piles else SortRun.tray_for(rules, 0),
             "decks": [{"id": k, "name": d["name"], "ci": d["ci"], "cards": len(d["names"])}
                       for k, d in sort_rules.deck_info().items()],
             "wishlist": len(wishlist.load_items()),
         })
 
-    @app.get("/bins")
-    def bins_page():
-        return send_from_directory(web_dir, "bins.html")
-
-    @app.get("/api/bins")
-    def bins_get():
+    def get():
         return answer()
 
-    @app.post("/api/bins/preview")
-    def bins_preview():
+    def check():
         """Rules from the page, checked but not saved, or {preset: name}."""
         js = body()
         try:
@@ -128,23 +128,87 @@ def add_bins_routes(app, scanner, web_dir):
             return jsonify({"error": str(e)}), 400
         return answer(rules)
 
-    @app.post("/api/bins")
-    def bins_save():
+    def save():
         try:
             rules = sort_rules.save(body())
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         return answer(rules)
 
+    def reset():
+        sort_rules.reset()
+        return answer()
+
+    # The same four addresses twice: /api/bins for the sorter's bins, /api/piles for the
+    # logged-in account's own piles (the cards it scans by hand).
+    def under(prefix, which):
+        def wrap(view):
+            def go():
+                if which != sort_rules.MACHINE and not (accounts.enabled() and accounts.current()):
+                    return jsonify({"error": "Piles of your own need accounts: turn them on in Settings, Accounts."}), 400
+                sort_rules.use(which)
+                return view()
+            return go
+        name = prefix.strip("/").replace("/", "_")
+        app.add_url_rule(prefix, f"{name}_get", wrap(get), methods=["GET"])
+        app.add_url_rule(prefix, f"{name}_save", wrap(save), methods=["POST"])
+        app.add_url_rule(prefix + "/preview", f"{name}_preview", wrap(check), methods=["POST"])
+        app.add_url_rule(prefix + "/reset", f"{name}_reset", wrap(reset), methods=["POST"])
+
+    under("/api/bins", sort_rules.MACHINE)
+    under("/api/piles", "own")
+
+    @app.get("/bins")
+    def bins_page():
+        return send_from_directory(web_dir, "bins.html")
+
+    def trades_to_pull() -> list[dict]:
+        """The open trades the logged-in member gives cards in: [{id, with, cards}]."""
+        me = accounts.current() if accounts.enabled() else None
+        if not me:
+            return []
+        from . import offers
+        out = []
+        for o in offers.load():
+            if o.get("status") != offers.OPEN or me not in (o.get("from"), o.get("to")):
+                continue
+            mine = o.get("give") if o.get("from") == me else o.get("get")
+            if mine:
+                other = o["to"] if o.get("from") == me else o["from"]
+                out.append({"id": o["id"], "with": offers.name_of(other), "cards": sum(c["qty"] for c in mine),
+                            "_cards": mine})
+        return out
+
+    @app.get("/api/bins/wanted/sources")
+    def bins_wanted_sources():
+        """What the wanted list can be filled from, besides the decks: the open trades."""
+        return jsonify({"trades": [{k: v for k, v in t.items() if k != "_cards"} for t in trades_to_pull()]})
+
     @app.post("/api/bins/wanted/list")
     def bins_wanted_list():
-        """A list for the wanted panel, from {deck: id} or {wishlist: true}: {text, source}."""
+        """A list for the wanted panel: {text, source}. From {deck: id} (with missing: true
+        only the cards the deck is still short of), {wishlist: true} or {trade: offer id}
+        (the cards you give in that trade, to pull them out of your boxes)."""
         js = body()
+        if js.get("trade"):
+            t = next((t for t in trades_to_pull() if t["id"] == str(js["trade"])), None)
+            if t is None:
+                return jsonify({"error": "That trade isn't open any more"}), 404
+            return jsonify({"text": "\n".join(f"{c['qty']} {c['name']}" for c in t["_cards"]),
+                            "source": f"Trade with {t['with']}"})
         if js.get("deck"):
             deck = next((d for d in decks.load_decks() if d["id"] == str(js["deck"])), None)
             if deck is None:
                 return jsonify({"error": "That deck isn't saved"}), 404
-            return jsonify({"text": deck.get("text") or "", "source": deck.get("name") or "Deck"})
+            name = deck.get("name") or "Deck"
+            if js.get("missing"):
+                with scanner.lock:
+                    rows = read_rows(accounts.collection_csv())
+                found = decks.check(deck.get("text") or "", rows, scanner.matcher, scanner.vault, None)
+                short = [x for x in found["lines"] if x["missing"]]
+                return jsonify({"text": "\n".join(f"{x['missing']} {x['asked']}" for x in short),
+                                "source": f"{name} (still missing)"})
+            return jsonify({"text": deck.get("text") or "", "source": name})
         if js.get("wishlist"):
             items = wishlist.load_items()
             return jsonify({"text": "\n".join(f"{max(1, int(i.get('qty') or 1))} {i['name']}" for i in items),
@@ -156,6 +220,7 @@ def add_bins_routes(app, scanner, web_dir):
         """Change only the wanted list and keep the rest of the saved rules (the deck page's
         Pull from bulk button): {on, bin, text | cards | deck, ...}."""
         js = body()
+        sort_rules.use(sort_rules.MACHINE)   # pulling from bulk is the sorter's job
         current = sort_rules.load()
         wanted = {**current.get("wanted", {}), **js}
         if js.get("deck"):
@@ -170,8 +235,3 @@ def add_bins_routes(app, scanner, web_dir):
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         return answer(rules)
-
-    @app.post("/api/bins/reset")
-    def bins_reset():
-        sort_rules.reset()
-        return answer()

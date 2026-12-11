@@ -70,8 +70,9 @@ class Live:
         self._pool = ThreadPoolExecutor(max_workers=2)
         self.sleep = time.sleep
 
-    def _get(self, url: str, body: dict | None = None) -> dict | None:
-        """Fetch JSON, politely spaced out. Returns None if the internet or Scryfall is down.
+    def _get(self, url: str, body: dict | None = None, missing=None) -> dict | None:
+        """Fetch JSON, politely spaced out. Returns None if the internet or Scryfall is down,
+        and `missing` when Scryfall answers that there's no such thing (404).
         A search or /cards/collection request that Scryfall turns away as busy (429) or
         fails on its side (5xx) is tried once more, after the wait Scryfall asks for."""
         slow = any(part in url for part in SLOW)
@@ -85,6 +86,8 @@ class Live:
                 return self.fetch(url) if body is None else self.fetch(url, body)
             except requests.HTTPError as e:
                 code = getattr(e.response, "status_code", 0) or 0
+                if code == 404:
+                    return missing
                 if attempt or not (code == 429 or code >= 500):
                     return None
                 try:
@@ -154,9 +157,33 @@ class Live:
         js = self._cached(card_id)
         return js.get("prices") if js else None
 
+    def finishes(self, card_id: str) -> list | None:
+        """The finishes this printing was made in (nonfoil, foil, etched), when it was fetched."""
+        js = self._cached(card_id)
+        return js.get("finishes") if js else None
+
     def card(self, card_id: str) -> Card | None:
         js = self.card_json(card_id)
         return card_from_scryfall(js) if js else None
+
+    def finishes_at(self, set_code: str, number: str) -> tuple | None:
+        """The finishes ("nonfoil", "foil", "etched") of the card with this set and collector
+        number: () when Scryfall has no such card, None when it couldn't be asked. Used for
+        a number with a ★, to know what the same number without the star is (exact.py)."""
+        key = (str(set_code).strip().lower(), str(number).strip().lower())
+        with self._lock:
+            known = getattr(self, "_at", None)
+            if known is None:
+                known = self._at = {}
+            if key in known:
+                return known[key]
+        js = self._get(f"{API}/cards/{quote(key[0])}/{quote(key[1])}", missing={})
+        if js is None or (js and not isinstance(js.get("finishes"), list)):
+            return None
+        found = tuple(js.get("finishes") or ())
+        with self._lock:
+            known[key] = found
+        return found
 
     def printings(self, name: str, limit: int = 400) -> list[Card]:
         """Every paper printing of a card, newest first."""

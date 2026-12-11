@@ -19,7 +19,15 @@ from .database import Card
 COLUMNS = ["Name", "Quantity", "Set code", "Set name", "Collector number", "Foil", "Rarity",
            "Scryfall ID", "Price CAD", "Price source", "Bin", "Scanned at", "Source",
            # Filled in on the Collection page (blank: near mint, English, price not known, no tags)
-           "Condition", "Language", "Purchase price", "Tags"]
+           "Condition", "Language", "Purchase price", "Tags",
+           # "yes" for a proxy (a printed copy, not the real card): kept, but worth nothing
+           "Proxy",
+           # Where the copy is kept (a box, a binder, a deck box): set on the Places page when
+           # a bin is emptied, or on the Collection page. Blank: not put away yet.
+           "Location",
+           # Set when the scanner saved a card it wasn't sure of (the Check scans page, review.py):
+           # "printing" or "look", then the ids of the other cards it could be. Blank: fine.
+           "Check"]
 # The columns the scanner fills in itself, in order (add_card writes these, the rest blank).
 SCANNED_COLUMNS = COLUMNS[:13]
 
@@ -146,11 +154,37 @@ def remove_entry(path: Path, card_id: str, scanned_at: str) -> bool:
         return False
 
 
+def set_bin(path: Path, card_id: str, scanned_at: str, label: str) -> bool:
+    """Change the Bin of one saved card (matched like remove_entry): a sort run dropped it
+    into another bin than the one it was saved with (a wanted card, a full bin, bin 0)."""
+    with COLLECTION_LOCK:
+        if not path.exists():
+            return False
+        rows = _read_lists(path)
+        if not rows:
+            return False
+        head = rows[0]
+        try:
+            id_col, at_col, bin_col = head.index("Scryfall ID"), head.index("Scanned at"), head.index("Bin")
+        except ValueError:
+            return False
+        for i in range(len(rows) - 1, 0, -1):
+            r = rows[i]
+            if len(r) > max(id_col, at_col, bin_col) and r[id_col] == card_id and r[at_col] == scanned_at:
+                if r[bin_col] != label:
+                    r[bin_col] = label
+                    replace_csv(path, [], rows, plain=True)
+                return True
+        return False
+
+
 def add_card(path: Path, card: Card, foil: bool, bin_label: str, price: tuple[float | None, str],
-             origin: str = "") -> str:
+             origin: str = "", proxy: bool = False, check: str = "") -> str:
     """price is (CAD price, source), as returned by sorting.card_price(). `origin` goes in
     the Source column: who the card came from (a name typed on a phone; blank for the
-    machine). Returns the time it was saved, which remove_entry() uses to find it again."""
+    machine). proxy: it's a proxy, not the real card (the Proxy column says yes). check: the
+    scanner's doubt about it, for the Check scans page (review.doubt).
+    Returns the time it was saved, which remove_entry() uses to find it again."""
     with COLLECTION_LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
         ensure_columns(path)
@@ -175,5 +209,5 @@ def add_card(path: Path, card: Card, foil: bool, bin_label: str, price: tuple[fl
                 bin_label,
                 scanned_at,
                 origin,
-            ] + [""] * (len(COLUMNS) - len(SCANNED_COLUMNS)))
+            ] + [{"Proxy": "yes" if proxy else "", "Check": check}.get(c, "") for c in COLUMNS[len(SCANNED_COLUMNS):]])
     return scanned_at
