@@ -1,0 +1,52 @@
+name: Report a problem
+description: Something in SortR or the sorting machine doesn't work the way it should.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Short is fine: what you did, what happened, what you expected.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did SortR do instead?
+      placeholder: "I scanned a foil Sol Ring and it was saved as the non-foil printing."
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      options:
+        - Card scanning or recognition
+        - Prices
+        - Collection, decks or wishlist
+        - Bins and sorting rules
+        - The sorting machine (servos, sensors, camera)
+        - Phone or tablet
+        - Install, Docker or updates
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SortR version
+      description: Settings > About SortR shows it. The "Report a problem" button there fills it in for you.
+      placeholder: "e.g. 4e6714f"
+  - type: dropdown
+    id: runs-on
+    attributes:
+      label: How do you run SortR?
+      options:
+        - Docker image (home server)
+        - Raspberry Pi
+        - From source with Python
+        - Not sure
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
+      description: Drag pictures in here. Logs are on the Machine health page (Download logs).

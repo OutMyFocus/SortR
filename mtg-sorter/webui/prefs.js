@@ -1,0 +1,81 @@
+// Your settings follow your account to every device (mtgscanner/prefs.py).
+//
+// The server puts your saved settings at the top of every page (window.SORTR_PREFS), and
+// this script copies them into the browser before any page script reads them. After that,
+// every setting a page saves in the browser is also sent to your account, so the next
+// phone, tablet or computer you open SortR on looks and behaves the same.
+(function () {
+  "use strict";
+  const boot = window.SORTR_PREFS;
+  let ls;
+  try { ls = window.localStorage; } catch (e) { return; }
+  if (!boot || !ls || window.__sortrPrefs) return;
+  window.__sortrPrefs = true;
+
+  // Kept on this device only: which camera and its view, whose cards this device scans into,
+  // the name typed on this scanner, the Play page's full-screen table, the card database copy.
+  const DEVICE_ONLY = /^(mtg-cam-|mtg-scanner-who$|mtg-scan-for$|mtg-life-table$|sortr-prefs-)/;
+  const synced = k => typeof k === "string" && /^(mtg-|sortr-)/.test(k) && !DEVICE_ONLY.test(k);
+  const USER_KEY = "sortr-prefs-user";
+
+  const proto = Object.getPrototypeOf(ls);
+  const rawSet = proto.setItem, rawRemove = proto.removeItem;
+  const localKeys = () => { const out = []; for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (synced(k)) out.push(k); } return out; };
+
+  // 1. Bring this device in line with the account.
+  function apply(values) {
+    let changed = false;
+    try {
+      for (const k of localKeys()) if (!(k in values)) { rawRemove.call(ls, k); changed = true; }
+      for (const [k, v] of Object.entries(values)) if (synced(k) && ls.getItem(k) !== v) { rawSet.call(ls, k, v); changed = true; }
+    } catch (e) { }
+    return changed;
+  }
+  const pending = {};
+  let lastUser = null;
+  try { lastUser = ls.getItem(USER_KEY); } catch (e) { }
+  if (boot.saved) {
+    apply(boot.values || {});
+  } else if (lastUser === null || lastUser === boot.user) {
+    // The account never saved any: this device's settings become the account's.
+    try { for (const k of localKeys()) pending[k] = ls.getItem(k); } catch (e) { }
+  } else {
+    apply({});   // someone else used this device last: start from the plain settings
+  }
+  try { rawSet.call(ls, USER_KEY, boot.user || ""); } catch (e) { }
+
+  // 2. Send every change to the account (a moment later, so a burst of taps is one request).
+  let timer = null;
+  function send(beacon) {
+    clearTimeout(timer); timer = null;
+    const keys = Object.keys(pending);
+    if (!keys.length) return;
+    const set = {}; for (const k of keys) { set[k] = pending[k]; delete pending[k]; }
+    const body = JSON.stringify({ set });
+    if (beacon && navigator.sendBeacon && navigator.sendBeacon("/api/prefs", new Blob([body], { type: "application/json" }))) return;
+    fetch("/api/prefs", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: body.length < 60000, credentials: "same-origin" })
+      .then(r => { if (!r.ok && r.status >= 500) throw new Error(); })
+      .catch(() => { for (const k of keys) if (!(k in pending)) pending[k] = set[k]; later(5000); });
+  }
+  function later(ms) { if (!timer) timer = setTimeout(() => send(false), ms || 600); }
+  proto.setItem = function (k, v) {
+    rawSet.call(this, k, v);
+    if (this === ls && synced(k)) { pending[k] = String(v); later(); }
+  };
+  proto.removeItem = function (k) {
+    rawRemove.call(this, k);
+    if (this === ls && synced(k)) { pending[k] = null; later(); }
+  };
+  if (Object.keys(pending).length) later(50);
+  addEventListener("pagehide", () => send(true));
+
+  // 3. Back on a page left open: pick up what another device changed meanwhile.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { send(true); return; }
+    if (Object.keys(pending).length) return;
+    fetch("/api/prefs", { credentials: "same-origin" }).then(r => r.ok ? r.json() : null).then(d => {
+      if (!d || !d.saved || d.user !== (boot.user || "") || Object.keys(pending).length) return;
+      if (apply(d.values || {})) window.dispatchEvent(new CustomEvent("sortr-prefs", { detail: d.values }));
+    }).catch(() => { });
+  });
+})();

@@ -15,13 +15,15 @@ config.py on the Pi would: see deploy/update.sh).
 """
 
 import copy
+import functools
 import json
+import math
 import threading
 import time
 
 from flask import jsonify, request, send_from_directory
 
-from . import config, health
+from . import config, health, pusher_check
 
 
 def settings_file():
@@ -40,24 +42,70 @@ def load_saved() -> dict:
         return {}
 
 
-MODELS = {"mk1": "First machine", "mk2": "Sorter Mk2"}
+MODELS = {"mk1": "First machine", "mk2": "Sorter Mk2", "mault": "Mault sorter"}
 
 
 def model_of(saved: dict) -> str:
-    """The machine this is: what was saved, else config.MACHINE_MODEL (Mk2; Nic only has that one now)."""
+    """The machine this is: what was saved, else config.MACHINE_MODEL (the Mault sorter)."""
     if saved.get("model") in MODELS:
         return saved["model"]
-    return getattr(config, "MACHINE_MODEL", "mk2")
+    return getattr(config, "MACHINE_MODEL", "mault")
 
 
-def parts_for(model: str) -> dict:
-    """{part: (channel, {position: angle})} as config.py has them, for that machine."""
+def eject_of(saved: dict) -> str:
+    """The Mault sorter's card ejector: "flaps" (tilt flaps) or "pusher" (pusher + side
+    paddles), as the Calibrate page saved it, else config.MAULT_EJECT."""
+    eject = saved.get("mault_eject", getattr(config, "MAULT_EJECT", "pusher"))
+    return "flaps" if eject == "flaps" else "pusher"
+
+
+def is_mault_parts(parts) -> bool:
+    return parts is config.SERVOS_MAULT or parts is getattr(config, "SERVOS_MAULT_FLAPS", None)
+
+
+def parts_for(model: str, saved: dict | None = None) -> dict:
+    """{part: (channel, {position: angle})} as config.py has them, for that machine (the
+    Mault sorter's tilt-flap parts when that ejector is saved)."""
+    if model == "mault":
+        if eject_of(load_saved() if saved is None else saved) == "flaps":
+            return config.SERVOS_MAULT_FLAPS
+        return config.SERVOS_MAULT
     return config.SERVOS_MK2 if model == "mk2" else config.SERVOS
+
+
+def per_model(model: str, name: str, default=None):
+    """config.<NAME>_MK2 or _MAULT for those machines, config.<NAME> for the first one."""
+    suffix = {"mk2": "_MK2", "mault": "_MAULT"}.get(model, "")
+    return getattr(config, name + suffix, default)
 
 
 class Busy(RuntimeError):
     """Something else is driving the machine right now (a sort run, a tuning run, a card
     being fed): the Machine page's buttons wait until it has stopped."""
+
+
+def saves(method):
+    """For every Machine method that reads the settings file, changes something and writes it
+    back: one at a time. The camera check saves its trim from the sort run's thread, so a
+    Save pressed on a page at that moment used to be able to read the file before the trim
+    went in and write it back without it (or the other way round). (Nic, 2026-11-30)"""
+    @functools.wraps(method)
+    def one_at_a_time(self, *args, **kwargs):
+        with self._saving:
+            return method(self, *args, **kwargs)
+    return one_at_a_time
+
+
+class PusherOff(RuntimeError):
+    """The camera sees a Mault pusher off centre and the nudges didn't bring it back: stop
+    rather than keep sorting (Nic, 2026-11-30)."""
+
+
+# The Mault sorter's hopper and gate sensors are read only once the Machine health page's
+# bin-full switch is on (they share its pins and its switch): said in the switch's own words.
+SENSORS_OFF = ("module 1's gate sensor is switched off: on Machine health, turn on \"Bin-full sensors "
+               "(TCRT5000) are wired\" (on the Mault sorter it switches on the hopper and gate sensors too), "
+               "then press Start again")
 
 
 def busy_message(who: str) -> str:
@@ -72,7 +120,11 @@ def claim(machine, who: str):
     lock = getattr(machine, "run_lock", None)
     if lock is None:
         return
-    if who == "tuning run" and getattr(machine, "model", lambda: "mk1")() == "mk2":
+    model = getattr(machine, "model", lambda: "mk1")()
+    if model == "mault" and who in ("tuning run", "one-card feed", "test run"):
+        raise RuntimeError(f"The {who} doesn't drive the Mault sorter yet. Use Start sorting, or the "
+                           "Calibrate page's feed and Bin buttons.")
+    if who == "tuning run" and model == "mk2":
         raise RuntimeError(f"The {who} doesn't drive Mk2 yet. Set each part's angles on the Machine page "
                            "and try the Bin buttons; runs come once those work.")
     with lock:
@@ -113,6 +165,20 @@ class Machine:
         self.run = None           # what drives the machine on its own right now (see claim)
         self._relay = None        # Mk2's power relay, once switched on
         self.relay_error = None
+        # The Mault pusher's camera check (pusher_check.py; Nic, 2026-11-30)
+        self.look = None             # look(settle, timeout) -> picture or None; feed_watch sets it on the computer with the camera
+        self._saving = threading.RLock()   # held over every read-change-write of the settings file (see saves)
+        self._trims = None           # {channel: degrees} the camera check keeps under a Mault pusher (read when first needed; _write forgets it)
+        self._nudges = {}            # channel -> this stay's extra degrees from the camera check (never saved)
+        self._camera_proposal = {}   # part -> (time.monotonic(), reference, trim under the sweep) from Camera calibrate, waiting for Save
+        self.camera_last = {}        # part -> the last check, for the page
+        self.camera_counts = {"ok": 0, "fixed": 0, "unsure": 0, "unseen": 0, "moved": 0, "stuck": 0}
+        self._unseen_row = {}        # part -> checks in a row that couldn't be done
+        # Mault: cards that have come into module 1, counted from its gate sensor (watch_arrivals).
+        # The scanner starts afresh each time it goes up, so two or three copies of the same
+        # card fed one after another each count (Nic, 2026-12-09: they were seen as one card).
+        self.arrivals = 0
+        self._arrivals_thread = None
 
     # --- connecting ---------------------------------------------------------
 
@@ -162,6 +228,7 @@ class Machine:
         """"mk1" (the first machine) or "mk2", as saved on the Machine page."""
         return model_of(load_saved())
 
+    @saves
     def set_model(self, model: str):
         """Switch machines. Every servo lets go first, so nothing holds at the other
         machine's angle; each machine keeps its own saved angles."""
@@ -176,6 +243,7 @@ class Machine:
             pass     # no servo board here: nothing is holding anyway
         saved["model"] = model
         self._write(saved)
+        self._nudges.clear()
         if model == "mk2":
             self.power_on()
 
@@ -185,12 +253,59 @@ class Machine:
 
     @staticmethod
     def _servos_key(model: str) -> str:
-        return "servos_mk2" if model == "mk2" else "servos"
+        return {"mk2": "servos_mk2", "mault": "servos_mault"}.get(model, "servos")
+
+    def mault_modules(self) -> int:
+        """How many Mault sorting modules are built (1 or 2): config.MAULT_MODULES until the
+        Calibrate page saves another number."""
+        n = load_saved().get("mault_modules", getattr(config, "MAULT_MODULES", 2))
+        return 2 if n == 2 else 1
+
+    @saves
+    def set_mault_modules(self, n: int):
+        """Module 2 built or not. Its servos let go when it's taken away, so none holds."""
+        n = int(n)
+        if n not in (1, 2):
+            raise ValueError("The Mault sorter has 1 or 2 sorting modules")
+        saved = load_saved()
+        saved["mault_modules"] = n
+        self._write(saved)
+        if n == 1:
+            for part, (channel, _) in config.SERVOS_MAULT.items():
+                if part.startswith("m2_"):
+                    try:
+                        self.set_angle(channel, None)
+                    except (RuntimeError, OSError):
+                        pass     # no servo board here: nothing is holding anyway
+
+    def mault_eject(self) -> str:
+        """"flaps" or "pusher": what tips the card off a Mault module (eject_of)."""
+        return eject_of(load_saved())
+
+    @saves
+    def set_mault_eject(self, eject: str):
+        """Tilt flaps or pusher + side paddles. The flaps sit on the pusher's and side paddles'
+        channels with other angles, so those servos let go: nothing is driven to an angle
+        that was saved for the other parts."""
+        if eject not in ("flaps", "pusher"):
+            raise ValueError("The card ejector is \"flaps\" or \"pusher\"")
+        saved = load_saved()
+        saved["mault_eject"] = eject
+        self._write(saved)
+        for part, (channel, _) in config.SERVOS_MAULT.items():
+            if part.endswith(("_push", "_paddle")):
+                try:
+                    self.set_angle(channel, None)
+                except (RuntimeError, OSError):
+                    pass     # no servo board here: nothing is holding anyway
 
     def bins(self) -> dict:
         """The bins this machine can drop into: {number: how}."""
         if self.model() == "mk2":
             return config.SORT_BINS_MK2
+        if self.model() == "mault":
+            built = self.mault_modules()
+            return {b: how for b, how in config.SORT_BINS_MAULT.items() if how[0] is None or how[0] <= built}
         return getattr(config, "SORT_BINS", {1: "left", 2: "centre", 3: "right"})
 
     def stop_part(self) -> str:
@@ -202,7 +317,10 @@ class Machine:
         all_saved = load_saved()
         model = model_of(all_saved)
         saved = all_saved.get(self._servos_key(model), {})
-        parts = copy.deepcopy(parts_for(model))
+        parts = copy.deepcopy(parts_for(model, all_saved))
+        if model == "mault":    # only the modules that are built (Calibrate page)
+            built = self.mault_modules()
+            parts = {p: v for p, v in parts.items() if not (p[:1] == "m" and p[1:2].isdigit() and int(p[1]) > built)}
         for part, positions in saved.items():
             if part in parts and isinstance(positions, dict):
                 for pos, angle in positions.items():
@@ -221,22 +339,31 @@ class Machine:
                 "push": float(saved.get("push", getattr(config, "FEED_PUSH_SECONDS", 0.0)))}
 
     def _write(self, saved: dict):
-        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = settings_file().with_suffix(".tmp")
-        tmp.write_text(json.dumps(saved, indent=2))
-        tmp.replace(settings_file())
+        with self._saving:
+            try:
+                config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = settings_file().with_suffix(".tmp")
+                tmp.write_text(json.dumps(saved, indent=2))
+                tmp.replace(settings_file())
+            finally:
+                # The camera check's trims are read again after any save. Forgotten AFTER the
+                # file is in place: forgotten before, a pusher move in between read the old
+                # file back in and kept its trim after the switch was turned off.
+                self._trims = None
 
+    @saves
     def save_position(self, part: str, position: str, angle: float):
         """Keep an angle as a part's named position, e.g. save_position("pins", "down", 58)."""
         saved = load_saved()
         model = model_of(saved)
-        parts = parts_for(model)
+        parts = parts_for(model, saved)
         if part not in parts or position not in parts[part][1]:
             raise ValueError(f"Unknown part or position: {part} {position}")
         angle = round(max(0.0, min(180.0, float(angle))), 1)
         saved.setdefault(self._servos_key(model), {}).setdefault(part, {})[position] = angle
         self._write(saved)
 
+    @saves
     def save_feeder(self, seconds: float, speed: float, backoff=None, push=None):
         """The timed push's seconds and speed (the speed is Feed one card's too), and, when
         given, Feed one card's forward push after landing and its back-off, in seconds."""
@@ -260,6 +387,7 @@ class Machine:
             out[key] = float(v) if isinstance(v, (int, float)) else float(getattr(config, name))
         return out
 
+    @saves
     def save_sort(self, **timings):
         """Keep drop timings (pins_seconds, doors_seconds, tilt_seconds) from the tuning run."""
         saved = load_saved()
@@ -269,12 +397,14 @@ class Machine:
                 sort[key] = round(min(10.0, max(0.1, float(timings[key]))), 2)
         self._write(saved)
 
+    @saves
     def set_feeder_reverse(self, on: bool):
         """For a motor fitted the other way round: "forward" then turns it backwards."""
         saved = load_saved()
         saved.setdefault("feeder", {})["reverse"] = bool(on)
         self._write(saved)
 
+    @saves
     def reset_saved(self):
         """Back to the angles and feeder settings in config.py. The old file is kept as
         machine_settings.json.bak, so a reset pressed by mistake can be undone by hand.
@@ -285,19 +415,28 @@ class Machine:
             f.replace(f.with_name(f.name + ".bak"))
             if model != "mk1":
                 self._write({"model": model})
+        # the camera check's reference and trims went with the file
+        self._trims = None
+        self._nudges.clear()
+        self._camera_proposal.clear()
+        self.camera_last.clear()
+        self._unseen_row.clear()
 
     def wide_travel(self) -> bool:
         return bool(load_saved().get("wide_travel", config.SERVO_WIDE_TRAVEL))
 
     def home_at_startup(self) -> bool:
         saved = load_saved()
-        if model_of(saved) == "mk2":
-            return bool(saved.get("home_at_startup_mk2", getattr(config, "HOME_AT_STARTUP_MK2", False)))
+        if model_of(saved) in ("mk2", "mault"):
+            model = model_of(saved)
+            return bool(saved.get("home_at_startup_" + model, per_model(model, "HOME_AT_STARTUP", False)))
         return bool(saved.get("home_at_startup", config.HOME_AT_STARTUP))
 
+    @saves
     def set_home_at_startup(self, on: bool):
         saved = load_saved()
-        saved["home_at_startup_mk2" if model_of(saved) == "mk2" else "home_at_startup"] = bool(on)
+        model = model_of(saved)
+        saved["home_at_startup_" + model if model in ("mk2", "mault") else "home_at_startup"] = bool(on)
         self._write(saved)
 
     def pulse_range(self) -> tuple[int, int]:
@@ -306,10 +445,124 @@ class Machine:
         full 180. 90 is 1500 either way, so a horn fitted at 90 stays put."""
         return config.SERVO_PULSE_WIDE if self.wide_travel() else config.SERVO_PULSE
 
+    @saves
     def set_wide_travel(self, on: bool):
         saved = load_saved()
         saved["wide_travel"] = bool(on)
         self._write(saved)
+
+    # --- the Mault pusher's camera check: its settings (pusher_check.py) ------
+
+    def camera_check(self) -> dict:
+        """The camera check as saved: {"on", "ref": {part: reference}, "trim": {part: degrees}}.
+        On means the switch isn't off AND Camera calibrate has been saved, so it comes on by
+        itself the first time and never runs without a reference. A reference or trim that was
+        mangled in the file counts as not there. Not the Mault sorter: off, nothing."""
+        saved = load_saved()
+        if model_of(saved) != "mault" or eject_of(saved) == "flaps":    # the flaps have no pusher to watch
+            return {"on": False, "ref": {}, "trim": {}}
+        raw = saved.get("pusher_camera")
+        raw = raw if isinstance(raw, dict) else {}
+        refs = raw.get("ref") if isinstance(raw.get("ref"), dict) else {}
+        trims = raw.get("trim") if isinstance(raw.get("trim"), dict) else {}
+        most = float(config.PUSHCAM_MAX_TRIM)
+        ref, trim = {}, {}
+        for part in config.MAULT_PUSHERS:
+            clean = pusher_check.clean_ref(refs.get(part))
+            if clean is None:
+                continue
+            ref[part] = clean
+            t = trims.get(part)
+            ok = isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)
+            trim[part] = min(most, max(-most, float(t))) if ok else 0.0
+        return {"on": raw.get("on", True) is not False and bool(ref), "ref": ref, "trim": trim}
+
+    def _camera_saved(self) -> tuple[dict, dict]:
+        """The settings file and its "pusher_camera" part, ready to change and _write."""
+        saved = load_saved()
+        if not isinstance(saved.get("pusher_camera"), dict):
+            saved["pusher_camera"] = {}
+        cam = saved["pusher_camera"]
+        for key in ("ref", "trim"):
+            if not isinstance(cam.get(key), dict):
+                cam[key] = {}
+        return saved, cam
+
+    @saves
+    def set_camera_check(self, on: bool):
+        """The Calibrate page's switch: check the pusher with the camera on every card."""
+        if on and not self.camera_check()["ref"]:
+            raise ValueError("Press Camera calibrate first: the camera has to learn where the dots are.")
+        saved, cam = self._camera_saved()
+        cam["on"] = bool(on)
+        self._write(saved)
+        self._nudges.clear()
+
+    @saves
+    def _save_trim(self, part: str, trim: float):
+        saved, cam = self._camera_saved()
+        cam["trim"][part] = round(float(trim), 1)
+        self._write(saved)
+
+    @saves
+    def camera_reference_save(self, keep: bool, part: str = "m1_push"):
+        """Save (or with keep=False throw away) what the last Camera calibrate found. It only
+        waits 15 minutes: a browser tab left open must not save a sweep from before the camera
+        was moved. The trim that was under the pusher during the sweep is kept with it: the
+        reference is where the dots are with THAT trim under the saved angles, so the pusher
+        stays exactly where the owner just looked at it. (The first version swept bare and
+        put the trim back to 0 here: doing Camera calibrate again after a trim had been
+        learned threw the correction away and called the off-centre place the new centre.)"""
+        if not keep:
+            self._camera_proposal.pop(part, None)
+            return
+        if part not in self._camera_proposal:
+            raise ValueError("Press Camera calibrate first.")
+        at, ref, under = self._camera_proposal[part]
+        if time.monotonic() - at > 900:
+            self._camera_proposal.pop(part, None)
+            raise ValueError("That Camera calibrate is too old: press it again.")
+        saved, cam = self._camera_saved()
+        cam["ref"][part] = ref | {"saved_at": time.time()}
+        cam["trim"][part] = round(float(under), 1)
+        self._write(saved)
+        self._camera_proposal.pop(part, None)
+        if part in config.SERVOS_MAULT:
+            self._nudges.pop(config.SERVOS_MAULT[part][0], None)
+        # checks made against the old reference say nothing about this one ("the camera
+        # moved" would otherwise stay on the page after it has just been put right)
+        self.camera_last.pop(part, None)
+        self._unseen_row.pop(part, None)
+        health.event("pusher", f"Camera calibrate saved for module {part[1]}'s pusher ({len(ref['dots'])} dots)",
+                     part=part)
+
+    def _offset(self, channel: int) -> float:
+        """Degrees the camera check keeps under this channel's asked angle: the saved trim plus
+        this stay's nudge. 0 for anything but a Mault pusher with a saved reference and the
+        check on. Camera calibrate's sweep, the slider and Go to all get the same trim, so
+        they all stand the pusher in the same place."""
+        trims = self._trims
+        if trims is None:
+            with self._saving:      # not half way through a save: the file and what is kept here agree
+                cc = self.camera_check()
+                trims = self._trims = {config.SERVOS_MAULT[part][0]: cc["trim"].get(part, 0.0)
+                                       for part in cc["ref"]} if cc["on"] else {}
+        if channel not in trims:
+            return 0.0
+        return trims[channel] + self._nudges.get(channel, 0.0)
+
+    def _set_nudge(self, channel: int, asked: float, nudge: float):
+        """Glide this stay's nudge to `nudge` degrees, a degree at a time at the homing speed
+        (a jump is what threw the pusher off in the first place). The asked angle stays the
+        same, so the page and the log keep showing the angle that was saved."""
+        old = self._nudges.get(channel, 0.0)
+        steps = max(1, int(math.ceil(abs(nudge - old))))
+        speed = float(config.SERVO_HOME_SPEED)
+        for i in range(1, steps + 1):
+            self._nudges[channel] = nudge if i == steps else old + (nudge - old) * i / steps
+            self.set_angle(channel, asked)
+            if speed > 0:
+                time.sleep(abs(nudge - old) / steps / speed)
 
     # --- servos -------------------------------------------------------------
 
@@ -322,8 +575,21 @@ class Machine:
         parts = self.parts()
         if angle is not None and parts is config.SERVOS_MK2:
             self._stop_up_before_push(channel, angle)
-        held = getattr(config, "SERVO_KEEP_HOLDING_MK2" if parts is config.SERVOS_MK2 else "SERVO_KEEP_HOLDING", ())
+        held = (config.SERVO_KEEP_HOLDING_MAULT if is_mault_parts(parts) else
+                getattr(config, "SERVO_KEEP_HOLDING_MK2" if parts is config.SERVOS_MK2 else "SERVO_KEEP_HOLDING", ()))
         keep = {parts[p][0] for p in held if p in parts}
+        # The camera check's trim and nudge go UNDER a Mault pusher's angle, here and nowhere
+        # else: self.angles, the health log and servo_last.json keep the angle that was asked
+        # for. The Calibrate page fills its slider from that and saves what the slider shows,
+        # so a trim on top would creep into the saved positions (Nic, 2026-11-30).
+        sent = angle
+        if is_mault_parts(parts):
+            if angle is None or angle != self.angles.get(channel):
+                self._nudges.pop(channel, None)      # a nudge belongs to one stay at one angle
+            if angle is not None:
+                off = self._offset(channel)
+                if off:
+                    sent = pusher_check.offset_angle(angle, off)
         with self.lock:
             kit = self._fresh_servos()
             if kit is None:
@@ -332,7 +598,7 @@ class Machine:
                 servo = kit.servo[channel]
                 if hasattr(servo, "set_pulse_width_range"):   # cheap: no I2C, just the scale
                     servo.set_pulse_width_range(*self.pulse_range())
-                servo.angle = angle
+                servo.angle = sent
             except OSError:
                 self._kit = None   # board unplugged or lost: find it again next time
                 health.event("servo", f"Lost the servo board moving channel {channel}", "bad", channel=channel)
@@ -426,8 +692,9 @@ class Machine:
             kit = self._servos()
         return kit
 
-    def move(self, part: str, position: str):
-        """Move a part to one of its named positions, e.g. move("pins", "down")."""
+    def move(self, part: str, position: str, jump: bool = False):
+        """Move a part to one of its named positions, e.g. move("pins", "down"). `jump`: go
+        straight there even if this part normally glides (the Mault push into a bin)."""
         try:
             channel, positions = self.servos()[part]
             angle = positions[position]
@@ -437,8 +704,9 @@ class Machine:
         start = self.angles.get(channel)
         if start is None:   # let go (relaxed) or just started: sweep from where it was last sent
             start = self.last_angles().get(str(channel))
-        if part in getattr(config, "MK2_PUSHERS", ()) and self.model() == "mk2" and start is not None:
-            self._sweep(channel, float(start), float(angle))      # slowly, so a card doesn't jam
+        speed = None if jump else self._glide_speed(part)
+        if speed and start is not None and angle is not None:
+            self._sweep(channel, float(start), float(angle), speed)   # smoothly, no jump
         else:
             self.set_angle(channel, angle)
         if part in ("pins", "stop") and position == "up" and moving:
@@ -448,6 +716,8 @@ class Machine:
         """Put the stop pins up and wait until they are all the way up (config.FEED_PINS_UP_SECONDS
         after they were sent up; no wait if they were up already), so the next card can't
         arrive under a stop bar that is still rising. Returns how long it waited."""
+        if self.model() == "mault":
+            return 0.0          # no stop bar: the card waits in the module's gate
         self.move(self.stop_part(), "up")
         if self.pins_up_at is None:
             return 0.0
@@ -469,15 +739,18 @@ class Machine:
         speed = speed or config.SERVO_HOME_SPEED
         servos, last = self.servos(), self.last_angles()
         health.event("move", "Home: every part to its home position")
-        order = config.SERVO_HOME_MK2 if self.model() == "mk2" else config.SERVO_HOME
+        order = per_model(self.model(), "SERVO_HOME")
         for part, position in order.items():
             if part not in servos or position not in servos[part][1]:
                 continue
             channel, target = servos[part][0], float(servos[part][1][position])
             start = last.get(str(channel))
-            # Pushers no faster than a sort moves them (MK2_PUSH_SPEED).
-            part_speed = min(speed, float(getattr(config, "MK2_PUSH_SPEED", speed)))                 if part in getattr(config, "MK2_PUSHERS", ()) else speed
-            if isinstance(start, (int, float)) and part_speed > 0:
+            # Pushers no faster than a sort moves them (MK2_PUSH_SPEED / MAULT_PUSH_SPEED).
+            glide = self._glide_speed(part)
+            part_speed = min(speed, glide) if glide else speed
+            if glide and isinstance(start, (int, float)) and part_speed > 0:
+                self._sweep(channel, float(start), target, part_speed)   # the same glide as a sort
+            elif isinstance(start, (int, float)) and part_speed > 0:
                 steps = int(abs(target - start) // 2)            # 2 degree steps
                 for i in range(1, steps + 1):
                     self.set_angle(channel, start + (target - start) * i / (steps + 1))
@@ -485,7 +758,8 @@ class Machine:
             self.set_angle(channel, target)
             time.sleep(pause)
 
-    def drop(self, bin_no: int, pins_seconds=None, doors_seconds=None, tilt_seconds=None, card_gone=None):
+    def drop(self, bin_no: int, pins_seconds=None, doors_seconds=None, tilt_seconds=None, card_gone=None,
+             wait_for_card: bool = True):
         """Send the card on the bed to a bin (config.SORT_BINS): drop the stop pins so the
         card slides onto the level tray, then open the trapdoors (bin 2) or tilt the chute
         to the side (bins 1 and 3); then put everything back. About 6 s. Nothing watches the
@@ -496,6 +770,8 @@ class Machine:
         plus a moment to clear) once it says True: sort_one passes the camera's view."""
         if self.model() == "mk2":
             return self._drop_mk2(bin_no, card_gone)
+        if self.model() == "mault":
+            return self._drop_mault(bin_no, wait_for_card)
         bins = getattr(config, "SORT_BINS", {1: "left", 2: "centre", 3: "right"})
         try:
             position = bins[int(bin_no)]
@@ -616,16 +892,541 @@ class Machine:
                 if part in servos:
                     self.move(part, position)
 
+    def _drop_mault(self, bin_no, wait_for_card: bool = True):
+        """Mault sorter: the card waits in module 1's gate. For a bin on a later module (or
+        the end bin) the trapdoors before it open one after the other and the card slides on.
+        At its module the paddle opens, the pusher slides the card off to that side, waits,
+        comes back, and the paddle shuts. Everything ends shut, pushers in the middle.
+        wait_for_card=False skips waiting for the gate sensor (the Calibrate page's dry test moves)."""
+        bins = self.bins()
+        try:
+            module, side = bins[int(bin_no)]
+        except (KeyError, TypeError, ValueError):
+            if str(bin_no).isdigit() and int(bin_no) in config.SORT_BINS_MAULT:
+                raise ValueError(f"Bin {bin_no} is on module 2, which isn't built yet: pick 2 modules on the Calibrate page")
+            raise ValueError(f"No such bin: {bin_no!r} (bins are {', '.join(map(str, bins))})")
+        servos = self.servos()
+        modules = sorted({int(p[1]) for p in servos if p.startswith("m") and p.endswith("_door")})
+        through = [m for m in modules if module is None or m < module]
+        stagger = float(config.MAULT_STAGGER)
+        self.last_gone_at = None
+        self.last_pins_seconds = 0.0
+        try:
+            for m in through:
+                self.move(f"m{m}_door", "open")
+                time.sleep(stagger)
+            if through:
+                time.sleep(float(config.MAULT_SLIDE_SECONDS) * len(through))
+            if module is not None and f"m{module}_flapA" in servos:
+                if wait_for_card:
+                    self._wait_for_gate(module)
+                self._tip_flap(servos[f"m{module}_{config.MAULT_FLAP_FOR_SIDE[side]}"])
+            elif module is not None:
+                if f"m{module}_push" not in servos:
+                    raise ValueError(f"The Mault sorter has no module {module}")
+                if wait_for_card:
+                    self._wait_for_gate(module)
+                self.move(f"m{module}_paddle", "open")
+                time.sleep(float(config.MAULT_PADDLE_SECONDS))
+                # The pusher glides (MAULT_PUSH_SPEED); it gets at least MAULT_PUSH_SECONDS
+                # to reach each end, counting the glide itself.
+                # Out to the side in one jump, so the card is thrown clear (MAULT_PUSH_OUT_GLIDES);
+                # back to the centre in a glide, so the centre stays where it was saved.
+                started = time.monotonic()
+                self.move(f"m{module}_push", side, jump=not getattr(config, "MAULT_PUSH_OUT_GLIDES", False))
+                time.sleep(max(0.0, float(config.MAULT_PUSH_SECONDS) - (time.monotonic() - started))
+                           + float(config.MAULT_PUSH_HOLD))
+                started = time.monotonic()
+                self.move(f"m{module}_push", "centre")
+                time.sleep(max(0.0, float(config.MAULT_PUSH_SECONDS) - (time.monotonic() - started)))
+                # The card is gone and the paddle is still open, as in Camera calibrate: the
+                # camera looks at the pusher's green dots and nudges it back if it came back
+                # off centre (pusher_check.py). Does nothing unless the check is switched on.
+                self.check_pusher(f"m{module}_push", side)
+        finally:
+            for m in modules:
+                for part, position in ((f"m{m}_flapA", "down"), (f"m{m}_flapB", "down"), (f"m{m}_push", "centre"),
+                                       (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
+                    if part in servos:
+                        self.move(part, position)
+                        time.sleep(stagger)
+
+    def _tip_flap(self, flap):
+        """Lift a tilt flap slowly (config.MAULT_FLAP_UP_SECONDS) so the card slides off over
+        its hinge into the bin, wait (MAULT_FLAP_HOLD), and bring it back down
+        (MAULT_FLAP_DOWN_SECONDS). Both moves glide (_sweep): a jump flicks the card."""
+        channel, positions = flap
+        down, up = float(positions["down"]), float(positions["up"])
+        span = abs(up - down)
+        start = self.angles.get(channel)
+        if start is None or abs(float(start) - down) > 0.5:
+            self.set_angle(channel, down)
+        if span > 0:
+            self._sweep(channel, down, up, span / max(0.1, float(config.MAULT_FLAP_UP_SECONDS)))
+        time.sleep(float(config.MAULT_FLAP_HOLD))
+        if span > 0:
+            self._sweep(channel, up, down, span / max(0.1, float(config.MAULT_FLAP_DOWN_SECONDS)))
+
+    def gates(self) -> dict:
+        """The Mault sorter's card sensors: {"hopper": cards in it?, 1: card in module 1's gate?, ...}.
+        None for one that isn't fitted (Machine health, "Bin-full sensors (TCRT5000) are wired") or can't be read."""
+        from . import bin_sensors
+        sensors = bin_sensors.shared()
+        fitted = sensors.fitted()["full"]
+        seen = {}
+        for where, pin in config.MAULT_GATE_PINS.items():
+            seen[where] = None
+            if not fitted:
+                continue
+            try:
+                with sensors.lock:
+                    low = sensors._low(int(pin))
+                seen[where] = low if config.BIN_FULL_ACTIVE_LOW else not low
+            except Exception:
+                pass
+        return seen
+
+    def watch_arrivals(self):
+        """Start counting the cards that come into module 1 (self.arrivals), in the background.
+        A card counts when gate 1 sees one after it has been clear for config.MAULT_ARRIVAL_CLEAR
+        seconds, so a card wobbling at the sensor's edge doesn't count twice. Does nothing on
+        the other machines or while the gate sensors aren't ticked as wired (asked again every
+        couple of seconds). Safe to call more than once."""
+        if self._arrivals_thread is not None:
+            return
+        self._arrivals_thread = threading.Thread(target=self._count_arrivals, name="gate-1-arrivals", daemon=True)
+        self._arrivals_thread.start()
+
+    def _gate_1_sees(self, sensors) -> bool | None:
+        try:
+            with sensors.lock:
+                low = sensors._low(int(config.MAULT_GATE_PINS[1]))
+        except Exception:
+            return None
+        return low if config.BIN_FULL_ACTIVE_LOW else not low
+
+    def _count_arrivals(self, stop=None, sensors=None, clock=time.monotonic, sleep=time.sleep):
+        from . import bin_sensors
+        sensors = sensors or bin_sensors.shared()
+        poll = float(getattr(config, "MAULT_ARRIVAL_POLL", 0.03))
+        clear_for = float(getattr(config, "MAULT_ARRIVAL_CLEAR", 0.3))
+        active, asked = False, None
+        clear_since = None      # since when gate 1 has been clear (None: it sees a card, or not known yet)
+        while not (stop and stop()):
+            now = clock()
+            if asked is None or now - asked >= 2.0:      # the settings file: not read on every poll
+                asked = now
+                try:
+                    active = self.model() == "mault" and sensors.fitted()["full"]
+                except Exception:
+                    active = False
+                if not active:
+                    clear_since = None
+            if not active:
+                sleep(0.5)
+                continue
+            sees = self._gate_1_sees(sensors)
+            now = clock()
+            if sees is None:
+                clear_since = None
+            elif not sees:
+                if clear_since is None:
+                    clear_since = now
+            else:
+                if clear_since is not None and now - clear_since >= clear_for:
+                    self.arrivals += 1
+                clear_since = None
+            sleep(poll)
+
+    def _wait_for_gate(self, module):
+        """Give the card until config.MAULT_GATE_TIMEOUT to show up in this module's gate before
+        the paddle and pusher move. No sensor fitted there: carry on at once (the slide time
+        has passed). Returns True/False for seen or not, None with no sensor."""
+        end = time.monotonic() + float(config.MAULT_GATE_TIMEOUT)
+        while True:
+            seen = self.gates().get(module)
+            if seen is None or seen:
+                return seen
+            if time.monotonic() >= end:
+                health.event("sort", f"No card seen in module {module}'s gate: pushing anyway", "warn")
+                return False
+            time.sleep(0.05)
+
+    # --- the Mault pusher's camera check: looking and nudging (pusher_check.py) ---
+
+    def _look(self, settle: float, timeout: float):
+        """One fresh picture of the module through self.look, or None: no camera here, no
+        picture in time, or the camera code tripping over something. Never raises, so a
+        camera fault can only ever skip a check."""
+        if self.look is None:
+            return None
+        try:
+            return self.look(settle, timeout)
+        except Exception:
+            return None
+
+    def module_picture(self):
+        """A picture of module 1 for module_empty, or None when that can't be checked: not the
+        Mault sorter, no camera here, or Camera calibrate not saved (it is what says where the
+        module is in the picture)."""
+        if self.model() != "mault" or "m1_push" not in self.camera_check()["ref"]:
+            return None
+        return self._look(float(config.MAULT_EMPTY_SETTLE), float(config.PUSHCAM_FRAME_SECONDS))
+
+    def module_empty(self, before) -> bool | None:
+        """After a push: does module 1 look as it did before the card came (`before`, from
+        module_picture)? The gate sensor only sees one spot: a card pushed just off it but still
+        lying on the module read as sorted (7 cards in a row, 2026-11-30). None: can't tell
+        (no picture either time), so the gate's word stands."""
+        from .feed_watch import changed_share, small_gray
+        box = pusher_check.module_box(self.camera_check()["ref"].get("m1_push"))
+        if before is None or box is None:
+            return None
+        now = self.module_picture()
+        if now is None or now.shape != before.shape:
+            return None
+        try:
+            share = changed_share(small_gray(before), small_gray(now), box)
+        except Exception:
+            return None
+        return share < float(config.MAULT_EMPTY_SHARE)
+
+    def check_pusher(self, part: str, side: str | None = None) -> dict:
+        """Look at a Mault pusher that should be standing at its centre and nudge it back if
+        the camera sees it off (Nic, 2026-11-30: "calibrate it each time you sort a card").
+        Called by every drop right after the pusher comes back; `side` is the push it just
+        made, for the log. About 0.15 s when nothing is wrong.
+
+        It never moves anything it can't see: no picture, a card in the gate, the dots hidden
+        or the camera moved all skip the check (counted, shown on the Calibrate page and in
+        the health log) and the sort carries on. Only the offset under the angle changes,
+        within config.PUSHCAM_MAX_TRIM and the servo's safe range; the saved positions are
+        never touched. Still off after config.PUSHCAM_TRIES nudges: the pusher is put back as
+        it was and PusherOff is raised, which stops a drop and a sort run. A reference with no
+        dot on the plate only watches: off centre is said ("unsure"), nothing is nudged.
+        Returns the check as the page shows it, or {"status": "off"} when the check is
+        switched off or this pusher has no reference."""
+        cc = self.camera_check()
+        servos = self.servos() if cc["on"] and part in cc["ref"] else {}
+        if part not in servos:
+            return {"status": "off"}
+        channel, centre = servos[part][0], float(servos[part][1]["centre"])
+        trim = cc["trim"].get(part, 0.0)
+        offset = trim + self._nudges.get(channel, 0.0)
+        t0 = time.monotonic()
+        why = None
+        if self.angles.get(channel) != centre:
+            why = "the pusher isn't standing at its centre"
+        elif self.gates().get(int(part[1])):
+            why = f"a card is in module {part[1]}'s gate"
+        elif self.look is None:
+            why = "no camera on this computer"
+        if why:
+            out = {"status": "unseen", "why": why, "error": None, "error_after": None, "offset": offset, "tries": 0}
+        else:
+            def look(after_move):
+                return self._look(float(config.PUSHCAM_NUDGE_SETTLE if after_move else config.PUSHCAM_SETTLE),
+                                  float(config.PUSHCAM_FRAME_SECONDS))
+
+            def goto(total):
+                if self.angles.get(channel) != centre:
+                    return False      # a slider or a button moved it meanwhile: leave it alone
+                self._set_nudge(channel, centre, total - trim)
+                return True
+            out = pusher_check.correct(look, goto, cc["ref"][part], centre, offset, pusher_check.room(centre))
+        row = self._record_check(part, channel, out, side, trim, t0)
+        if out["status"] == "stuck":
+            raise PusherOff(row["text"])
+        return row
+
+    def _record_check(self, part, channel, out, side, trim, t0) -> dict:
+        """Keep one check for the page (camera_last, camera_counts) and the health log, and
+        after a nudge that worked move part of it into the saved trim."""
+        status = out["status"]
+        text, level = pusher_check.describe(part, out, side)
+        if status == "fixed":
+            new = pusher_check.learned(trim, out["offset"])
+            try:
+                self._save_trim(part, new)
+            except OSError:
+                pass          # couldn't save (disk full): the nudge still stands for this stay
+            else:
+                # the same total stays under the pusher: nothing moves, the split just changes
+                self._nudges[channel] = out["offset"] - new
+                text += f" Trim is now {new:+.1f}."
+                trim = new
+        self.camera_counts[status] = self.camera_counts.get(status, 0) + 1
+        before = (self.camera_last.get(part) or {}).get("status")
+        skipped = status in ("unseen", "moved")
+        streak = self._unseen_row.get(part, 0) + 1 if skipped else 0
+        self._unseen_row[part] = streak
+        # "ok" is counted, not listed: a long run would push the problems out of the list.
+        # A skipped check, or one that only watched, is listed when it starts happening, not
+        # for every card after that.
+        listed = (status in ("fixed", "stuck") or (status == "unsure" and before != "unsure")
+                  or (skipped and (streak == 1 or (status == "moved" and before != "moved"))))
+        if skipped and streak == int(config.PUSHCAM_SKIPS_WARN):
+            text = (f"The camera hasn't been able to check {pusher_check.who(part)} for {streak} cards in a row "
+                    f"({out.get('why')}). Lights on? Something lying on module {part[1]}? "
+                    "If the camera moved, press Camera calibrate.")
+            listed = True
+        row = {"at": time.time(), "status": status, "side": side, "why": out.get("why") or "",
+               "error": out.get("error"), "error_after": out.get("error_after"),
+               "offset": round(float(out.get("offset") or 0.0), 1), "trim": trim, "tries": out.get("tries", 0),
+               "ms": round(1000 * (time.monotonic() - t0)), "text": text}
+        self.camera_last[part] = row
+        if listed:
+            health.event("pusher", text, level, part=part, error=out.get("error"), trim=trim, tries=out.get("tries", 0))
+        return row
+
+    def camera_calibrate(self, part: str = "m1_push") -> dict:
+        """Camera calibrate (Calibrate page): with the module empty, sweep a Mault pusher slowly
+        from its saved left to its saved right and back, a few degrees at a time, taking a
+        picture at each stop, and let pusher_check.learn work out where the green dots go.
+        The saved trim (if the check is on and has learned one) stays under the angles, as it
+        is under the slider and Go to in step 2; only this stay's nudge is dropped. So the
+        pusher is left standing exactly where Go to centre puts it, to be looked at before
+        Save, and "not straight: set its centre in step 2, calibrate again" gets somewhere.
+        It is never asked past the saved left and right. Nothing is saved here: the answer (a
+        table, a small picture with the dots marked, a plain message) goes to the page and
+        the reference waits for camera_reference_save. About 15 s."""
+        if self.model() != "mault":
+            raise ValueError("Camera calibrate is for the Mault sorter.")
+        servos = self.servos()
+        if part not in config.MAULT_PUSHERS or part not in servos:
+            raise ValueError(f"No such pusher: {part}")
+        n = int(part[1])
+        channel, positions = servos[part]
+        centre, left, right = (float(positions[k]) for k in ("centre", "left", "right"))
+        lo, hi = sorted((left, right))
+        if hi - lo < 10 or not lo + 2 <= centre <= hi - 2:
+            raise ValueError("Save the pusher's centre, left and right first (step 2): centre has to sit "
+                             "between left and right, at least 10 degrees apart.")
+        if self.gates().get(n):
+            raise ValueError(f"Take the card out of module {n} first.")
+        if self.look is None:
+            raise RuntimeError("This computer has no camera on the machine: open the Pi's own page.")
+        if self._look(0.0, 2.0) is None:      # before anything moves
+            raise RuntimeError("No camera picture: is the camera on and picked on the Scan page?")
+        angles = pusher_check.sweep_angles(lo, centre, hi, config.PUSHCAM_SWEEP_STEP)
+        order = angles + angles[-2::-1]       # up, then back down: the difference is the linkage's play
+        paddle = f"m{n}_paddle"
+        speed = float(config.SERVO_HOME_SPEED)
+        started = time.monotonic()
+        shots, at = [], centre
+        self._nudges.pop(channel, None)
+        under = self._offset(channel)      # the trim the whole sweep has under it
+        health.event("pusher", f"Camera calibrate: sweeping module {n}'s pusher from {lo:g} to {hi:g} degrees", part=part)
+        try:
+            if paddle in servos:
+                self.move(paddle, "open")          # out of the pusher's way, as in a sort
+                time.sleep(float(config.MAULT_PADDLE_SECONDS))
+            self.move(part, "centre")
+            for a in order:
+                self._sweep(channel, at, a, speed)
+                at = a
+                shots.append((a, self._look(float(config.PUSHCAM_SWEEP_SETTLE), 2.0)))
+        finally:
+            try:
+                self._sweep(channel, at, centre, speed)
+            finally:
+                if paddle in servos:
+                    self.move(paddle, "closed")
+        out = pusher_check.learn(shots, centre)
+        if out["ok"] and self._offset(channel) != under:
+            # the switch was flipped (or a trim saved) half way: the pictures don't belong together
+            out = out | {"ok": False, "table": [], "message": "The camera check was switched or its trim changed "
+                                                              "during the sweep: press Camera calibrate again."}
+            out.pop("ref", None)
+        ref, seen = out.pop("ref", None), out.pop("seen", None)
+        pictures = [pic for a, pic in shots if pic is not None and a == centre] + [pic for _, pic in shots if pic is not None]
+        out["preview"] = pusher_check.preview(pictures[0] if pictures else None, ref, centre, seen)
+        out.update(part=part, centre=centre, seconds=round(time.monotonic() - started, 1))
+        if out["ok"]:
+            self._camera_proposal[part] = (time.monotonic(), ref, under)
+        else:
+            self._camera_proposal.pop(part, None)
+        health.event("pusher", "Camera calibrate: " + out["message"], "info" if out["ok"] else "warn", part=part)
+        return out
+
+    def _camera_state(self, servos: dict) -> dict:
+        """The camera check for the Calibrate page and Machine health: on or off, and per built
+        pusher its reference (in short; "fixed" 0 means it only watches), trim, and the last check."""
+        cc = self.camera_check()
+        parts = {}
+        for part in servos:
+            if part not in config.MAULT_PUSHERS:
+                continue
+            ref = cc["ref"].get(part)
+            parts[part] = {
+                "reference": None if ref is None else {"saved_at": ref.get("saved_at"), "dots": len(ref["dots"]),
+                                                       "fixed": len(ref["fixed"]), "slack": ref["slack"],
+                                                       "swept": ref["swept"]},
+                "pending": part in self._camera_proposal,
+                "trim": cc["trim"].get(part, 0.0),
+                "nudge": round(self._nudges.get(servos[part][0], 0.0), 1),
+                "unseen_row": self._unseen_row.get(part, 0),
+                "last": self.camera_last.get(part)}
+        return {"on": cc["on"], "camera": self.look is not None,
+                "tolerance": float(config.PUSHCAM_TOLERANCE), "max_trim": float(config.PUSHCAM_MAX_TRIM),
+                "skips_warn": int(config.PUSHCAM_SKIPS_WARN),
+                "counts": dict(self.camera_counts), "parts": parts}
+
+    def gates_watch(self, ms: float = 0) -> dict:
+        """The Mault sensors for the Calibrate page: {"fitted", "pins", "now": {where: True/False/None},
+        "seen": {where: saw a card at any moment in the next `ms` milliseconds}}. A card flicking
+        past a gate is quicker than the page asks, so it reads every 10 ms for up to a second."""
+        from . import bin_sensors
+        ms = max(0.0, min(1000.0, float(ms or 0)))
+        built = self.mault_modules()
+        wanted = {k: v for k, v in config.MAULT_GATE_PINS.items() if k == "hopper" or int(k) <= built}
+        now = {k: v for k, v in self.gates().items() if k in wanted}
+        seen = dict(now)
+        end = time.monotonic() + ms / 1000
+        while time.monotonic() < end:
+            time.sleep(0.01)
+            for k, v in self.gates().items():
+                if k in seen and v:
+                    seen[k] = True
+            now = {k: v for k, v in self.gates().items() if k in wanted}
+        return {"fitted": bin_sensors.shared().fitted()["full"],
+                "pins": {str(k): v for k, v in wanted.items()},
+                "now": {str(k): v for k, v in now.items()},
+                "seen": {str(k): v for k, v in seen.items()}}
+
+    def recentre_mault(self):
+        """Mault: put every module back before a card is fed, one part at a time (the 5 V
+        supply sags when two servos start together): pusher to the centre, paddles shut,
+        trapdoor shut, then a moment to settle."""
+        servos = self.servos()
+        pause = float(getattr(config, "MAULT_RECENTRE_PAUSE", 0.3))
+        for m in range(1, self.mault_modules() + 1):
+            for part, position in ((f"m{m}_flapA", "down"), (f"m{m}_flapB", "down"), (f"m{m}_push", "centre"),
+                                   (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
+                if part in servos:
+                    self.move(part, position)
+                    time.sleep(pause)
+        time.sleep(float(getattr(config, "MAULT_RECENTRE_SETTLE", 0.5)))
+
+    def feed_pulsed(self, speed=None, should_stop=None) -> dict:
+        """Mault: feed one card into module 1 the way that worked by hand: the feeder turns in
+        short pulses (config.MAULT_FEED_PULSE) and gate 1 is read in the pause after each
+        (MAULT_FEED_PAUSE), so it stops the moment the card arrives instead of dragging the
+        next one out with it. Then it runs backwards for a moment (MAULT_PULLBACK_*), which
+        pulls the following card back into the hopper. Gives up after MAULT_FEED_PULSED_MAX
+        seconds, and at once when should_stop() says so; both end with the same pull-back, so
+        a card that came half way out goes back in.
+        Returns {"result": "landed" | "none" | "stopped", "pulses", "seconds"}.
+        Raises RuntimeError when gate 1's sensor isn't wired or already sees a card."""
+        if self.model() != "mault":
+            raise ValueError("The pulsed feed is for the Mault sorter (it watches module 1's gate sensor)")
+        before = self.gates().get(1)
+        if before is None:
+            raise RuntimeError(SENSORS_OFF)
+        if before:
+            raise RuntimeError("Gate 1 already sees a card: take it off the module (or check the sensor).")
+        speed = min(1.0, max(0.1, float(speed or self.feeder_defaults()["speed"])))
+        pulse = min(0.5, max(0.05, float(getattr(config, "MAULT_FEED_PULSE", 0.05))))
+        pause = max(0.02, float(getattr(config, "MAULT_FEED_PAUSE", 0.1)))
+        limit = min(15.0, max(0.5, float(getattr(config, "MAULT_FEED_PULSED_MAX", 5.0))))
+        start = time.monotonic()
+        result, pulses = "none", 0
+        try:
+            while result == "none" and time.monotonic() - start < limit:
+                if should_stop is not None and should_stop():
+                    result = "stopped"
+                    break
+                self.feed(seconds=pulse, speed=speed)
+                pulses += 1
+                time.sleep(pulse)
+                self.stop_feeder()
+                end = time.monotonic() + pause
+                while True:
+                    if self.gates().get(1):
+                        result = "landed"
+                        break
+                    if time.monotonic() >= end:
+                        break
+                    time.sleep(0.01)
+            took = round(time.monotonic() - start, 2)
+            back = float(getattr(config, "MAULT_PULLBACK_SECONDS", 0.45))
+            if back > 0 and pulses:
+                back = min(1.5, back)
+                self.feed(seconds=back, speed=float(getattr(config, "MAULT_PULLBACK_SPEED", 0.75)), backward=True)
+                time.sleep(back)
+        finally:
+            self.stop_feeder()      # never leave the feeder turning
+        health.event("feed", f"Pulsed feed: {result} after {pulses} pulses, {took:g} s"
+                     if result != "none" else f"Pulsed feed: nothing reached gate 1 in {took:g} s ({pulses} pulses)",
+                     "info" if result == "landed" else "warn")
+        return {"result": result, "pulses": pulses, "seconds": took}
+
+    def feed_to_gate(self, speed=None, max_seconds=None) -> dict:
+        """Mault: turn the feeder until module 1's gate sensor sees a card, keep pushing for the
+        saved "push after" seconds, and stop; or stop after max_seconds (config.MAULT_FEED_MAX_SECONDS).
+        With no gate sensor ticked as wired it is a timed push of max_seconds.
+        Returns {"seen": True/False/None, "seconds", "message"}."""
+        if self.model() != "mault":
+            raise ValueError("Feed to the gate is for the Mault sorter (it watches module 1's gate sensor)")
+        limit = min(5.0, max(0.2, float(max_seconds or getattr(config, "MAULT_FEED_MAX_SECONDS", 3.0))))
+        after = float(self.feeder_defaults().get("push") or 0.0)
+        before = self.gates().get(1)
+        if before:
+            return {"seen": True, "seconds": 0.0,
+                    "message": "Gate 1 already sees a card: take it out (or check the sensor), then try again."}
+        start = time.monotonic()
+        self.feed(seconds=limit, speed=speed)
+        if before is None:
+            return {"seen": None, "seconds": limit,
+                    "message": f"No gate sensor ticked as wired, so the feeder just turned for {limit:g} s."}
+        try:
+            while time.monotonic() < start + limit:
+                if self.gates().get(1):
+                    took = round(time.monotonic() - start, 2)
+                    if after > 0:
+                        time.sleep(after)
+                    return {"seen": True, "seconds": took,
+                            "message": f"Gate 1 saw the card after {took:g} s" + (f", then pushed {after:g} s more." if after else ".")}
+                time.sleep(0.01)
+        finally:
+            self.stop_feeder()
+        return {"seen": False, "seconds": limit,
+                "message": f"No card reached gate 1 in {limit:g} s. Cards in the hopper? Feeder turning the right way?"}
+
+    def _feeder_servo(self):
+        """The Mault feeder's continuous servo on the servo board, or None with servo_error set."""
+        kit = self._fresh_servos()
+        return None if kit is None else kit.continuous_servo[int(config.MAULT_FEEDER_CHANNEL)]
+
+    def _glide_speed(self, part):
+        """Degrees a second a pusher sweeps at, or None for a part that just jumps. Mk2 pushers
+        glide at MK2_PUSH_SPEED. Mault pushers glide at MAULT_PUSH_SPEED: a fast jump threw the
+        arm past its angle and it settled 5-10 degrees off, centre 80 ending at 85-90
+        (Nic, 2026-11-30). 0 turns the Mault glide off."""
+        model = self.model()
+        if model == "mk2" and part in getattr(config, "MK2_PUSHERS", ()):
+            return float(getattr(config, "MK2_PUSH_SPEED", 45)) or None
+        if model == "mault" and part in getattr(config, "MAULT_PUSHERS", ()):
+            return float(getattr(config, "MAULT_PUSH_SPEED", 0)) or None
+        if model == "mault" and part in getattr(config, "MAULT_FLAPS", ()):
+            return float(getattr(config, "MAULT_FLAP_SPEED", 0)) or None    # never slammed up or down
+        return None
+
     def _sweep(self, channel, a, b, speed=None):
-        """Turn a pusher from angle a to b at a steady, slow speed (config.MK2_PUSH_SPEED
-        degrees a second) in small steps, so it eases the card along instead of shoving it
-        into a jam (Nic, 2026-11-24)."""
+        """Turn a pusher from angle a to b at a slow average speed (config.MK2_PUSH_SPEED
+        degrees a second), so it eases the card along instead of shoving it into a jam
+        (Nic, 2026-11-24). It starts and stops gently (a cosine ease) and moves in steps of
+        about config.MK2_PUSH_STEP degrees at a steady rate, which a cheap servo follows as one
+        smooth glide instead of a row of little jerks (Nic, 2026-11-26: "they moved so clunky")."""
         speed = float(speed or getattr(config, "MK2_PUSH_SPEED", 45))
-        step = float(getattr(config, "MK2_PUSH_STEP", 2))
-        steps = max(1, int(round(abs(b - a) / step)))
+        step = float(getattr(config, "MK2_PUSH_STEP", 1))
+        span = b - a
+        steps = max(1, int(math.ceil(abs(span) / step)))
+        tick = abs(span) / speed / steps
         for i in range(1, steps + 1):
-            self.set_angle(channel, a + (b - a) * i / steps)
-            time.sleep(abs(b - a) / steps / speed)
+            eased = (1 - math.cos(math.pi * i / steps)) / 2
+            self.set_angle(channel, b if i == steps else round(a + span * eased, 2))
+            time.sleep(tick)
 
     def _push(self, pusher, side, speed=None):
         """Sweep a pusher from the centre to one side at a steady speed, wait, and sweep back."""
@@ -691,15 +1492,19 @@ class Machine:
         defaults = self.feeder_defaults()
         seconds = min(5.0, max(0.05, float(seconds or defaults["seconds"])))
         speed = min(1.0, max(0.1, float(speed or defaults["speed"])))
+        mault = self.model() == "mault"
         with self.lock:
-            motor = self._feeder()
+            motor = self._feeder_servo() if mault else self._feeder()
             if motor is None:
-                raise RuntimeError(self.feeder_error)
+                raise RuntimeError(self.servo_error if mault else self.feeder_error)
             if self._stop_timer:
                 self._stop_timer.cancel()
             if defaults["reverse"]:
                 backward = not backward
-            (motor.backward if backward else motor.forward)(speed)
+            if mault:
+                motor.throttle = -speed if backward else speed
+            else:
+                (motor.backward if backward else motor.forward)(speed)
             health.feeder_pulse(seconds, speed, backward)
             self.feeding = True
             self._stop_timer = threading.Timer(seconds, self.stop_feeder)
@@ -713,6 +1518,12 @@ class Machine:
                 self._stop_timer = None
             if self._motor is not None:
                 self._motor.stop()
+            if self._kit is not None and self.model() == "mault":
+                try:
+                    # no pulse at all, so the servo stands still instead of creeping
+                    self._kit.continuous_servo[int(config.MAULT_FEEDER_CHANNEL)].fraction = None
+                except OSError:
+                    self._kit = None
             self.feeding = False
 
     # --- for the page -------------------------------------------------------
@@ -721,12 +1532,15 @@ class Machine:
         servos, defaults = self.servos(), self.feeder_defaults()
         model = self.model()
         factory = parts_for(model)
+        cam = self._camera_state(servos) if model == "mault" else None
         with self.lock:
             self._servos()
-            self._feeder()
+            if model != "mault":
+                self._feeder()
+            feeder_ok = self._kit is not None if model == "mault" else self._motor is not None
             return {
                 "servos": {"ok": self._kit is not None, "error": self.servo_error},
-                "feeder": {"ok": self._motor is not None, "error": self.feeder_error,
+                "feeder": {"ok": feeder_ok, "error": self.servo_error if model == "mault" else self.feeder_error,
                            "running": self.feeding},
                 "parts": {part: {"channel": ch, "positions": pos,
                                  "factory": factory[part][1],
@@ -741,6 +1555,12 @@ class Machine:
                 "relay": {"on": self._relay is not None and bool(self._relay.value),
                           "error": self.relay_error} if model == "mk2" else None,
                 "models": MODELS,
+                "gates": {str(k): v for k, v in self.gates().items()} if model == "mault" else None,
+                "modules": self.mault_modules() if model == "mault" else None,
+                "eject": self.mault_eject() if model == "mault" else None,
+                "camera_check": cam,
+                "pulse": list(self.pulse_range()),
+                "percent_ticks": list(getattr(config, "MAULT_PERCENT_TICKS", (120, 490))),
                 "bins": list(self.bins()),
             }
 
@@ -751,6 +1571,10 @@ def add_machine_routes(app, machine: Machine, web_dir):
     @app.get("/machine")
     def machine_page():
         return send_from_directory(web_dir, "machine.html")
+
+    @app.get("/machine/calibrate")
+    def calibrate_page():
+        return send_from_directory(web_dir, "calibrate.html")
 
     # the error itself goes to the log; the page gets the plain advice
     HARDWARE = "Lost touch with the servo board. Check its power and wiring, then try again."
@@ -774,6 +1598,8 @@ def add_machine_routes(app, machine: Machine, web_dir):
             return jsonify(error=str(e)), 409
         except (ValueError, TypeError) as e:
             return jsonify(error=str(e)), 400
+        except PusherOff as e:   # check_pusher has put it in the health log already
+            return jsonify(error=str(e)), 503
         except RuntimeError as e:
             health.event("error", f"{request.path}: {e}", "bad")
             return jsonify(error=str(e)), 503
@@ -817,18 +1643,66 @@ def add_machine_routes(app, machine: Machine, web_dir):
     def machine_drop():
         """Send the card on the bed to a bin (no feeding, no camera)."""
         body = request.get_json(silent=True) or {}
+        if body.get("wait") is False:   # the Calibrate page's dry test: no card, no waiting for one
+            return answer(lambda: machine.drop(body.get("bin"), wait_for_card=False), guard="claim")
         return answer(lambda: machine.drop(body.get("bin"), body.get("pins_seconds"),
                                            body.get("doors_seconds"), body.get("tilt_seconds")), guard="claim")
+
+    @app.get("/api/machine/gates")
+    def machine_gates():
+        """The Mault sensors, live: ?ms=300 also says whether each one saw a card at any
+        moment in the next 300 ms (Calibrate page)."""
+        try:
+            return jsonify(machine.gates_watch(float(request.args.get("ms") or 0)))
+        except (ValueError, TypeError) as e:
+            return jsonify(error=str(e)), 400
+        except RuntimeError as e:
+            return jsonify(error=str(e)), 503
+
+    @app.post("/api/machine/feed_gate")
+    def machine_feed_gate():
+        """Mault: feed until module 1's gate sees a card (Calibrate page)."""
+        body = request.get_json(silent=True) or {}
+        out = {}
+        def run():
+            out.update(machine.feed_to_gate(body.get("speed"), body.get("max_seconds")))
+        got = answer(run, "Lost touch with the feeder servo. Check its wiring, then try again.", guard="claim")
+        if isinstance(got, tuple):
+            return got
+        return jsonify(got.get_json() | {"feed": out})
+
+    @app.post("/api/machine/camera_calibrate")
+    def machine_camera_calibrate():
+        """Mault: sweep a pusher and learn where its green dots go (Calibrate page, Camera
+        check). Nothing is saved until /api/machine/save {"camera_reference": true}."""
+        body = request.get_json(silent=True) or {}
+        out = {}
+        def run():
+            out.update(machine.camera_calibrate(str(body.get("part") or "m1_push")))
+        got = answer(run, guard="claim")
+        if isinstance(got, tuple):
+            return got
+        return jsonify(got.get_json() | {"calibrate": out})
 
     @app.post("/api/machine/save")
     def machine_save():
         """Keep an angle as a named position, or the feeder's seconds and speed."""
         body = request.get_json(silent=True) or {}
+        # the camera check's two saves come first: they name their pusher with "pusher", never "part"
+        if "camera_reference" in body:
+            return answer(lambda: machine.camera_reference_save(bool(body["camera_reference"]),
+                                                                str(body.get("pusher") or "m1_push")), SAVING)
+        if "camera_check" in body:
+            return answer(lambda: machine.set_camera_check(bool(body["camera_check"])), SAVING)
         if "part" in body:
             return answer(lambda: machine.save_position(str(body["part"]), str(body.get("position")),
                                                         body.get("angle")), SAVING)
         if "model" in body:
             return answer(lambda: machine.set_model(str(body["model"])), SAVING, guard="check")
+        if "mault_modules" in body:
+            return answer(lambda: machine.set_mault_modules(body["mault_modules"]), SAVING, guard="check")
+        if "mault_eject" in body:
+            return answer(lambda: machine.set_mault_eject(str(body["mault_eject"])), SAVING, guard="check")
         if "home_at_startup" in body:
             return answer(lambda: machine.set_home_at_startup(bool(body["home_at_startup"])), SAVING)
         if "wide_travel" in body:

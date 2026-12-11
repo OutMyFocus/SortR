@@ -10,11 +10,11 @@ from urllib.parse import quote
 
 from flask import jsonify, make_response, redirect, request, send_from_directory
 
-from . import accounts, config, security, system
+from . import accounts, config, demo, security, system
 from .remote_machine import server_allowed
 
-OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico",
-              "/lock", "/api/lock", "/join", "/api/join"}
+OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
+              "/lock", "/api/lock", "/join", "/api/join", "/kindle/login"}
 
 # Looking at these needs a permission (path, or path prefix ending in /).
 GET_NEEDS = [
@@ -25,18 +25,60 @@ GET_NEEDS = [
 ]
 # Pressing these needs a permission. Ones that only look (export, check, preview) need none.
 POST_NEEDS = {
-    "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/bins/preview",
-         "/api/bins/wanted/list",
-         "/api/history/export", "/api/password", "/api/logout/everywhere"],
+    "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/combos", "/api/decks/ideas/build", "/api/bins/preview",
+         "/api/bins/wanted/list", "/api/piles/preview",
+         "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs", "/api/push/"],
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
-             "/api/correct", "/api/undo", "/api/wrong", "/api/photos", "/api/settings"],
+             "/api/correct", "/api/undo", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
              "/api/decks/save", "/api/decks/delete",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
-             "/api/history/delete", "/api/vault/import"],
-    "machine": ["/api/machine/", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
+             "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/"],
+    "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
     "admin": ["/api/system/", "/api/accounts", "/api/vault/run", "/api/lock/"],
 }
+
+
+# Looking at someone else's cards (the Collection page's "Whose cards" picker): the page
+# sends this header with the member's username. Only these reads follow it; any other
+# button pressed with it is refused, so nothing of theirs (or yours) changes by mistake.
+VIEW_HEADER = "X-View-Account"
+VIEW_GETS = {"/api/collection", "/api/collection/price-history", "/api/collection/refresh",
+             "/api/trades", "/api/sources", "/api/offers/wants"}
+VIEW_POSTS = {"/api/collection/export"}
+# The owner can do everything: on another member's collection these buttons change theirs.
+OWNER_EDITS = ("/api/collection/", "/api/trades/", "/api/sources/")
+
+
+def can_edit_others() -> bool:
+    """Only the owner changes other members' cards (from the Collection page)."""
+    return accounts.enabled() and accounts.current() is not None and accounts.current() == accounts.owner()
+
+
+def can_view_others() -> bool:
+    """Every member can look at every other member's collection (to pick cards to trade)."""
+    return accounts.enabled() and accounts.current() is not None
+
+
+def view_as(username: str, method: str, path: str):
+    """Switch this request to `username`'s cards when it only reads them, else an error
+    answer (or None to leave the request as it is)."""
+    me = accounts.current()
+    if not username or username == me:
+        return None
+    reading = method in ("GET", "HEAD")
+    if reading and path not in VIEW_GETS:
+        return None     # pictures, card lookups and the like: nobody's cards, nothing to switch
+    owner_edit = not reading and path.startswith(OWNER_EDITS) and can_edit_others()
+    if not reading and path not in VIEW_POSTS and not owner_edit:
+        return jsonify({"error": "You're looking at someone else's cards, so nothing can be changed here",
+                        "forbidden": True}), 403
+    if not can_view_others():
+        return jsonify({"error": "Log in to look at other members' cards", "forbidden": True}), 403
+    if username not in accounts.usernames():
+        return jsonify({"error": f"There's no account called {username}"}), 404
+    accounts.set_current(username)
+    return None
 
 
 def _matches(path: str, rule: str) -> bool:
@@ -86,7 +128,9 @@ def install(app, web_dir):
         if username is None:
             if api:
                 return jsonify({"error": "Log in first", "login": True, "locked": True}), 401
-            return redirect("/login?next=" + quote(request.full_path.rstrip("?"), safe="/"))
+            # the Kindle page has its own login form that needs no scripts (kindle.py)
+            page = "/kindle/login" if path.startswith("/kindle") else "/login"
+            return redirect(page + "?next=" + quote(request.full_path.rstrip("?"), safe="/"))
         perm = needed(request.method, path)
         if perm and not accounts.can(perm):
             msg = f"Your account can't do that (it needs the {perm} permission; ask {_admin_name()})"
@@ -95,6 +139,8 @@ def install(app, web_dir):
             resp = make_response(send_from_directory(web_dir, "login.html"))
             resp.status_code = 403
             return resp
+        if api and request.headers.get(VIEW_HEADER):
+            return view_as(request.headers[VIEW_HEADER].strip().lower(), request.method, path)
         return None
 
     @app.teardown_request
@@ -129,7 +175,17 @@ def install(app, web_dir):
         username = accounts.current()
         return jsonify({"accounts": accounts.enabled(), "me": me_info(username),
                         "perms": {p: accounts.can(p) for p in accounts.PERMS} if (username or not accounts.enabled()) else {},
-                        "local": security.is_local()})
+                        "local": security.is_local(), "demo": demo.ON})
+
+    @app.get("/api/collection/members")
+    def collection_members():
+        """Whose collections this person can look at: everyone's, once logged in."""
+        me = accounts.current()
+        ok = can_view_others()
+        choices = [{k: v for k, v in accounts.public(u).items() if k != "perms"}
+                   for u in accounts.usernames()] if ok else []
+        return jsonify({"accounts": accounts.enabled(), "me": me, "can_view": ok, "can_edit": can_edit_others(),
+                        "choices": choices})
 
     @app.post("/api/login")
     def login():

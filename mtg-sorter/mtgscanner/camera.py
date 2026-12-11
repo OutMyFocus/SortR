@@ -190,6 +190,18 @@ class CameraSource:
             self._given = self._seq
             return self._frame
 
+    def fresh(self, after: float, timeout: float = 1.0):
+        """The first picture taken after `after` (time.monotonic()), or None when none comes in
+        time. Unlike read() it doesn't use the picture up, so the scanner still gets it: the
+        pusher's camera check (pusher_check.py) looks at the module between two cards without
+        taking a picture away from the scanner. Don't draw on what it hands out: the scanner
+        is given the very same picture. (Nic, 2026-11-30)"""
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._stop or (self._frame is not None and self.taken_at > after),
+                                       timeout) or self._stop:
+                return None
+            return self._frame
+
     def info(self) -> dict:
         out = {"index": self.index, "name": self.name, "format": self.format, "size": list(self.size)}
         if self.camera_fps is not None:

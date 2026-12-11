@@ -34,6 +34,7 @@
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" /></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><circle cx="5" cy="6" r="1.2" fill="currentColor" /><circle cx="5" cy="12" r="1.2" fill="currentColor" /><circle cx="5" cy="18" r="1.2" fill="currentColor" /></symbol>
+    <symbol id="i-proxy" viewBox="0 0 24 24"><rect x="8" y="3" width="12" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M5 7v12a2 2 0 0 0 2 2h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7Z" fill="currentColor" /></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="1.7" /></symbol>
@@ -54,6 +55,12 @@
   <script src="/static/shell.js"></script>
 
   <main class="coll">
+    <!-- an admin looking at another member's cards (members.js) -->
+    <section class="member-bar panel" id="memberBar" hidden>
+      <label class="member-pick"><span class="label">Whose cards</span>
+        <select class="field" id="memberPick" aria-label="Whose collection to look at"></select></label>
+      <span class="sub" id="memberNote"></span>
+    </section>
     <!-- headline numbers -->
     <section class="tiles">
       <div class="stat panel"><span class="label">Cards</span><b id="tCards">0</b><small class="sub" id="tCardsSub"></small></div>
@@ -101,10 +108,14 @@
         <select id="fSet" aria-label="Set"><option value="">All sets</option></select>
         <select id="fBin" aria-label="Bin"><option value="">All bins</option></select>
         <select id="fTag" aria-label="Tag"><option value="">All tags</option></select>
+        <select id="fPlace" aria-label="Where it's kept" hidden><option value="">Any place</option></select>
         <select id="fCond" aria-label="Condition"><option value="">Any condition</option></select>
         <select id="fLang" aria-label="Language"><option value="">Any language</option></select>
         <select id="fFoil" aria-label="Finish">
           <option value="">Foil and normal</option><option value="foil">Foil only</option><option value="normal">Normal only</option>
+        </select>
+        <select id="fProxy" aria-label="Real or proxy" hidden>
+          <option value="">Real and proxies</option><option value="real">Real cards only</option><option value="proxy">Proxies only</option>
         </select>
         <label class="price-range">$<input id="fMin" type="number" min="0" step="0.5" placeholder="min" aria-label="Lowest price"> – <input id="fMax" type="number" min="0" step="0.5" placeholder="max" aria-label="Highest price"></label>
         </div>
@@ -145,6 +156,7 @@
         <button class="btn ghost" id="selAll">Pick all showing</button>
         <button class="btn ghost" id="selEdit"><svg><use href="#i-tag" /></svg>Tag, condition…</button>
         <button class="btn ghost" id="selTrade">For trade</button>
+        <button class="btn primary" id="selAsk" hidden>Ask to trade</button>
         <button class="btn ghost" id="selExport"><svg><use href="#i-download" /></svg>Export</button>
         <button class="btn ghost danger" id="selDelete"><svg><use href="#i-trash" /></svg>Delete</button>
         <button class="btn primary" id="selDone">Done</button>
@@ -154,11 +166,14 @@
     <section class="panel vault sources-panel" style="padding: var(--pad)">
       <div class="panel-head"><h3>Sources and imports</h3><span class="sub">Where your cards came from. Removing a source deletes its cards.</span></div>
       <div class="toolbar">
-        <input type="file" id="mbFile" accept=".csv,text/csv" aria-label="ManaBox CSV file">
+        <input type="file" id="mbFile" accept=".csv,.txt,text/csv,text/plain" aria-label="A file exported from another app">
         <input class="field grow" id="mbName" placeholder="Name this source, like New pulls" aria-label="Source name">
-        <button class="btn primary" id="mbImport" disabled>Import a ManaBox CSV</button>
+        <button class="btn primary" id="mbImport" disabled>Import</button>
       </div>
-      <p class="sub" id="mbPreview">In ManaBox: Collection, Export, CSV. Each import becomes its own source here. Everything from Commander Vault comes in from Settings.</p>
+      <details class="paste-box"><summary>Or paste a list of cards</summary>
+        <textarea class="field" id="mbPaste" rows="5" spellcheck="false" placeholder="4 Lightning Bolt&#10;1 Sol Ring (C21) 263&#10;2 Counterspell [MH2] *F*" aria-label="A list of cards, one per line"></textarea>
+      </details>
+      <p class="sub" id="mbPreview">Pick the file another app exported: ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or Helvault. SortR works out which one it is. Each import becomes its own source here. Everything from Commander Vault comes in from Settings.</p>
       <div id="sourceList"></div>
     </section>
     <p class="hint center">Everything here is <code>data/collection.csv</code>, the file ManaBox and Moxfield also read. Shortcuts: <kbd>/</kbd> search, <kbd>G</kbd>/<kbd>L</kbd>/<kbd>B</kbd> pictures, list or binder, <kbd>S</kbd> select, <kbd>N</kbd> add a card, <kbd>E</kbd> export, <kbd>←</kbd>/<kbd>→</kbd> turn the page or go to the next card.</p>
@@ -196,13 +211,17 @@
             <div class="paid-row"><label class="paid">$<input id="dPaid" type="number" min="0" step="0.01" inputmode="decimal" placeholder="each" aria-label="What you paid for each copy"></label><small id="dGain"></small></div>
             <span class="cd-label">Tags</span>
             <div class="tag-edit"><span id="dTags"></span><input id="dTagInput" list="tagList" placeholder="Add a tag" aria-label="Add a tag" maxlength="30" enterkeyhint="done"></div>
+            <span class="cd-label">Kept in</span>
+            <div class="tag-edit"><span id="dPlaces"></span><input id="dPlaceInput" list="placeList" placeholder="A box, binder or deck" aria-label="Where these copies are kept" maxlength="40" enterkeyhint="done"></div>
           </div>
           <div class="detail-acts">
             <button class="toggle" id="dFoil" aria-pressed="false"><svg><use href="#i-sparkle" /></svg>Foil</button>
+            <button class="toggle" id="dProxy" aria-pressed="false" title="A proxy is kept, but not counted in your collection's value"><svg><use href="#i-proxy" /></svg>Proxy</button>
             <button class="btn ghost" id="dPrintings">Different printing?</button>
             <button class="toggle" id="dTrade" aria-pressed="false" title="Put it in your trade binder (on the Wishlist page)">For trade</button>
             <a class="btn ghost" id="dLookup" href="/cards">Card lookup</a>
             <a class="btn ghost" id="dScryfall" target="_blank" rel="noopener">Open on Scryfall</a>
+            <a class="btn primary" id="dAsk" hidden>Ask to trade for this</a>
             <button class="btn ghost danger" id="dDelete"><svg><use href="#i-trash" /></svg>Delete</button>
           </div>
           <div class="printings" id="dPrintList" hidden></div>
@@ -212,6 +231,7 @@
   </div>
 
   <datalist id="tagList"></datalist>
+  <datalist id="placeList"></datalist>
 
   <!-- change the picked cards (Select) -->
   <div class="modal" id="bulk" hidden>
@@ -225,6 +245,10 @@
         <div class="bulk-row"><input class="field" id="bTagInput" list="tagList" placeholder="Like Binder 2, Cube or To sell" maxlength="30" aria-label="Tag to add"><button class="btn primary" id="bTagAdd">Add</button></div>
         <span class="cd-label" id="bTagsLabel">Take a tag off</span>
         <div class="bulk-row" id="bTags"></div>
+        <span class="cd-label">Kept in</span>
+        <div class="bulk-row"><input class="field" id="bPlaceInput" list="placeList" placeholder="Like Box A or Trade binder" maxlength="40" aria-label="Where the picked cards are kept"><button class="btn primary" id="bPlaceSet">Put them there</button><button class="link-btn" id="bPlaceClear">No place</button></div>
+        <span class="cd-label">Proxy or real</span>
+        <div class="bulk-row"><button class="btn ghost" id="bProxyOn"><svg><use href="#i-proxy" /></svg>Mark as proxies</button><button class="btn ghost" id="bProxyOff">Mark as real cards</button></div>
         <span class="cd-label">Condition</span>
         <div class="seg small cond-seg" id="bCond" role="group" aria-label="Condition of all the picked cards"></div>
         <span class="cd-label">Language</span>
@@ -247,6 +271,7 @@
       <div class="add-opts">
         <label class="inline">How many <input id="addQty" type="number" min="1" max="100" value="1"></label>
         <label class="switch"><input type="checkbox" id="addFoil"><span></span>Foil</label>
+        <label class="switch" title="Kept, but not counted in your collection's value"><input type="checkbox" id="addProxy"><span></span>Proxy</label>
         <button class="link-btn" id="addAllPrints" hidden>Show every printing</button>
       </div>
       <div class="pick-body"><div class="pick-results" id="addResults"></div></div>
@@ -272,6 +297,7 @@
   </div>
 
   <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
+  <script src="/static/members.js"></script>
   <script src="/static/common.js"></script>
   <script src="/static/montreal.js"></script>
   <script src="/static/charts.js"></script>

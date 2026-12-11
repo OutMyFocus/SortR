@@ -13,6 +13,10 @@
   const COLORS = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", M: "Multicolor", C: "Colorless", "": "Unknown" };
   const RARITIES = ["mythic", "rare", "uncommon", "common", "special", "bonus"];
   const PAGE = 120;
+  // Another member's collection (/collection?member=sam): read-only, with Ask to trade
+  const MEMBER = window.MTGMember?.member || "";
+  const readOnly = () => document.documentElement.classList.contains("viewing");
+  const askUrl = keys => "/offers?with=" + encodeURIComponent(MEMBER) + "&want=" + keys.map(encodeURIComponent).join(",");
   const PREFS_KEY = "mtg-collection-prefs";
   let data = null, shown = [], limit = PAGE, detailKey = null, toastT;
   let selecting = false, binderFirst = 0;
@@ -62,7 +66,8 @@
   function renderTiles() {
     const s = data.summary;
     $("tCards").textContent = s.cards.toLocaleString();
-    $("tCardsSub").textContent = `${s.names.toLocaleString()} different cards · ${s.foils.toLocaleString()} foil`;
+    $("tCardsSub").textContent = `${s.names.toLocaleString()} different cards · ${s.foils.toLocaleString()} foil${s.proxies ? ` · ${s.proxies.toLocaleString()} prox${s.proxies === 1 ? "y" : "ies"}` : ""}`;
+    $("tCardsSub").title = s.proxies ? `Proxies aren't counted in the value (the real cards would be ${money(s.proxy_value)})` : "";
     $("tValue").textContent = money(s.value);
     const ch = $("tValueSub");
     ch.className = "sub " + (s.change > 0 ? "up" : s.change < 0 ? "down" : "");
@@ -84,12 +89,11 @@
     const box = $("lineChart"), pts = data.history || [];
     $("histNote").textContent = pts.length ? `${pts.length} day${pts.length === 1 ? "" : "s"} noted` : "";
     if (pts.length < 2) {
-      box.innerHTML = `<div class="empty"><p>${pts.length ? `Today: <b>${money(pts[0].value)}</b>. ` : ""}The chart fills in as the days go by: the total is noted once a day whenever this page or Home is opened.</p></div>`;
+      box.innerHTML = `<div class="empty"><p>${pts.length ? `Today: <b>${money(pts[0].value)}</b>. ` : ""}The line grows by one point each day SortR is opened.</p></div>`;
       return;
     }
     if (window.SortRCharts) {   // the same smooth line, hover readout and colors as Home
-      const axis = v => v >= 10000 ? "$" + (v / 1000).toFixed(0) + "k" : v >= 1000 ? "$" + (v / 1000).toFixed(1) + "k" : "$" + Math.round(v);
-      SortRCharts.line(box, pts, { fmt: (v, isAxis) => isAxis ? axis(v) : money(v), tip: p => `${money(p.value)}${p.cards ? ` · ${p.cards.toLocaleString()} cards` : ""}` });
+      SortRCharts.line(box, pts, { fmt: (v, isAxis, step) => isAxis ? SortRCharts.axisMoney(v, step) : money(v), tip: p => `${money(p.value)}${p.cards ? ` · ${p.cards.toLocaleString()} cards` : ""}` });
       return;
     }
     const W = box.clientWidth || 600, H = box.clientHeight || 220, L = 56, R = 12, T = 12, B = 26;
@@ -170,11 +174,14 @@
     const b = [c.condition && c.condition !== "NM" ? (c.mixed ? c.condition + "+" : c.condition) : "", c.language && c.language !== "EN" ? c.language : ""].filter(Boolean);
     return b.length ? `<span class="cond-badge" title="${esc([data?.conditions?.[c.condition], data?.languages?.[c.language]].filter(Boolean).join(", "))}">${b.map(esc).join(" · ")}</span>` : "";
   };
+  // A proxy: kept, but worth nothing to the collection (its price is the real card's)
+  const proxyBadge = c => c.proxy ? '<span class="proxy-badge" title="Proxy: not counted in the value">PROXY</span>' : "";
+  const proxyKey = (key, on) => key.replace(/#proxy$/, "") + (on ? "#proxy" : "");
   const PICK_MARK = '<i class="pick-mark" aria-hidden="true"><svg><use href="#i-check"/></svg></i>';
   function tile(c, extra = "", sizes = "(max-width: 600px) 46vw, 170px") {
     const on = selecting && picked.has(c.key);
-    return `<button class="tile${c.foil ? " foil" : ""}${on ? " picked" : ""}${extra}" data-key="${esc(c.key)}" title="${esc(c.name)}"${selecting && !extra ? ` aria-pressed="${on}"` : ""}>
-      <span class="art">${picture(c, sizes)}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ""}${c.foil ? '<span class="foil-badge">FOIL</span>' : ""}${badges(c)}${selecting && !extra ? PICK_MARK : ""}</span>
+    return `<button class="tile${c.foil ? " foil" : ""}${c.proxy ? " proxy" : ""}${on ? " picked" : ""}${extra}" data-key="${esc(c.key)}" title="${esc(c.name)}"${selecting && !extra ? ` aria-pressed="${on}"` : ""}>
+      <span class="art">${picture(c, sizes)}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ""}${c.foil ? '<span class="foil-badge">FOIL</span>' : ""}${badges(c)}${proxyBadge(c)}${selecting && !extra ? PICK_MARK : ""}</span>
       <b>${esc(c.name)}</b><span>${esc(c.set)} #${esc(c.number)}<em>${money(c.price)}</em></span></button>`;
   }
   function renderTop() {
@@ -184,12 +191,18 @@
   $("topStrip").onclick = e => { const t = e.target.closest(".tile"); if (t) openDetail(t.dataset.key); };
 
   // ---------- filters and sorting ----------
-  const FILTER_IDS = ["q", "fColor", "fRarity", "fSet", "fBin", "fTag", "fCond", "fLang", "fFoil", "fMin", "fMax"];
+  const FILTER_IDS = ["q", "fColor", "fRarity", "fSet", "fBin", "fTag", "fPlace", "fCond", "fLang", "fFoil", "fProxy", "fMin", "fMax"];
   function fillSelect(id, options, first) {
     const sel = $(id), keep = sel.value;
     sel.innerHTML = `<option value="">${first}</option>` + options.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join("");
     sel.value = options.some(([v]) => String(v) === keep) ? keep : "";
   }
+  // Which of your saved decks use each card (the Decks page's shared cards), by name.
+  let deckUse = {};
+  const nameKey = n => String(n || "").split(" // ")[0].split("/")[0].trim().toLowerCase();
+  if (!new URLSearchParams(location.search).get("member")) api("/api/decks/allocation").then(js => { deckUse = js.uses || {}; }).catch(() => {});
+  const NO_PLACE = "(none)";
+  const inPlace = (c, p) => p === NO_PLACE ? (c.loose || 0) > 0 : (c.places || []).some(w => w.place === p);
   function fillFilters() {
     const cards = data.cards;
     const colors = Object.keys(COLORS).filter(k => cards.some(c => c.color === k));
@@ -203,12 +216,20 @@
     fillSelect("fTag", tags.map(t => [t.tag, `${t.tag} (${t.cards})`]), tags.length ? "All tags" : "No tags yet");
     $("fTag").hidden = !tags.length && !$("fTag").value;
     $("tagList").innerHTML = tags.map(t => `<option value="${esc(t.tag)}">`).join("");
+    // Where cards are kept (the Places page): every place with cards in it, and "No place yet".
+    const kept = {}; let loose = 0;
+    for (const c of cards) { for (const w of c.places || []) kept[w.place] = (kept[w.place] || 0) + w.qty; loose += c.loose || 0; }
+    const placed = Object.entries(kept).sort((a, b) => a[0].localeCompare(b[0]));
+    fillSelect("fPlace", [...placed.map(([p, n]) => [p, `${p} (${n.toLocaleString()})`]), ...(placed.length && loose ? [[NO_PLACE, `No place yet (${loose.toLocaleString()})`]] : [])], "Any place");
+    $("fPlace").hidden = !placed.length && !$("fPlace").value;
+    $("placeList").innerHTML = [...new Set([...(data.places || []), ...placed.map(([p]) => p)])].map(p => `<option value="${esc(p)}">`).join("");
     const conds = data.condOrder.map(([k]) => k).filter(k => cards.some(c => c.condition === k));
     fillSelect("fCond", conds.map(k => [k, `${k} · ${data.conditions[k]}`]), "Any condition");
     $("fCond").hidden = conds.length < 2 && !$("fCond").value;
     const langs = data.langOrder.map(([k]) => k).filter(k => cards.some(c => c.language === k));
     fillSelect("fLang", langs.map(k => [k, data.languages[k]]), "Any language");
     $("fLang").hidden = langs.length < 2 && !$("fLang").value;
+    $("fProxy").hidden = !cards.some(c => c.proxy) && !$("fProxy").value;
     $("sort").value = prefs.sort;
   }
   const SORTS = {
@@ -232,12 +253,13 @@
     const q = $("q").value.trim().toLowerCase(), f = id => $(id).value;
     const min = parseFloat(f("fMin")), max = parseFloat(f("fMax"));
     return data.cards.filter(c =>
-      (!q || `${c.name} ${c.set} ${c.set_name} #${c.number} ${c.number}`.toLowerCase().includes(q)) &&
+      (!q || `${c.name} ${c.set} ${c.set_name} #${c.number} ${c.number} ${(c.places || []).map(w => w.place).join(" ")}`.toLowerCase().includes(q)) &&
       (!f("fColor") || c.color === f("fColor")) && (!f("fRarity") || c.rarity === f("fRarity")) &&
       (!f("fSet") || c.set === f("fSet")) && (!f("fBin") || String(c.bin) === f("fBin")) &&
-      (!f("fTag") || (c.tags || []).includes(f("fTag"))) && (!f("fCond") || c.condition === f("fCond")) &&
+      (!f("fTag") || (c.tags || []).includes(f("fTag"))) && (!f("fPlace") || inPlace(c, f("fPlace"))) && (!f("fCond") || c.condition === f("fCond")) &&
       (!f("fLang") || c.language === f("fLang")) &&
       (!f("fFoil") || c.foil === (f("fFoil") === "foil")) &&
+      (!f("fProxy") || !!c.proxy === (f("fProxy") === "proxy")) &&
       (isNaN(min) || (c.price ?? -1) >= min) && (isNaN(max) || (c.price != null && c.price <= max))
     ).sort((a, b) => SORTS[prefs.sort](a, b) || a.name.localeCompare(b.name));
   }
@@ -248,9 +270,10 @@
 
   // The filters live in the address too, so Back, a refresh or a bookmark keeps them
   // (/collection?color=U&rarity=mythic&min=5).
-  const URL_KEYS = { q: "q", color: "fColor", rarity: "fRarity", set: "fSet", bin: "fBin", tag: "fTag", cond: "fCond", lang: "fLang", foil: "fFoil", min: "fMin", max: "fMax" };
+  const URL_KEYS = { q: "q", color: "fColor", rarity: "fRarity", set: "fSet", bin: "fBin", tag: "fTag", place: "fPlace", cond: "fCond", lang: "fLang", foil: "fFoil", proxy: "fProxy", min: "fMin", max: "fMax" };
   function syncUrl() {
     const ps = new URLSearchParams();
+    if (MEMBER) ps.set("member", MEMBER);   // looking at another member's cards (members.js)
     for (const [k, id] of Object.entries(URL_KEYS)) if ($(id).value.trim()) ps.set(k, $(id).value.trim());
     if (prefs.sort !== "value") ps.set("sort", prefs.sort);
     const qs = ps.toString();
@@ -267,9 +290,11 @@
     if (f("fSet")) out.push(["fSet", label("fSet")]);
     if (f("fBin")) out.push(["fBin", label("fBin")]);
     if (f("fTag")) out.push(["fTag", "Tag: " + f("fTag")]);
+    if (f("fPlace")) out.push(["fPlace", f("fPlace") === NO_PLACE ? "No place yet" : "In " + f("fPlace")]);
     if (f("fCond")) out.push(["fCond", label("fCond")]);
     if (f("fLang")) out.push(["fLang", label("fLang")]);
     if (f("fFoil")) out.push(["fFoil", label("fFoil")]);
+    if (f("fProxy")) out.push(["fProxy", label("fProxy")]);
     const lo = f("fMin"), hi = f("fMax");
     if (lo || hi) out.push(["price", lo && hi ? `$${lo} to $${hi}` : lo ? `$${lo} and up` : `Up to $${hi}`]);
     return out;
@@ -308,9 +333,9 @@
     else if (prefs.view === "grid") $("results").innerHTML = `<div class="results-grid">${page.map(c => tile(c)).join("")}</div>`;
     else if (prefs.view === "binder") renderBinder();
     else $("results").innerHTML = `<div class="table-wrap"><table class="list"><thead><tr>
-        <th>Card</th><th class="hide-sm">Set</th><th class="hide-sm">Rarity</th><th>Copies</th><th class="num">Price</th><th class="num" title="Face to Face Games, or the next Montreal store">Montreal</th><th class="num hide-sm">Value</th><th class="num hide-sm">Since scanned</th><th class="num hide-sm" title="What you paid for each, and the gain since">Paid</th><th class="hide-sm">Bin</th></tr></thead><tbody>
+        <th>Card</th><th class="hide-sm">Set</th><th class="hide-sm">Rarity</th><th>Copies</th><th class="num">Price</th><th class="num" title="This exact printing at Face to Face Games, or at the next Montreal store that lists it">Montreal</th><th class="num hide-sm">Value</th><th class="num hide-sm">Since scanned</th><th class="num hide-sm" title="What you paid for each, and the gain since">Paid</th><th class="hide-sm">Bin</th></tr></thead><tbody>
       ${page.map(c => `<tr data-key="${esc(c.key)}"${selecting && picked.has(c.key) ? ' class="picked"' : ""}>
-        <td class="card-cell">${c.image ? `<img class="thumb" src="${esc(small(c.image))}" alt="" loading="lazy">` : '<span class="thumb"></span>'}<span><span class="dotc" style="background:var(--mana-${esc(c.color)})" title="${esc(COLORS[c.color] ?? "")}"></span><span class="nm">${esc(c.name)}</span>${c.foil ? '<span class="foil-tag">foil</span>' : ""}${c.condition !== "NM" || c.language !== "EN" ? `<span class="foil-tag cond-tag">${esc([c.condition !== "NM" ? c.condition : "", c.language !== "EN" ? c.language : ""].filter(Boolean).join(" · "))}</span>` : ""}${(c.tags || []).map(t => `<span class="tag-pill">${esc(t)}</span>`).join("")}<small class="sub show-sm">${esc(c.set)} #${esc(c.number)}</small></span></td>
+        <td class="card-cell">${c.image ? `<img class="thumb" src="${esc(small(c.image))}" alt="" loading="lazy">` : '<span class="thumb"></span>'}<span><span class="dotc" style="background:var(--mana-${esc(c.color)})" title="${esc(COLORS[c.color] ?? "")}"></span><span class="nm">${esc(c.name)}</span>${c.foil ? '<span class="foil-tag">foil</span>' : ""}${c.proxy ? '<span class="proxy-tag" title="Proxy: not counted in the value">proxy</span>' : ""}${c.condition !== "NM" || c.language !== "EN" ? `<span class="foil-tag cond-tag">${esc([c.condition !== "NM" ? c.condition : "", c.language !== "EN" ? c.language : ""].filter(Boolean).join(" · "))}</span>` : ""}${(c.tags || []).map(t => `<span class="tag-pill">${esc(t)}</span>`).join("")}<small class="sub show-sm">${esc(c.set)} #${esc(c.number)}</small></span></td>
         <td class="hide-sm">${esc(c.set)} #${esc(c.number)}</td>
         <td class="rar hide-sm">${esc(c.rarity)}</td>
         <td class="qty-cell"><button data-step="-1" aria-label="One fewer"><svg><use href="#i-minus"/></svg></button><b>${c.qty}</b><button data-step="1" aria-label="One more"><svg><use href="#i-plus"/></svg></button></td>
@@ -344,8 +369,8 @@
       if (p >= pages) return '<div class="binder-page blank" aria-hidden="true"></div>';
       return `<div class="binder-page" aria-label="Page ${p + 1}">${cards.map(c => {
         const on = selecting && picked.has(c.key);
-        return `<button class="pocket${c.foil ? " foil" : ""}${on ? " picked" : ""}" data-key="${esc(c.key)}" title="${esc(c.name)} · ${esc(c.set)} #${esc(c.number)} · ${esc(money(c.price))}"${selecting ? ` aria-pressed="${on}"` : ""}>
-          ${picture(c, "(max-width: 900px) 30vw, 180px")}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ""}${c.foil ? '<span class="foil-badge">FOIL</span>' : ""}${badges(c)}${selecting ? PICK_MARK : ""}
+        return `<button class="pocket${c.foil ? " foil" : ""}${c.proxy ? " proxy" : ""}${on ? " picked" : ""}" data-key="${esc(c.key)}" title="${esc(c.name)} · ${esc(c.set)} #${esc(c.number)} · ${esc(money(c.price))}"${selecting ? ` aria-pressed="${on}"` : ""}>
+          ${picture(c, "(max-width: 900px) 30vw, 180px")}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ""}${c.foil ? '<span class="foil-badge">FOIL</span>' : ""}${badges(c)}${proxyBadge(c)}${selecting ? PICK_MARK : ""}
           <span class="pocket-price">${esc(money(c.price))}</span></button>`;
       }).join("")}${'<span class="pocket empty" aria-hidden="true"></span>'.repeat(POCKETS - cards.length)}<small class="page-no">${p + 1}</small></div>`;
     };
@@ -400,7 +425,8 @@
     $("selValue").textContent = cards.length ? `${cards.length.toLocaleString()} printing${cards.length === 1 ? "" : "s"} · ${money(cards.reduce((v, c) => v + (c.value || 0), 0))}` : "";
     const all = shown.length && shown.every(c => picked.has(c.key));
     $("selAll").textContent = all ? "Unpick all" : `Pick all ${shown.length.toLocaleString()} showing`;
-    for (const id of ["selEdit", "selTrade", "selExport", "selDelete"]) $(id).disabled = !cards.length;
+    for (const id of ["selEdit", "selTrade", "selExport", "selDelete", "selAsk"]) $(id).disabled = !cards.length;
+    $("selAsk").hidden = !MEMBER;
   }
   function togglePick(el) {
     const key = el.dataset.key;
@@ -425,6 +451,7 @@
     } catch (e) { toast(e.message); }
   };
   $("selExport").onclick = () => openExport(true);
+  $("selAsk").onclick = () => { const keys = pickedCards().map(c => c.key); if (keys.length) location.href = askUrl(keys); };
   $("selDelete").onclick = async () => {
     const cards = pickedCards(), n = cards.reduce((t, c) => t + c.qty, 0);
     if (!cards.length || !confirm(`Delete ${n.toLocaleString()} card${n === 1 ? "" : "s"} (${cards.length.toLocaleString()} printing${cards.length === 1 ? "" : "s"}, ${money(cards.reduce((v, c) => v + (c.value || 0), 0))}) from the collection?\n\nA backup on the Maintenance page is the only way back.`)) return;
@@ -516,14 +543,17 @@
     $("dImg").alt = c.name;
     $("dArt").classList.toggle("foil", c.foil);
     $("dSet").textContent = `${c.set_name || c.set} · ${c.set} #${c.number}${c.rarity ? " · " + c.rarity : ""}`;
-    $("dPrice").textContent = money(c.price) + (c.qty > 1 && c.value != null ? `  ×${c.qty} = ${money(c.value)}` : "");
-    $("dSource").textContent = c.price_source || "";
+    $("dPrice").textContent = money(c.price) + (!c.proxy && c.qty > 1 && c.value != null ? `  ×${c.qty} = ${money(c.value)}` : "");
+    $("dSource").textContent = c.proxy ? "Proxy: that's the real card's price, not counted in your collection's value" : "";
+    if (!c.proxy) $("dSource").textContent = c.price_source || "";
     renderSpark(c);
     window.Montreal?.show($("dMontreal"), c);
     const facts = [
       ["Color", COLORS[c.color] ?? "Unknown"],
       ["Bin now", `${c.bin} · ${c.bin_label}`],
       c.sorted_into && c.sorted_into !== c.bin_label ? ["Sorted into", c.sorted_into] : null,
+      deckUse[nameKey(c.name)] ? ["In decks", deckUse[nameKey(c.name)].decks.map(d => d.qty > 1 ? `${d.name} ×${d.qty}` : d.name).join(", ") + ` (${deckUse[nameKey(c.name)].free} spare)`] : null,
+      (c.places || []).length ? ["Kept in", c.places.map(w => c.qty > 1 ? `${w.place} ×${w.qty}` : w.place).join(", ") + (c.loose ? `, ${c.loose} not put away` : "")] : null,
       c.scanned_price != null ? ["When scanned", money(c.scanned_price) + (c.change ? ` (${signed(c.change)} since)` : "")] : null,
       c.first ? ["First scanned", new Date(c.first).toLocaleString()] : null,
       c.last && c.last !== c.first ? ["Last scanned", new Date(c.last).toLocaleString()] : null,
@@ -531,8 +561,10 @@
     $("dFacts").innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
     $("dQty").textContent = c.qty;
     $("dFoil").setAttribute("aria-pressed", c.foil);
+    $("dProxy").setAttribute("aria-pressed", !!c.proxy);
     $("dScryfall").hidden = !c.scryfall; $("dScryfall").href = c.scryfall || "#";
     $("dLookup").href = "/cards?card=" + encodeURIComponent(c.name);
+    $("dAsk").hidden = !MEMBER; if (MEMBER) $("dAsk").href = askUrl([c.key]);
     $("dTrade").setAttribute("aria-pressed", tradeKeys.has(tradeKey(c)));
     renderCopyDetails(c);
   }
@@ -586,7 +618,28 @@
     $("dGain").textContent = c.paid == null ? "Add it to see what it gained" : c.gain == null ? "" :
       `${signed(c.gain)}${c.paid_qty !== c.qty ? ` on ${c.paid_qty} of ${c.qty}` : c.qty > 1 ? ` on all ${c.qty}` : ""}`;
     $("dTags").innerHTML = (c.tags || []).map(t => `<button class="chip" data-untag="${esc(t)}" aria-label="Take off ${esc(t)}">${esc(t)}<svg><use href="#i-close"/></svg></button>`).join("");
+    $("dPlaces").innerHTML = (c.places || []).map(w => `<button class="chip" data-unplace aria-label="Take them out of ${esc(w.place)}">${esc(w.place)}${c.qty > 1 ? ` ×${w.qty}` : ""}<svg><use href="#i-close"/></svg></button>`).join("");
+    $("dPlaceInput").placeholder = (c.places || []).length ? "Move them all to…" : "A box, binder or deck";
   }
+  // Where the copies are kept. Typing a place puts every copy of this printing there.
+  const setPlace = () => {
+    const c = byKey(detailKey), p = $("dPlaceInput").value.replace(/,/g, " ").trim(); if (!c || !p) return;
+    $("dPlaceInput").value = "";
+    details([c.key], { location: p }, `Kept in ${p}`);
+  };
+  $("dPlaceInput").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); setPlace(); } };
+  $("dPlaceInput").onchange = () => { if ($("dPlaceInput").value && [...$("placeList").options].some(o => o.value === $("dPlaceInput").value)) setPlace(); };
+  $("dPlaces").onclick = e => {
+    const c = byKey(detailKey); if (!e.target.closest("[data-unplace]") || !c) return;
+    details([c.key], { location: "" }, "Not put away any more");
+  };
+  $("bPlaceSet").onclick = () => {
+    const p = $("bPlaceInput").value.replace(/,/g, " ").trim(); if (!p) return $("bPlaceInput").focus();
+    $("bPlaceInput").value = "";
+    bulk({ location: p }, `Put ${picked.size.toLocaleString()} in ${p}`);
+  };
+  $("bPlaceInput").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("bPlaceSet").click(); } };
+  $("bPlaceClear").onclick = () => bulk({ location: "" }, "No place for those now");
   async function details(keys, change, message) {
     try {
       setData(await api("/api/collection/details", { keys, ...change }));
@@ -653,6 +706,8 @@
     if (isNaN(v) || v < 0) return toast("Type what you paid for each, like 4.50");
     bulk({ paid: v }, `Paid ${money(v)} each`);
   };
+  $("bProxyOn").onclick = () => markProxy([...picked], true, `${picked.size.toLocaleString()} marked as proxies`);
+  $("bProxyOff").onclick = () => markProxy([...picked], false, `${picked.size.toLocaleString()} marked as real cards`);
   $("bPaidClear").onclick = () => bulk({ paid: null }, "Price paid cleared");
   // The trade binder (shown on the Wishlist page).
   let tradeKeys = new Set(), tradeIds = new Map();
@@ -677,8 +732,22 @@
   };
   $("dFoil").onclick = () => {
     const c = byKey(detailKey);
-    detailKey = c.key.replace(/#(foil|normal)$/, c.foil ? "#normal" : "#foil");   // joins any copies already there
+    detailKey = c.key.replace(/#(foil|normal)(#proxy)?$/, (_, f, p) => (c.foil ? "#normal" : "#foil") + (p || ""));   // joins any copies already there
     edit({ key: c.key, foil: !c.foil }, c.foil ? "Marked as normal" : "Marked as foil");
+  };
+  // Proxy or real: the copies move to a key of their own (id#normal#proxy), joining any there
+  async function markProxy(keys, on, message) {
+    try {
+      const js = await api("/api/collection/details", { keys, proxy: on });
+      for (const k of keys) if (picked.delete(k)) picked.add(proxyKey(k, on));
+      if (detailKey && keys.includes(detailKey)) detailKey = proxyKey(detailKey, on);
+      setData(js); toast(message);
+      if (!$("bulk").hidden) renderBulk();
+    } catch (e) { toast(e.message); }
+  }
+  $("dProxy").onclick = () => {
+    const c = byKey(detailKey); if (!c) return;
+    markProxy([c.key], !c.proxy, c.proxy ? "Marked as the real card" : "Marked as a proxy: not counted in the value");
   };
   $("dDelete").onclick = () => {
     const c = byKey(detailKey);
@@ -697,7 +766,7 @@
   $("dPrintList").onclick = e => {
     const t = e.target.closest(".tile"), c = byKey(detailKey);
     if (!t || t.dataset.key === c.id) return;
-    detailKey = `${t.dataset.key}#${c.foil ? "foil" : "normal"}`;
+    detailKey = `${t.dataset.key}#${c.foil ? "foil" : "normal"}${c.proxy ? "#proxy" : ""}`;
     $("dPrintList").hidden = true;
     edit({ key: c.key, printing: t.dataset.key }, "Printing changed");
   };
@@ -733,8 +802,8 @@
     const b = e.target.closest(".pick-card"); if (!b) return;
     const qty = Math.max(1, Math.min(100, parseInt($("addQty").value) || 1));
     try {
-      setData(await api("/api/collection/add", { id: b.dataset.id, qty, foil: $("addFoil").checked }));
-      toast(`Added ${qty > 1 ? qty + " × " : ""}${b.dataset.name}`);
+      setData(await api("/api/collection/add", { id: b.dataset.id, qty, foil: $("addFoil").checked, proxy: $("addProxy").checked }));
+      toast(`Added ${qty > 1 ? qty + " × " : ""}${b.dataset.name}${$("addProxy").checked ? " (proxy)" : ""}`);
       $("addInput").select();
     } catch (err) { toast(err.message); }
   };
@@ -823,10 +892,12 @@
     else if (e.key === "l" || e.key === "L") setView("list");
     else if (e.key === "b" || e.key === "B") setView("binder");
     else if ((e.key === "s" || e.key === "S") && data) setSelecting(!selecting);
-    else if (e.key === "n" || e.key === "N") { e.preventDefault(); openAdd(); }
+    else if ((e.key === "n" || e.key === "N") && !readOnly()) { e.preventDefault(); openAdd(); }
     else if ((e.key === "e" || e.key === "E") && data) openExport();
   });
 
+  // On a phone the long hint is cut off beside the Filters button.
+  if (matchMedia("(max-width: 600px)").matches) $("q").placeholder = "Search your cards";
   // Other pages link here with a search filled in (/collection?q=Sol Ring).
   { const ps = new URLSearchParams(location.search), q = ps.get("q"), sort = ps.get("sort");
     if (q) $("q").value = q;
@@ -834,7 +905,7 @@
     if (sort && [...$("sort").options].some(o => o.value === sort)) { prefs.sort = sort; $("sort").value = sort; }
     // Home links here with one filter set (/collection?color=U, ?bin=3); applied once the lists are filled.
     var linked = { fColor: ps.get("color"), fBin: ps.get("bin"), fRarity: ps.get("rarity"), fSet: ps.get("set"), fFoil: ps.get("foil"),
-      fTag: ps.get("tag"), fCond: ps.get("cond"), fLang: ps.get("lang") }; }
+      fTag: ps.get("tag"), fPlace: ps.get("place"), fCond: ps.get("cond"), fLang: ps.get("lang"), fProxy: ps.get("proxy") }; }
   // The search palette's "Export the collection" and "Add a card" land here as #export / #add.
   load().then(() => {
     let changed = false;
@@ -842,7 +913,7 @@
     if (changed) { fillFilters(); applyFilters(); }   // (fillFilters again: a linked tag's list shows)
     else renderChips();
     if (location.hash === "#export" && data) openExport();
-    else if (location.hash === "#add") openAdd();
+    else if (location.hash === "#add" && !readOnly()) openAdd();
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
     syncUrl();   // drops any filter that didn't match (a set no longer in the collection)
   });

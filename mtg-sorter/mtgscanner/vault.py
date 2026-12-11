@@ -23,7 +23,7 @@ from pathlib import Path
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, ca_prices, carddb, config, decks, exchange, play, wishlist
+from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, system, wishlist
 from .collection import COLLECTION_LOCK, append_rows, ensure_columns
 from .library import condition_code, language_code, read_rows, write_rows
 from .live import API, card_from_scryfall
@@ -32,6 +32,10 @@ from .sorting import card_price
 from .vault_prices import VaultPrices
 
 WEEK = 7 * 24 * 3600
+SCRYFALL_EVERY = 12 * 3600    # today's Scryfall prices for the collection are fetched this often
+DAY = 24 * 3600
+VALUABLE_FROM = 5.0           # CAD: printings worth this or more have their store price looked up every day
+VALUABLE_MOST = 250           # at most this many a day, the most valuable first
 SCANNED = "Scanned with the sorter"
 
 
@@ -53,6 +57,16 @@ def _write(path: Path, data):
 _status_lock = threading.Lock()   # vault_status.json: one change at a time
 
 
+def reload_prices(scanner) -> None:
+    """Read the saved store prices again. The scanner's price object is updated in place,
+    so the scanners made from it (one per phone) price with the new check too."""
+    fresh = VaultPrices.load(config.VAULT_PRICES)
+    if scanner.vault is not None and fresh is not None:
+        scanner.vault.take(fresh)
+    else:
+        scanner.vault = fresh
+
+
 # --- Cards to add: turning Vault and ManaBox rows into collection.csv rows ------------------
 
 def resolve(live, cards: list[dict]) -> dict:
@@ -61,11 +75,24 @@ def resolve(live, cards: list[dict]) -> dict:
     found: dict = {}
     if not live:
         return found
-    exact = [c for c in cards if c.get("set") and c.get("cn")]
-    by_name = [c for c in cards if not (c.get("set") and c.get("cn"))]
-
     def key(c):
         return (c["n"], (c.get("set") or "").upper(), str(c.get("cn") or ""))
+
+    by_id = [c for c in cards if c.get("sid")]
+    rest = [c for c in cards if not c.get("sid")]
+    for start in range(0, len(by_id), 75):          # the exact printing, when the file names it
+        chunk = by_id[start:start + 75]
+        page = live._get(f"{API}/cards/collection", {"identifiers": [{"id": c["sid"]} for c in chunk]})
+        if not page:
+            return found
+        got = {js["id"]: js for js in page.get("data", [])}
+        for c in chunk:
+            if js := got.get(c["sid"]):
+                found[key(c)] = js
+            else:
+                rest.append(c)
+    exact = [c for c in rest if c.get("set") and c.get("cn")]
+    by_name = [c for c in rest if not (c.get("set") and c.get("cn"))]
 
     for start in range(0, len(exact), 75):
         chunk = exact[start:start + 75]
@@ -128,15 +155,85 @@ def to_rows(scanner, cards: list[dict], source: str, added: str) -> list[dict]:
             row["Condition"] = c["cond"]
         if c.get("lang") and c["lang"] != "EN":
             row["Language"] = c["lang"]
+        if c.get("px"):
+            row["Proxy"] = "yes"
         if price is not None:
             row["Price CAD"], row["Price source"] = f"{price:.2f}", how
         rows.append(row)
     return rows
 
 
+# What each app's own export looks like: columns only that app writes (lowercase).
+APPS = [
+    ("Dragon Shield", {"folder name", "trade quantity", "price bought"}),
+    ("Deckbox", {"tradelist count", "artist proof"}),
+    ("Deckbox", {"tradelist count", "card number"}),
+    ("Moxfield", {"tradelist count", "edition"}),
+    ("TCGplayer", {"simple name", "product id"}),
+    ("TCGplayer", {"tcgplayer id"}),
+    ("Archidekt", {"edition code", "finish"}),
+    ("Archidekt", {"multiverse id", "edition name"}),
+    ("Delver Lens", {"quantityx"}),
+    ("Delver Lens", {"collector's number"}),
+    ("Helvault", {"oracle_id", "scryfall_id", "extras"}),
+    ("ManaBox", {"manabox id"}),
+    ("ManaBox", {"binder name", "binder type"}),
+    ("SortR", {"scanned at", "set code"}),
+]
+LIST_LINE = re.compile(r"^(?:(\d+)\s*x?\s+)?(.+?)(?:\s+[(\[]([A-Za-z0-9]{2,6})[)\]](?:\s+([A-Za-z0-9★†-]+))?)?"
+                       r"(\s+\*[FE]\*)?\s*$")
+LIST_HEADS = {"deck", "commander", "sideboard", "maybeboard", "companion", "mainboard", "main", "tokens", "about"}
+
+
+MAX_IMPORT = 60000     # rows in one imported file
+
+
+def which_app(head: list[str]) -> str:
+    """The app a CSV came from, by the columns only it writes ("" when it could be any)."""
+    have = set(head)
+    return next((name for name, cols in APPS if cols <= have), "")
+
+
+def list_cards(text: str) -> list[dict]:
+    """Cards from a plain list, one per line: "4 Lightning Bolt", "1x Sol Ring (C21) 263",
+    "2 Counterspell [MH2] *F*". Section titles and comments are skipped."""
+    cards = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "//")) or line.rstrip(":").lower() in LIST_HEADS:
+            continue
+        m = LIST_LINE.match(line)
+        if not m or not m.group(2).strip():
+            continue
+        cards.append({"n": m.group(2).strip(), "q": max(1, min(int(m.group(1) or 1), 9999)),
+                      "set": m.group(3) or "", "cn": m.group(4) or "", "f": 1 if m.group(5) else 0})
+    if not cards:
+        raise ValueError("No cards found: use one card per line, like 4 Lightning Bolt")
+    return cards
+
+
+def read_import(text: str) -> tuple[list[dict], str]:
+    """(cards, where the file came from) for anything the import box is given: a CSV from
+    ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or
+    Helvault, or a plain list of cards."""
+    text = text.lstrip("\ufeff")
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    if first.strip().lower().replace('"', "").startswith("sep="):      # Dragon Shield's first line
+        text = text.split(first, 1)[1]
+        first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    head = [h.strip().lower() for h in next(csv.reader([first]), [])]
+    if not ({"name", "card name", "card"} & set(head)):
+        if re.search(r",\S", first) or "\t" in first or ";" in first:   # a table, not a list of names
+            raise ValueError("This file has no Name column, so the cards can't be read")
+        return list_cards(text), "a list of cards"
+    return manabox_cards(text), which_app(head) or "a CSV file"
+
+
 def manabox_cards(text: str) -> list[dict]:
-    """The cards in a ManaBox CSV export (or any CSV with a Name column)."""
-    reader = csv.reader(io.StringIO(text.lstrip("﻿")))
+    """The cards in a ManaBox CSV export (or any CSV with a Name column: the column names
+    of Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens and Helvault
+    are all known here)."""
+    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
     rows = [r for r in reader if any(x.strip() for x in r)]
     if len(rows) < 2:
         raise ValueError("The file has no card rows")
@@ -145,20 +242,23 @@ def manabox_cards(text: str) -> list[dict]:
     def col(*names):
         return next((head.index(n) for n in names if n in head), -1)
 
-    i_name, i_qty, i_set = col("name", "card name"), col("quantity", "count", "qty"), col("set code", "edition", "set")
-    i_cn, i_foil = col("collector number", "card number", "number"), col("foil", "finish")
+    i_name, i_qty = col("name", "card name", "card"), col("quantity", "count", "qty", "quantityx", "amount")
+    i_set = col("set code", "edition code", "set_code", "edition", "set")
+    i_cn = col("collector number", "card number", "collector's number", "collector_number", "number")
+    i_foil = col("foil", "finish", "printing", "extras")
     i_price, i_cur, i_proxy = col("purchase price", "price cad"), col("purchase price currency"), col("proxy")
     i_cond, i_lang = col("condition"), col("language")
+    i_sid = col("scryfall id", "scryfall_id")
     if i_name < 0:
         raise ValueError("This doesn't look like a ManaBox export: it has no Name column")
     cards = []
     for r in rows[1:]:
         cell = lambda i: r[i].strip() if 0 <= i < len(r) else ""   # noqa: E731
         name = cell(i_name)
-        if not name or cell(i_proxy).lower() == "true":
+        if not name:
             continue
         try:
-            q = max(1, int(float(cell(i_qty) or 1)))
+            q = max(1, int(float(cell(i_qty).lower().rstrip("x") or 1)))
         except ValueError:
             q = 1
         price = None
@@ -167,14 +267,19 @@ def manabox_cards(text: str) -> list[dict]:
                 price = float(cell(i_price))
             except ValueError:
                 pass
-        card = {"n": name, "q": q, "set": cell(i_set), "cn": cell(i_cn),
-                "f": 1 if cell(i_foil).lower() not in ("", "normal", "nonfoil", "no", "false", "0") else 0}
+        code = cell(i_set)
+        card = {"n": name, "q": q, "set": code if re.fullmatch(r"[A-Za-z0-9]{2,6}", code) else "", "cn": cell(i_cn),
+                "f": 1 if cell(i_foil).lower() not in ("", "normal", "nonfoil", "non-foil", "no", "false", "0") else 0}
+        if re.fullmatch(r"[0-9a-fA-F-]{36}", cell(i_sid)):
+            card["sid"] = cell(i_sid).lower()
         if price is not None:
             card["pr"] = price
         if cell(i_cond):
             card["cond"] = condition_code(cell(i_cond))
         if cell(i_lang):
             card["lang"] = language_code(cell(i_lang))
+        if cell(i_proxy).lower() in ("true", "yes", "1"):
+            card["px"] = 1   # kept, marked as a proxy (worth nothing)
         cards.append(card)
     if not cards:
         raise ValueError("The file has no card rows")
@@ -238,8 +343,11 @@ def import_vault(scanner, data: dict) -> dict:
                 checked = str(prices.get("checked") or "")
                 if checked and _age(checked) < 0:   # a date in the future: say it was checked now
                     checked = time.strftime("%Y-%m-%dT%H:%M:%S")
-                ca_prices.save({**prices, "checked": checked, "imported": True})
-                scanner.vault = VaultPrices.load(config.VAULT_PRICES)
+                # (Without "rules": the Vault's prices for exact printings were matched by
+                # its own, older rules, so they aren't used: the next check looks them up.)
+                ca_prices.save({**{k: v for k, v in prices.items() if k != "rules"},
+                                "checked": checked, "imported": True})
+                reload_prices(scanner)
                 did["prices"] = len(prices["prices"])
 
     with scanner.lock:
@@ -295,10 +403,12 @@ def import_vault(scanner, data: dict) -> dict:
 
 class Weekly:
     """Runs the price check and the card database update in the background: once a week
-    on its own, or now when asked. One job at a time."""
+    on its own, or now when asked. Between the weekly checks, the most valuable printings
+    get their store price looked up again every day. One job at a time."""
 
     def __init__(self, scanner, offline: bool = False):
         self.scanner, self.offline = scanner, offline
+        self.scryfall_at = 0.0   # when the collection's Scryfall prices were last fetched
         self.lock = threading.Lock()
         self.job = None          # "prices" or "carddb" while one runs
         self.message = ""
@@ -312,11 +422,52 @@ class Weekly:
             "job": self.job, "message": self.message, "progress": self.progress, "error": self.error,
             "offline": self.offline,
             "prices": {"date": prices.get("date", ""), "checked": prices.get("checked") or st.get("prices_checked", ""),
-                       "cards": len(prices.get("prices") or {}), "printings": len(prices.get("printings") or {}),
+                       "cards": len(prices.get("prices") or {}), "printings": len(ca_prices.printings_of(prices)),
                        "imported": bool(prices.get("imported"))},
             "carddb": carddb.info(),
             "last": st,
+            "auto": self.auto(st, prices),
         }
+
+    def auto(self, st: dict | None = None, prices: dict | None = None) -> list[dict]:
+        """Everything the app keeps up to date by itself, for the Settings page: what, how
+        often, and when it last did. `state` is "ok", "late" (overdue) or "off"."""
+        st = _read(status_file(), {}) if st is None else st
+        prices = ca_prices.load() if prices is None else prices
+        checked = prices.get("checked") or ""
+        daily = max((t for t in (st.get("valuable_checked_at"), checked) if t and _age(t) != float("inf")),
+                    key=lambda t: -_age(t), default="")
+        try:
+            rate = json.loads(exchange.CACHE.read_text())
+            rate_at = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(rate["fetched"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            rate_at = ""
+        built = (carddb.info() or {}).get("built") or ""
+
+        def row(key, label, every, last, limit, note=""):
+            state = "off" if self.offline else "ok" if last and _age(last) < limit else "late"
+            return {"key": key, "label": label, "every": every, "last": last, "state": state, "note": note}
+        rows = [
+            row("stores", "Store prices of every card you own", "every week", checked, WEEK + 2 * DAY),
+            row("valuable", f"Store prices of your valuable cards (${VALUABLE_FROM:.0f} and up)", "every day", daily, 2 * DAY),
+            row("scryfall", "Scryfall prices, for cards no store lists", "twice a day", st.get("scryfall_checked_at", ""), 2 * DAY),
+            row("rate", "US to Canadian dollar rate", "every day", rate_at, 3 * DAY),
+            row("carddb", "Card database: new sets, rules and bans", "every week", built, WEEK + 2 * DAY),
+        ]
+        up = system.update_status() or {}
+        if system.server_updates_itself(up):
+            rows.append({"key": "app", "label": "The app itself", "every": "checked every 5 minutes", "last": up.get("time", ""),
+                         "state": "late" if up.get("result") == "failed" else "ok", "note": up.get("message", "")})
+        elif (system.HOST_BRIDGE or system.ON_PI) and system.auto_updates_on():
+            rows.append({"key": "app", "label": "The app itself", "every": "checked every 5 minutes", "last": up.get("time", ""),
+                         "state": "ok", "note": up.get("message", "")})
+        else:
+            rows.append({"key": "app", "label": "The app itself", "every": "by hand", "last": "", "state": "off",
+                         "note": "Updates when someone presses Update on the server. It can do that by itself: "
+                                 "see Updates in deploy/UNRAID.md." if system.IN_DOCKER else "This copy doesn't update itself."})
+        rows.append({"key": "pages", "label": "Pages left open, and the phone app", "every": "after every update", "last": "",
+                     "state": "ok", "note": "They load the new version by themselves."})
+        return rows
 
     def start(self, job: str) -> bool:
         with self.lock:
@@ -329,15 +480,32 @@ class Weekly:
     def _run(self, job: str):
         try:
             if job == "carddb":
-                n = carddb.download(lambda m: setattr(self, "message", m))
+                def say(m):
+                    self.message = m
+                    system.hold_updates()
+                n = carddb.download(say)
                 self._note("carddb_built", f"{n:,} cards")
+            elif job == "valuable":
+                n = self._valuable()
+                self._note("valuable_checked", f"{n} card{'' if n == 1 else 's'}")
             else:
                 self._prices()
         except Exception as e:   # the network, a store, Scryfall: try again next time
-            self.error = f"{'Price check' if job == 'prices' else 'Card database update'} didn't finish: {e}"
+            what = {"prices": "Price check", "valuable": "The daily price check of valuable cards"}.get(job, "Card database update")
+            self.error = f"{what} didn't finish: {e}"
             self._note(f"{job}_error", str(e))
         finally:
             self.job, self.progress = None, None
+        if job != "carddb":
+            self._tell_deals()
+
+    def _tell_deals(self):
+        """Prices just changed: a wishlist card at someone's price goes to their phone."""
+        try:
+            from . import push
+            push.wishlist_deals(self.scanner)
+        except Exception:   # a notification never gets in the way of the prices
+            pass
 
     def _prices(self):
         rows, deck_names, wants, binder = [], [], [], []
@@ -352,11 +520,73 @@ class Weekly:
         def progress(done, total, what):
             self.progress = [done, total]
             self.message = f"Checking Canadian prices: {done} of {total}"
-        data = ca_prices.check(names, keys, progress=progress)
-        self.scanner.vault = VaultPrices.load(config.VAULT_PRICES)
+            system.hold_updates()   # a new version waits until the check is through
+        data = ca_prices.check(names, keys, progress=progress, sets=ca_prices.set_names(rows),
+                               stars=self._stars(keys))
+        reload_prices(self.scanner)
         failed = data.get("failed") or 0
         self._note("prices_checked", f"{len(data['prices'])} cards"
                    + (f", {failed} hit an error and kept last week's price" if failed else ""))
+
+    def _valuable(self, shop=None) -> int:
+        """The daily look at the cards that matter most: every owned printing a store had
+        at $5 or more (the 250 most valuable) is looked up again at Face to Face Games and
+        the other stores, so a card that moved is right the next day, not next week. A
+        printing no store lists just now keeps its price until the weekly check decides.
+        Returns how many prices were looked up and saved."""
+        saved = ca_prices.printings_of(ca_prices.load())
+        today = time.strftime("%Y-%m-%d")
+        keys = sorted((k for k, row in saved.items()
+                       if isinstance(row, list) and len(row) >= 4 and row[3] != today
+                       and isinstance(row[0], (int, float)) and row[0] >= VALUABLE_FROM),
+                      key=lambda k: -saved[k][0])[:VALUABLE_MOST]
+        if not keys:
+            return 0
+        rows = []
+        for _ in accounts.each_user():
+            with self.scanner.lock:
+                rows += read_rows(accounts.collection_csv())
+        sets, stars = ca_prices.set_names(rows), self._stars(keys)
+        shop = shop or ca_prices.Shop()
+        done = 0
+        for i, key in enumerate(keys, 1):
+            self.progress = [i, len(keys)]
+            self.message = f"Checking today's price of your valuable cards: {i} of {len(keys)}"
+            system.hold_updates()
+            try:
+                found = ca_prices.printing_price(shop, key, sets.get(key.split("|")[1], ""), stars.get(key))
+            except Exception:   # one odd product never stops the rest
+                continue
+            if found and found is not ca_prices.FAILED and ca_prices.remember(key, found):
+                done += 1
+        if done:
+            reload_prices(self.scanner)
+        return done
+
+    def _stars(self, keys: list[str]) -> dict:
+        """For each printing whose number has a ★: the finishes of the card with the same
+        number without the star (Scryfall knows). A store that leaves the star out of its
+        product can then be told apart from one selling the other card (exact.py)."""
+        live, out = getattr(self.scanner, "live", None), {}
+        for key in keys:
+            _, set_code, number, _ = key.split("|")
+            if "★" in number and live is not None:
+                out[key] = live.finishes_at(set_code, number.replace("★", ""))
+        return out
+
+    def refresh_scryfall(self) -> int:
+        """Fetch today's Scryfall prices for every card in everyone's collection (Scryfall
+        updates them once a day). A card no store lists is priced from these, so they
+        shouldn't be the ones the card database was built with, up to a week ago.
+        Returns how many cards got fresh prices."""
+        live = getattr(self.scanner, "live", None)
+        if live is None:
+            return 0
+        ids = []
+        for _ in accounts.each_user():
+            with self.scanner.lock:
+                ids += [(r.get("Scryfall ID") or "").strip() for r in read_rows(accounts.collection_csv())]
+        return live.fetch_many([i for i in ids if len(i) == 36])
 
     def _note(self, key, value):
         with _status_lock:
@@ -374,20 +604,37 @@ class Weekly:
         prices = ca_prices.load()
         checked = prices.get("checked") or ""
         age = _age(checked)
-        # A "checked" date over a day in the future can't be right: check again.
-        if not prices.get("prices") or not checked or age > WEEK or age < -24 * 3600:
+        # A "checked" date over a day in the future can't be right: check again. So do
+        # prices found with older matching rules (after an update, or a Commander Vault
+        # import): their exact-printing prices aren't used until they're looked up again.
+        if (not prices.get("prices") or not checked or age > WEEK or age < -24 * 3600
+                or prices.get("rules") != exact.RULES):
             if not _recent(st.get("prices_error_at")):
                 return "prices"
+            return None
+        # Between the weekly checks: the valuable cards, once a day.
+        if (age > DAY and _age(st.get("valuable_checked_at")) > DAY
+                and not _recent(st.get("valuable_error_at"))):
+            return "valuable"
         return None
 
     def loop(self, first_wait: float = 120):
         """Check every hour whether a job is due (started by app.py, not in tests). The
-        USD to CAD rate is kept up to date here too (it's fetched again once a day)."""
+        USD to CAD rate is kept up to date here too (it's fetched again once a day), and
+        so are the collection's Scryfall prices (twice a day)."""
         time.sleep(first_wait)
         while not self.offline:
             try:
                 exchange.load_rate()
             except Exception:
+                pass
+            try:
+                if time.time() - self.scryfall_at >= SCRYFALL_EVERY:
+                    self.scryfall_at = time.time()
+                    n = self.refresh_scryfall()
+                    self._note("scryfall_checked", f"{n} cards")
+                    self._tell_deals()
+            except Exception:   # Scryfall stopped answering part way: the next round carries on
                 pass
             try:
                 if (job := self.due()) and not self.job:
@@ -444,6 +691,36 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
                   "set_name": js.get("set_name", "")} for js in (page or {}).get("data", [])]
         return jsonify({"cards": cards})
 
+    # Official rulings change a few times a year at most: each card's are kept for a day.
+    rulings_kept: dict[str, tuple[float, list]] = {}
+
+    @app.get("/api/cards/rulings")
+    def card_rulings():
+        """The official rulings for a card, newest first, from Scryfall (Card lookup's Rulings)."""
+        name = str(request.args.get("name", "")).strip()[:150]
+        live = getattr(scanner, "live", None)
+        if not name:
+            return jsonify({"rulings": []})
+        kept = rulings_kept.get(name.lower())
+        if kept and time.time() - kept[0] < 24 * 3600:
+            return jsonify({"rulings": kept[1]})
+        if live is None:
+            return jsonify({"error": "Rulings need the internet (the app is offline)"}), 400
+        card = live._get(f"{API}/cards/named?exact={quote(name)}", missing={})
+        if card is None:
+            return jsonify({"error": "Couldn't reach Scryfall just now"}), 502
+        page = live._get(f"{API}/cards/{quote(str(card['id']))}/rulings") if card.get("id") else {}
+        if page is None:
+            return jsonify({"error": "Couldn't reach Scryfall just now"}), 502
+        rulings = [{"date": str(r.get("published_at") or ""), "text": str(r.get("comment") or ""),
+                    "by": "Wizards of the Coast" if r.get("source") == "wotc" else "Scryfall"}
+                   for r in page.get("data", []) if r.get("comment")]
+        rulings.sort(key=lambda r: r["date"], reverse=True)
+        if len(rulings_kept) > 500:
+            rulings_kept.clear()
+        rulings_kept[name.lower()] = (time.time(), rulings)
+        return jsonify({"rulings": rulings})
+
     @app.get("/guides/<name>")
     def guide(name):
         resp = send_from_directory(accounts.user_file("guides"), name)
@@ -472,7 +749,8 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
     def vault_prices():
         """The Canadian store prices, for Card lookup and the deck builder."""
         data = ca_prices.load()
-        return jsonify({k: data.get(k) for k in ("date", "checked", "stores", "prices", "printings", "prev")})
+        return jsonify({k: data.get(k) for k in ("date", "checked", "stores", "prices", "prev")}
+                       | {"printings": ca_prices.printings_of(data)})
 
     @app.post("/api/vault/import")
     def vault_import():
@@ -493,11 +771,13 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
         """{csv: the file's text, name: what to call this source}."""
         js = body()
         try:
-            cards = manabox_cards(str(js.get("csv") or ""))
+            cards, app_name = read_import(str(js.get("csv") or ""))
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+        if len(cards) > MAX_IMPORT:
+            return jsonify({"error": f"That is {len(cards)} rows: import up to {MAX_IMPORT} at a time"}), 400
         if js.get("preview"):
-            return jsonify({"cards": sum(c["q"] for c in cards), "rows": len(cards),
+            return jsonify({"cards": sum(c["q"] for c in cards), "rows": len(cards), "app": app_name,
                             "repeats": [f"{c['q']}x {c['n']}" for c in cards
                                         if c["q"] >= 5 and c["n"].lower() not in ca_prices.BASICS][:12]})
         with scanner.lock:

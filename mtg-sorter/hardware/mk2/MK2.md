@@ -1,5 +1,9 @@
 # Sorter Mk2
 
+> **Retired on 2026-11-26.** The project now runs on the [Mault sorter](../mault/MAULT.md), which
+> reuses this machine's electronics. This page is kept for reference; SortR can still drive the
+> Mk2 (Machine page, *Which machine*).
+
 A full redesign of the sorter. It's one solid box, 244 mm wide, 308 mm deep and 580 mm tall. Every module slides into place on a dovetail rail and clicks home on a magnet, so there are no screws and no glue anywhere. It has four identical bins with handles, a 450-card magazine you load from the top, and one plug with one power button.
 
 - **Print file:** [`../bambu/MTG_Sorter_Mk2.3mf`](../bambu/MTG_Sorter_Mk2.3mf). It has 31 plates in print order, with the settings already applied. Answer **No** to "load as a single object".
@@ -61,6 +65,7 @@ The same steps with a picture each: [`MTG_Sorter_Mk2_Picture_Assembly.html`](MTG
    - Press the lever's horn into its pocket and a 3 x 16 mm pin through the lever's end, so 5 mm stands out of its flat face.
    - Lay the carriage on the frame's guide, slide it to the middle, and lower the lever in from above so its pin drops into the fork at the top of the crossbar.
    - **Heavier pushers (2026-11-25, MTG_Sorter_Mk2_Overnight.3mf plate 3):** the lever's pin sliding up and down the fork dragged the carriage up with it, and a light carriage lifted off its rail. The new carriages print solid and have four slots in the crossbar's top: stand a quarter on edge in each (a drop of glue keeps it there). Stick a strip of PTFE tape (cut to 4 mm) on each inside face of the fork. Then press a gate plug into each of the beam's three gates. The lever, its pin and the servo stay as they are.
+   - **Heavier pushers (2026-11-25, MTG_Sorter_Mk2_Upgrades.3mf plate 2):** the lever's pin sliding up and down the fork dragged the carriage up with it, and a light carriage lifted off its rail. The new carriages print solid and have four slots in the crossbar's top: stand a quarter on edge in each (a drop of glue keeps it there). Stick a strip of PTFE tape (cut to 4 mm) on each inside face of the fork, and press a gate plug into each of the beam's three gates. The lever, its pin and the servo stay as they are.
    - Slide the pusher servo in from the back of its box, shaft first into the lever's horn, until the latch clicks over the back of its body. To take it out, lift the latch finger with a fingernail and pull.
    - Lay a hall sensor flat in each shelf's pocket, legs back along the groove (it reads the bin's magnet through the bin's floor).
    - Slide the frame in from the front on the lowest rail until its magnet clicks.
@@ -142,12 +147,15 @@ The heat comes from the Pi 5 (with its Active Cooler) and the relay in the elect
 | Back trapdoor servo | PCA9685 ch 3 | |
 | Level 2 pusher servo | PCA9685 ch 4 | |
 | Feeder motor | GPIO17 / GPIO27 → DRV8833 IN1 / IN2 | unchanged |
+| Feeder driver wake (DRV8833 EEP) | GPIO22 (pin 15) | built without the relay: the relay's pin wakes the driver once the app starts |
 | Light strip data | GPIO10 (pin 19) | unchanged |
 | Relay | GPIO22 | new |
 | Bin seated (hall A3144), bins 1 to 4 | GPIO5, 6, 13, 26 | new, pull-ups on |
-| Bin full (TCRT5000), bins 1 to 4 | GPIO16, 20, 21, 12 | new |
+| Bin full (TCRT5000), bins 1 to 4 | GPIO16, 20, 21, 12 (pins 36, 38, 40, 32) | GND on pins 20, 34, 25, 30; VCC from a third Wago fed only by 3.3 V pin 17, never 5 V |
 | Beam (spare IR input) | GPIO24 | optional |
 | Power button | GPIO23 (pin 16) + GND (pin 30) | new, gpio-shutdown overlay |
+
+As built (2026-11-25): no relay and no power button (unplug the brick to turn it off). The Pi stays on its own USB-C charger: through the USB-C screw cable from the brick it read 4.6 V and throttled. A sort run won't drop a card into a bin whose full sensor sees cards: the card waits on the bed until the bin is emptied (Carry on) or goes to the unread bin.
 
 Servo plugs: brown is GND, orange is 5 V, yellow is signal. Every servo reaches the PCA9685 through a 300 mm extension in the wall trunk.
 

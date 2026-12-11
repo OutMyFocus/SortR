@@ -127,3 +127,47 @@ def test_browser_source_hands_out_the_newest_picture():
     assert not src.gone()
     src.release()
     assert src.read(timeout=0.01) is None
+
+
+def test_fresh_waits_for_a_new_picture_and_leaves_it_for_the_scanner(monkeypatch):
+    # The pusher's camera check looks at the module between two cards (pusher_check.py). It
+    # must get a picture taken from now on, not an old one, and must not take one away from
+    # the scanner, which reads the same camera.
+    import queue
+    import time
+
+    import numpy as np
+
+    class Cap:
+        def __init__(self):
+            self.frames = queue.Queue()
+
+        def read(self):
+            try:
+                return True, self.frames.get(timeout=0.02)
+            except queue.Empty:
+                return False, None
+
+        def get(self, prop):
+            return 0
+
+        def release(self):
+            pass
+
+    cap = Cap()
+    monkeypatch.setattr(camera, "open_camera", lambda index: cap)
+    src = camera.CameraSource(0, "Bench camera")
+    try:
+        cap.frames.put(np.full((4, 6, 3), 1, np.uint8))
+        assert src.read(timeout=1.0)[0, 0, 0] == 1
+        now = time.monotonic()
+        assert src.fresh(now, timeout=0.05) is None          # only the old picture: not handed out again
+        cap.frames.put(np.full((4, 6, 3), 2, np.uint8))
+        got = src.fresh(now, timeout=1.0)
+        assert got is not None and got[0, 0, 0] == 2 and src.taken_at > now
+        assert src.fresh(now, timeout=0.05) is got            # still the newest one taken after `now`
+        assert src.read(timeout=1.0) is got                   # and the scanner still gets it
+        assert src.read(timeout=0.05) is None
+    finally:
+        src.release()
+    assert src.fresh(0.0, timeout=0.05) is None               # a camera that was let go has nothing new

@@ -17,7 +17,7 @@ from your laptop or phone.
 """
 
 import argparse
-import gzip
+import contextlib
 import itertools
 import json
 import os
@@ -40,17 +40,23 @@ from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa:
 from mtgscanner.captures import CaptureLog, true_card
 from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
-from mtgscanner.vision import fingerprint, warp_card
+from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, logins, pi_sync, security, sort_rules, wishlist
-from mtgscanner.decks import name_key
+from mtgscanner import accounts, assets, demo, logins, machine_account, offers, pi_sync, prefs, security, push, sort_rules, speed, system, wishlist
+from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
+from mtgscanner.places import add_places_routes
+from mtgscanner import review
 from mtgscanner.home import add_home_routes
+from mtgscanner.kindle import add_kindle_routes
 from mtgscanner.sets import add_sets_routes
 from mtgscanner.news import add_news_routes
 from mtgscanner.bins import add_bins_routes
 from mtgscanner.decks import add_deck_routes
+from mtgscanner.allocation import add_allocation_routes
+from mtgscanner.combos import add_combo_routes
 from mtgscanner.upgrades import add_upgrade_routes
+from mtgscanner.deck_ideas import add_idea_routes
 from mtgscanner.library import add_collection_routes, lookup
 from mtgscanner.lights import Lights, add_lights_routes
 from mtgscanner.auto_straighten import AutoStraighten
@@ -59,15 +65,18 @@ from mtgscanner.play import add_play_routes
 from mtgscanner.vault import add_vault_routes
 from mtgscanner.live import Live
 from mtgscanner.feed_watch import add_feed_watch_routes
+from mtgscanner.bin_sensors import BinSensors
 from mtgscanner.health import add_health_routes
 from mtgscanner.tuning import add_tuning_routes
 from mtgscanner.machine import Machine, add_machine_routes, home_at_startup
 from mtgscanner.remote_machine import RemoteCameraSource, RemoteLights, RemoteMachine, remote_url
-from mtgscanner.recognize import Match, find_card_in_slot, find_cards, identify_card, identify_outlines
+from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify_card, identify_filled,
+                                  identify_outlines)
 from mtgscanner.sort_run import add_sort_run_routes
+from mtgscanner.passes import add_passes_routes
 from mtgscanner.sorting import card_price, choose_bin
 from mtgscanner.system import ON_PI, add_system_routes
-from mtgscanner.tracking import Track, free_number, is_piece, pair_up
+from mtgscanner.tracking import GONE_AFTER, Track, free_number, is_piece, pair_up
 from mtgscanner.training import forget_all, ready_to_learn, train
 from mtgscanner.vault_prices import VaultPrices
 
@@ -141,6 +150,25 @@ class WaitingForCamera:
 # --- The scanner, running in the background ----------------------------------------
 
 SESSION_SHOWN = 100  # cards of this session listed on the scanner page
+def needed_for(name: str) -> list[str]:
+    """What you're looking for this card for, for whoever is acting: each saved deck still
+    short of it, and the Bins page's wanted list while it's on. Empty when nothing needs it."""
+    key = name_key(name)
+    try:
+        out = list(deck_needs().get(key, []))
+    except Exception:
+        out = []
+    try:
+        if key in sort_rules.wanted_counts(sort_rules.load()):
+            w = sort_rules.load().get("wanted") or {}
+            label = w.get("source") or "your wanted cards"
+            if label not in out:
+                out.append(label)
+    except Exception:
+        pass
+    return out
+
+
 FRAME_MAX_BYTES = 10 * 1024 * 1024   # the biggest picture a phone may send to /api/frame
 STREAM_RESEND_SECONDS = 2.0    # a still picture is sent again this often (see stream())
 STREAM_GIVE_UP_SECONDS = 10.0  # a stream with no picture at all ends after this long
@@ -176,6 +204,12 @@ class BedBox(list):
     no card there at all, so a bed box that doesn't match a card isn't kept as one."""
 
 
+class FilledFrame(BedBox):
+    """Where a card that fills the whole picture would be (vision.fill_outlines): a card
+    held close to the phone has no edge of its own in the picture. Only a sure read
+    counts as a card; anything less is dropped, as for the bed box."""
+
+
 def _smooth(old: float | None, new: float, weight: float = 0.2) -> float:
     """A running average that follows changes gently (for the speed readout)."""
     return new if old is None else old + weight * (new - old)
@@ -200,7 +234,15 @@ class Scanner:
         self.tracks: list[Track] = []  # the cards in view (see tracking.py)
         self._ids = itertools.count(1)
         self._table = 0   # goes up each time the tracks are forgotten (see process)
+        # The Mault sorter's count of cards come into module 1 (Machine.arrivals, read through
+        # card_arrivals on the Pi, sent along with each picture to the server). Each time it
+        # goes up the table starts afresh, so a copy of the card before it is a new card,
+        # not that card still lying there (Nic, 2026-12-09).
+        self.card_arrivals = None    # () -> int, for this computer's own camera
+        self._arrivals_seen = None   # the count the cards on the table belong to
+        self.arrivals_full = None    # and the one that goes with jpeg_full
         self.foil = False
+        self.proxy = False  # every card saved is marked a proxy (scanning a proxy deck)
         self.auto = False
         self.mode = "auto"  # "auto": cards anywhere in the picture; "slots": only in the boxes you drew
         self.slots: list[
@@ -224,6 +266,7 @@ class Scanner:
         self._seen = None       # the last picture as the scanner sees it (rotated, cropped, straightened)
         self._bed_small = None  # the bed box, small and grey, on the last picture (_bed_still)
         self._bed_moved_at = 0.0
+        self._fill_tried = 0.0  # when a card filling the whole picture was last looked for (_filled_or)
         self._auto_straight = AutoStraighten()
         self._pending_straight = None  # a new straightening, put in between cards
         self.outline = (
@@ -243,6 +286,10 @@ class Scanner:
         # person a phone's scanner belongs to, or whoever used the machine last. None is
         # the owner's (and the only) collection.
         self.account = None
+        # Whose scanner it is (a phone's or computer's, or a desk one): the person who
+        # opened it. An admin can point it at someone else's collection ("Cards go
+        # into" on the Scan page), so `account` and `by` can differ. None for the machine.
+        self.by = None
         # A scanner fed by a phone's or computer's own camera (BrowserSource) lives in its
         # own thread next to the machine's. When its pictures stop it pauses, and after
         # `expire` seconds without any it stops and on_stop() drops it from the app.
@@ -337,6 +384,28 @@ class Scanner:
         self.forget_tracks()
         return value
 
+    def view_settings(self) -> dict:
+        """How the picture is turned, cropped and straightened, and Whole cards only: what a
+        phone or computer page keeps for its camera and hands back next time (restore_view)."""
+        return {"rotate": self.rotate, "crop": self.crop, "straight": self.straight,
+                "auto_straight": self.auto_straight, "min_card": self.min_card, "bed_box": self.bed_box}
+
+    def restore_view(self, saved) -> None:
+        """Put back a view kept by view_settings (anything malformed is left plain). The bare
+        bed isn't part of it. Call with the lock held."""
+        saved = saved if isinstance(saved, dict) else {}
+        self.rotate = view.clean_rotation(saved.get("rotate", 0)) or 0
+        self.crop = view.clean_box(saved["crop"]) if saved.get("crop") else None
+        self.straight = view.clean_straighten(saved.get("straight")) if saved.get("straight") else None
+        self.auto_straight = bool(saved.get("auto_straight", False))
+        self.min_card = clean_min_card(saved.get("min_card"))
+        self.bed_box = view.clean_box(saved["bed_box"]) if saved.get("bed_box") and self.min_card is not None else None
+        self.empty_bed = self.empty_look = None
+        self._auto_straight.reset()
+        self._pending_straight = None
+        self._last_small = None
+        self.forget_tracks()
+
     def bed_settings(self) -> dict:
         """Whole cards only and the bare bed, as save_settings keeps them."""
         return {"min_card": self.min_card, "bed_box": self.bed_box,
@@ -383,6 +452,11 @@ class Scanner:
     def _screen(self, outlines, result):
         """A match the bare bed could have given (a bed lookalike, not sure, on the bed)
         is no card at all."""
+        if isinstance(outlines, FilledFrame) and result is not None and result.card is not None \
+                and result.confidence != "sure":
+            # The whole picture read as a card, but not surely: likely a table, a binder
+            # page or a hand. Not a card.
+            return Match(result.corners, None, result.distance, result.margin, None, result.candidates)
         if (result is None or result.card is None or result.confidence == "sure"
                 or not self.bed_box or self.frame_size is None):
             return result
@@ -515,19 +589,51 @@ class Scanner:
             # card and the ribs read as Precise Redaction there, ~2 s after each real card
             # (tower, 2026-11-09). The bed box only stands in for a card at rest.
             return cards
+        # A black-bordered card on the black bed: only the coloured frame inside its border
+        # stands out, a little under min_card on a smaller card. It's still where the card
+        # is (grown back to the card's size, see config.OUTLINE_FACTORS), so it's tried as
+        # one more outline of the card on the bed, never as a card of its own.
+        frames = [o for g in found if on_bed(g)
+                  and config.BED_FRAME_SHARE * least <= cv2.contourArea(np.asarray(g[0], np.float32)) < least
+                  for o in g[:1]]
         if cards:
             # A whole outline on a foil is often a little off (a corner pulled in by glare),
             # and the bed box is exactly where a card lies: try it as well, best match wins.
             # On the Pi's unread cards (2026-11-09) the bed box read 3 of 6 the outline missed.
-            return [[g[0], bed, *g[1:]] if on_bed(g) else g for g in cards]
+            return [[g[0], bed, *g[1:], *frames] if on_bed(g) else g for g in cards]
         if not any(on_bed(g) for g in found):
             return []
-        return [BedBox([bed])]
+        return [BedBox([*frames, bed])]
+
+    def _filled_or(self, cards, frame):
+        """The cards found, and a card filling the whole picture (FilledFrame): looked for
+        every config.FILL_TRY_SECONDS while no card in view reads (it's a few outlines
+        more to read, which a picture of a table mustn't pay for every time), and on every
+        picture while one is followed, in place of the pieces of it that show."""
+        with self.lock:
+            following = any(getattr(t, "filled", False) for t in self.tracks)
+            reading = any(t.card is not None for t in self.tracks)
+        now = time.monotonic()
+        if not following and (reading or now - self._fill_tried < config.FILL_TRY_SECONDS):
+            return cards
+        self._fill_tried = now
+        fills = fill_outlines(frame.shape)
+        if not following:
+            # Only a try: whatever else was found stays (an unknown card must keep being seen).
+            return [*cards, FilledFrame(fills)]
+        whole = cv2.contourArea(fills[0])
+        rect = fills[0]
+        # A card filling the picture is being followed: anything well inside it is a piece
+        # of it (its art, its text box), not a card of its own.
+        keep = [g for g in cards
+                if cv2.contourArea(np.asarray(g[0], np.float32)) >= config.FILL_PIECE * whole
+                or cv2.pointPolygonTest(rect, tuple(map(float, np.asarray(g[0], np.float32).mean(axis=0))), False) < 0]
+        return [*keep, FilledFrame(fills)]
 
     def _find(self, frame):
         """Every card in the picture: the outlines of each, and its slot number (None in Auto mode)."""
         if self.mode != "slots" or not self.slots:
-            cards = find_cards(frame) if self.min_card is None else self._whole_cards(frame)
+            cards = self._filled_or(find_cards(frame), frame) if self.min_card is None else self._whole_cards(frame)
             return cards, [None] * len(cards)
         found = [
             (find_card_in_slot(frame, slot), n) for n, slot in enumerate(self.slots, 1)
@@ -560,6 +666,7 @@ class Scanner:
                 self.forget_tracks()
         if new is not None:
             old, self.source = self.source, new
+            self._arrivals_seen = None
             self.started = False  # "Starting camera…" until the new one's first picture
             if hasattr(old, "release"):
                 old.release()
@@ -577,6 +684,7 @@ class Scanner:
                     self.stopped = True
             time.sleep(0.2)
             return
+        self._new_card_check()
         if self.rotate or self.crop:
             frame = view.apply(frame, self.rotate, self.crop)
         self._last_view = frame
@@ -606,6 +714,34 @@ class Scanner:
         self._seen = frame
         self.process(frame)
 
+    def _arrivals_now(self) -> int | None:
+        """How many cards the machine has fed into the camera's spot so far, for the picture
+        just read: the Pi's stream says so (RemoteCameraSource.arrivals), and on the Pi the
+        machine's gate sensor counts them. None when nothing counts them (a phone, a webcam)."""
+        counted = getattr(self.source, "arrivals", None)
+        if counted is not None:
+            return int(counted)
+        if self.card_arrivals is None or isinstance(self.source, (BrowserSource, RemoteCameraSource)):
+            return None
+        try:
+            return int(self.card_arrivals())
+        except Exception:
+            return None
+
+    def _new_card_check(self):
+        """A new card came in where the last one lay: forget what's on the table, so the card
+        gets a fresh look and is saved again even when it's another copy of the same card.
+        Before, a copy fed right after the first sat where that one had been and took over its
+        track (and its "saved" mark), so 2 or 3 copies fed back to back counted as one."""
+        now = self._arrivals_now()
+        if now is None:
+            return
+        if self._arrivals_seen is not None and now != self._arrivals_seen:
+            with self.lock:
+                self.forget_tracks()
+                self._last_small = None     # look at the next picture whatever it looks like
+        self._arrivals_seen = now
+
     def _still(self, frame) -> bool:
         """True when the picture is the same as the last one looked at and no card on the
         table is waiting for an answer, so the scanner can take it easy (SCAN_IDLE_FPS)."""
@@ -629,16 +765,18 @@ class Scanner:
         with self.lock:
             self.started = True
             self.frame_size = (frame.shape[1], frame.shape[0])
-            self.jpeg_full = full
+            self.jpeg_full, self.arrivals_full = full, self._arrivals_seen
 
     def process(self, frame):
         """Find every card in one camera picture and update what's known about each."""
         t0 = time.perf_counter()
+        # Read before looking at the picture: when the table is forgotten meanwhile (a sort
+        # run starting its next card), this picture may still show the card before it.
+        table = self._table
         cards, numbers = self._find(frame)
         t1 = time.perf_counter()
         now = time.monotonic()
         with self.lock:
-            table = self._table
             matched, new, gone = pair_up(self.tracks, cards)
             # A card held only by the bed box is looked at again soon: with no edge of its
             # own, the camera can't tell by its outline that it's been taken away.
@@ -655,14 +793,16 @@ class Scanner:
         whole = {id(outlines): [t.corners, *outlines] for t, outlines, check in todo
                  if check and t.card is not None and not isinstance(outlines, BedBox)
                  and is_piece(outlines[0], t.corners)}
-        # The machine's scan bed ("Whole cards only") reads its cards the way it always
-        # has: nudged outlines and the look-alike printing check are for the phone and
-        # webcam, where they were measured.
+        # The machine's scan bed ("Whole cards only") gets no nudged outlines before a card
+        # reads (a plain rectangle there can be pulled toward a plain card), but it does get
+        # the look-alike printing check: measured on 500 bed pictures (2026-11-27) it picked
+        # the right printing 72% -> 85% of the time, and the printing is what the price is.
         careful = self.min_card is None
         found = (
             list(
                 self._pool.map(
-                    lambda o: identify_outlines(self.matcher, frame, whole.get(id(o), o), refine=careful), jobs
+                    lambda o: identify_outlines(self.matcher, frame, whole.get(id(o), o), refine=careful,
+                                                printing=True), jobs
                 )
             )
             if jobs
@@ -687,6 +827,7 @@ class Scanner:
                     self.finish_capture(t)
                     self.tracks.remove(t)
                     continue
+                t.filled = isinstance(outlines, FilledFrame)
                 self._update(t, outlines, result, frame)
             for outlines in new:
                 result = self._screen(outlines, next(results))
@@ -698,13 +839,19 @@ class Scanner:
                 t = Track(
                     next(self._ids), number or free_number(self.tracks), outlines[0]
                 )
+                t.filled = isinstance(outlines, FilledFrame)
                 self.tracks.append(t)
                 self._update(t, outlines, result, frame)
+            # A phone sends a few pictures a second, so GONE_AFTER pictures took it 2-4 s to
+            # see a card was taken away, and a copy of it put down sooner took over its saved
+            # mark (2026-12-09). The time (config.GONE_SECONDS) still keeps a passing hand out.
+            gone_frames = (config.PHONE_GONE_FRAMES if isinstance(self.source, BrowserSource)
+                           else GONE_AFTER)
             for t in gone:
                 if not t.missing:
                     t.missing_since = now
                 t.missing += 1
-                if t.gone(now) and t in self.tracks:  # card taken away
+                if t.gone(now, gone_frames) and t in self.tracks:  # card taken away
                     self.finish_capture(t)
                     self.tracks.remove(t)
             self._note_speed(t0, t1, t2)
@@ -743,6 +890,7 @@ class Scanner:
             card = t.card
         elif card is not None:
             t.printing_lead = result.printing_lead
+            t.lookalikes = tuple(result.lookalikes or ())
         t.corners, t.distance, t.margin = result.corners, result.distance, result.margin
         t.seen = np.asarray(outlines[0], np.float32)
         t.piece = card is not None and is_piece(t.seen, t.corners)
@@ -792,7 +940,7 @@ class Scanner:
             )  # a guess, with the alternatives, never auto-saved
         else:
             t.status, t.confidence = "locked", t.streak_conf
-        if self.auto and t.status == "locked" and not t.saved:
+        if self.auto and t.status == "locked" and not t.saved and not getattr(self, "hold_saves", False):
             self._save(shown, self.foil, t, auto=True)
 
     def collection(self):
@@ -807,19 +955,25 @@ class Scanner:
         path = self.collection()
         bin_no, bin_label = choose_bin(card, foil, self.vault, self.live, path)
         price = card_price(card, foil, self.vault, self.live)
-        scanned_at = add_card(path, card, foil, bin_label, price, self.owner)
+        with accounts.acting_as(self.account):   # before it's saved: then it isn't missing any more
+            needed = needed_for(card.name)
+        scanned_at = add_card(path, card, foil, bin_label, price, self.owner, proxy=self.proxy,
+                              check=review.doubt(track, card))
         with accounts.acting_as(self.account):   # their own alerts and wishlist
-            special = self._special(card, price[0])
+            special = not self.proxy and self._special(card, price[0], needed)
         self._light("valuable" if special else "saved")
         self.session.append(
             card_info(card, foil, self.vault, live=self.live)
             | {
+                "proxy": self.proxy,
                 "time": time.strftime("%H:%M:%S"),
                 "scanned_at": scanned_at,
                 "track": track.id if track else None,
                 # goes up with every card saved: the page's alerts never miss one saved
                 # in the same second as the one before
                 "seq": next(_SAVE_NUMBERS),
+                # the decks (or wanted list) that were short of it when it was saved
+                "needed": needed,
                 # the collection it went into, for Undo (the machine's scanner saves into
                 # whoever pressed last); never sent to the page
                 "_csv": path,
@@ -846,14 +1000,14 @@ class Scanner:
             self.lights.event(event)
 
     @staticmethod
-    def _special(card: Card, price: float | None) -> bool:
-        """Worth the alert price on the Settings page, or on the wishlist."""
+    def _special(card: Card, price: float | None, needed: list | None = None) -> bool:
+        """Worth the alert price on the Settings page, on the wishlist, or needed by a deck."""
         try:
             alerts = wishlist.load_alerts()
             big = alerts.get("big_card")
             if big is not None and price is not None and price >= big:
                 return True
-            return bool(alerts.get("wishlist")) and name_key(card.name) in wishlist.wanted_names()
+            return bool(alerts.get("wishlist")) and (bool(needed) or name_key(card.name) in wishlist.wanted_names())
         except Exception:
             return False
 
@@ -911,7 +1065,7 @@ class Scanner:
         with self.lock:
             totals = {
                 "count": len(self.session),
-                "value": round(sum(c["price"] or 0 for c in self.session), 2),
+                "value": round(sum(c["price"] or 0 for c in self.session if not c.get("proxy")), 2),
                 "bins": {},
             }
             for c in self.session:
@@ -971,10 +1125,15 @@ class Scanner:
                     for t in visible
                 ],
                 "foil": self.foil,
+                "proxy": self.proxy,
                 "auto": self.auto,
                 "mode": self.mode,
                 "slots": self.slots,
                 "view": {"rotate": self.rotate, "crop": self.crop, "straight": bool(self.straight),
+                         # the warp itself, so a phone or computer can show its own video
+                         # turned, cropped and straightened like this (no round trip)
+                         "warp": self.straight,
+                         "keep": self.view_settings() if isinstance(self._next_source or self.source, BrowserSource) else None,
                          "auto_straight": self.auto_straight,
                          "min_card": self.min_card, "bed_box": self.bed_box,
                          "empty_bed": self.empty_bed is not None,
@@ -1065,42 +1224,46 @@ def make_lights():
 def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights | None = None) -> Flask:
     app = Flask(__name__, static_folder=None)
 
-    # Big JSON answers (the whole collection is megabytes) are sent gzipped, about 15 times
-    # smaller over the internet. Registered first, so it runs after every other hook.
-    @app.after_request
-    def gzip_big_json(response):
-        if (response.status_code != 200 or response.direct_passthrough or response.is_streamed
-                or response.mimetype != "application/json" or "Content-Encoding" in response.headers
-                or "gzip" not in request.headers.get("Accept-Encoding", "").lower()):
-            return response
-        data = response.get_data()
-        if len(data) < 64 * 1024:
-            return response
-        response.set_data(gzip.compress(data, compresslevel=6))   # also sets Content-Length
-        response.headers["Content-Encoding"] = "gzip"
-        response.vary.add("Accept-Encoding")
-        return response
+    speed.install(app)  # gzip, "same as before" answers and long-lived scripts; first, so it runs last
+    demo.install(app, scanner)  # the public demo (MTG_DEMO=1): sample cards, looking only
 
     # On the server, MTG_MACHINE_URL points at the sorter's Pi, which does the moving.
     machine = machine or (RemoteMachine(remote_url()) if remote_url() else Machine())
     scanner.lights = lights or scanner.lights or make_lights()
+    machine_account.install(app)  # whose account the machine scans into
+    machine_account.listeners[:] = [lambda user: setattr(scanner, "account", user)]
+    scanner.account = machine_account.picked() or scanner.account
     pi_sync.install(app)  # the Pi follows the server: its cards copied there, its pages sent there
+    prefs.install(app, WEB)  # each account's settings, the same on every device
     assets.install(app, WEB)  # versioned script and style links, so caches never mix old and new
     logins.install(app, WEB)  # user accounts, once they're on: logging in, and who may do what
     security.install(app, WEB)  # the optional PIN lock, checked before every page (without accounts)
     add_machine_routes(app, machine, WEB)  # the /machine test page
     watcher = add_feed_watch_routes(app, scanner, machine)  # Feed one card, watching the camera
     add_tuning_routes(app, watcher, machine)               # the tuning run round the bins
+    # Mk2's bin sensors: one set for the sort run and the health page (a GPIO pin opens only once)
+    sensors = None if isinstance(machine, RemoteMachine) else BinSensors()
+    run = add_sort_run_routes(app, watcher, scanner, machine, sensors)   # Start sorting: the machine on its own
+    add_health_routes(app, scanner, machine, WEB, run, sensors)      # the /machine/health page: everything it reports
     run = add_sort_run_routes(app, watcher, scanner, machine)   # Start sorting: the machine on its own
+    add_passes_routes(app, machine, WEB)                    # /machine/passes: more piles than bins
     add_health_routes(app, scanner, machine, WEB, run)      # the /machine/health page: everything it reports
+    add_kindle_routes(app, machine, run)                    # /kindle: the sorter's panel for a Kindle's browser
     add_lights_routes(app, scanner.lights, WEB)  # the /lights page
     add_system_routes(app, scanner, machine, WEB)  # the /maintenance page
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
+    add_allocation_routes(app, scanner)  # which deck uses which copy, and what's still to buy
     add_upgrade_routes(app, scanner)  # the deck builder's upgrade path (EDHREC)
+    add_combo_routes(app, scanner)  # the deck builder's combos (Commander Spellbook)
+    add_idea_routes(app, scanner)  # deck ideas from your own cards
     add_bins_routes(app, scanner, WEB)  # the /bins page
     add_history_routes(app, scanner, WEB)  # the /history page
+    add_places_routes(app, scanner, WEB)  # the /places page: which box each card is in
+    review.add_review_routes(app, scanner, WEB)  # the /review page: scans the scanner wasn't sure of
     add_wishlist_routes(app, scanner, WEB)  # the /wishlist page and alerts
+    offers.install(app, scanner, WEB)  # trades between members (the /offers page)
+    push.add_push_routes(app, scanner, WEB)  # notifications on phones (Settings)
     add_play_routes(app, scanner, WEB)  # the /play page (games, life counter) and the trade binder
     add_vault_routes(app, scanner, WEB)  # Commander Vault: /cards, Canadian prices, imports
     add_home_routes(app, scanner, machine, WEB)  # the Home page's summary
@@ -1125,7 +1288,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
 
     @app.get("/static/<path:name>")
     def static_files(name):
-        return send_from_directory(WEB, name)
+        return speed.keep_static(send_from_directory(WEB, name), WEB, name)
 
     # The machine's scanner answers every request, except ones from a page whose device is
     # the camera: those name their own scanner (see browser_camera below) in the X-Scanner
@@ -1141,18 +1304,23 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     def current() -> Scanner:
         token = request.headers.get("X-Scanner") or request.args.get("scanner") or ""
         sc = scanners.get(token)
-        if sc is not None:
-            return sc
-        if accounts.enabled() and not accounts.can("machine"):
-            return desk()
-        return scanner
+        if sc is None:
+            sc = desk() if accounts.enabled() and not accounts.can("machine") else scanner
+        # The machine's camera goes by the sorter's bins; a phone or a desk by the piles of
+        # whoever is scanning, when they made some (sort_rules.py). Settled here, before
+        # anything acts as another account.
+        if sc is scanner:
+            sort_rules.use(sort_rules.MACHINE)
+        else:
+            sort_rules.whose()
+        return sc
 
     def desk() -> Scanner:
         me = accounts.current() or ""
         sc = desks.get(me)
         if sc is None:
             sc = Scanner(scanner.matcher, scanner.vault, None, scanner.live)
-            sc.captures, sc.account = scanner.captures, me
+            sc.captures, sc.account, sc.by = scanner.captures, me, me
             desks[me] = sc
         return sc
 
@@ -1170,10 +1338,23 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         if sc is scanner:
             if not accounts.can("machine"):
                 refuse("The machine is for people with the machine permission: pick This device's camera")
-            sc.account = me
-        elif sc.account != me and not accounts.can("admin"):
+            sc.account = machine_account.for_machine(me)   # the account picked for the machine
+        elif mine(sc) != me and not accounts.can("admin"):
             refuse("That's someone else's scanner")
         return sc
+
+    def mine(sc: Scanner) -> str | None:
+        """Whose scanner a phone's (or desk) scanner is: who opened it, whatever
+        collection it saves into."""
+        return sc.by or sc.account
+
+    def save_for(wanted, me: str | None) -> str | None:
+        """The account a phone's scanner saves into: `wanted` when an admin picked
+        an existing account on the Scan page ("Cards go into"), else its person."""
+        wanted = str(wanted or "").strip()[:40]
+        if wanted and accounts.can("admin") and accounts.get(wanted):
+            return wanted
+        return me
 
     @app.get("/stream.mjpg")
     def stream():
@@ -1194,6 +1375,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             try:
                 while not sc.stopped:
                     jpeg = sc.jpeg_full if full else sc.jpeg
+                    arrivals = sc.arrivals_full if full else None
                     picture = jpeg if jpeg is not None else last
                     now = time.monotonic()
                     if picture is None:
@@ -1201,8 +1383,11 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                             return
                     elif picture is not last or now - sent_at >= STREAM_RESEND_SECONDS:
                         last, sent_at = picture, now
+                        # The server's scanner learns from this when the machine fed a new card
+                        # (Scanner._new_card_check); a page's <img> ignores it.
+                        count = b"" if arrivals is None else b"X-Card-Arrivals: %d\r\n" % arrivals
                         yield (
-                            b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + picture + b"\r\n"
+                            b"--frame\r\nContent-Type: image/jpeg\r\n" + count + b"\r\n" + picture + b"\r\n"
                         )
                     time.sleep(0.04)
             finally:
@@ -1228,12 +1413,23 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         )
         s["live"] = bool(live)
         s["bin_names"] = sort_rules.names()
+        s["piles"] = sort_rules.has_own()   # the page says "Pile 2", not "Bin 2"
         s["alerts"] = wishlist.load_alerts()
-        wanted = wishlist.wanted_names()
-        for c in s["cards"]:
-            if c["card"]:
-                c["card"]["wanted"] = name_key(c["card"]["name"]) in wanted
-        s["session"] = [c | {"wanted": name_key(c["name"]) in wanted} for c in s["session"]]
+        # Cards you're looking for, marked on the page: on your wishlist ("wanted"), or still
+        # missing from a saved deck or on the Bins page's wanted list ("needed"). Whoever the
+        # scanner saves for, like the alerts when a card is saved.
+        with accounts.acting_as(sc.account) if sc.account else contextlib.nullcontext():
+            wanted = wishlist.wanted_names()
+            saved_needs = {e.get("track"): e.get("needed") for e in s["session"] if e.get("track") is not None}
+            for c in s["cards"]:
+                if c["card"]:
+                    c["card"]["wanted"] = name_key(c["card"]["name"]) in wanted
+                    # a saved card isn't missing any more: keep what it was needed for
+                    c["card"]["needed"] = needed_for(c["card"]["name"]) or (
+                        (saved_needs.get(c["track"]) or []) if c["saved"] else [])
+            s["session"] = [c | {"wanted": name_key(c["name"]) in wanted,
+                                 "needed": c.get("needed") if "needed" in c else needed_for(c["name"])}
+                            for c in s["session"]]
         s["locked"] = security.enabled()
         if accounts.enabled():   # whose cards this scanner saves into
             whose = accounts.public(sc.account or accounts.owner())
@@ -1254,7 +1450,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         sc = acting()
         remember = sc is scanner   # a phone's choices last as long as its page does
         with sc.lock:
-            for key in ("foil", "auto", "collect", "learn"):
+            for key in ("foil", "proxy", "auto", "collect", "learn"):
                 if key in body:
                     setattr(sc, key, bool(body[key]))
             if "collect" in body and not sc.collect:
@@ -1277,6 +1473,9 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                 sc.forget_tracks()  # the cards on the table get their numbers afresh
                 if remember:
                     save_settings(mode=sc.mode, slots=sc.slots)
+            if "restore_view" in body and not remember:
+                # a phone or computer page putting back the view it kept for its camera
+                sc.restore_view(body["restore_view"])
             if "rotate" in body or "crop" in body:
                 rotate = view.clean_rotation(body["rotate"]) if "rotate" in body else None
                 crop = body.get("crop", False)
@@ -1403,20 +1602,68 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             return jsonify({"error": "Missing camera token"}), 400
         who = str(body.get("who") or "").strip()[:40]
         sc = scanners.get(token)
-        if sc is not None and not sc.stopped and accounts.enabled() and sc.account != accounts.current():
+        if sc is not None and not sc.stopped and accounts.enabled() and mine(sc) != accounts.current():
             refuse("That's someone else's scanner")
         if sc is None or sc.stopped:
             source = BrowserSource(token, str(body.get("name") or "")[:40] or None)
             sc = Scanner(scanner.matcher, scanner.vault, source, scanner.live)
             sc.captures = scanner.captures    # one log of collected scans for everyone
             sc.learn = scanner.learn
-            sc.account = accounts.current()   # cards go into the phone's person's collection
+            sc.by = sc.account = accounts.current()   # cards go into the phone's person's collection
             sc.on_stop = lambda gone: scanners.pop(token, None) if scanners.get(token) is gone else None
             scanners[token] = sc
             threading.Thread(target=sc.run, name=f"scanner-{token[:8]}", daemon=True).start()
         if "who" in body:
             sc.owner = who
+        if "for" in body and accounts.enabled():   # ...or the one an admin picked on the page
+            sc.account = save_for(body.get("for"), sc.by)
         return state_for(sc)
+
+    # "Cards go into" on the Scan page while it scans with this device's camera: whose
+    # collection a phone's or computer's scanner saves into. Nic (2026-12-03): "on the
+    # manual scans I can't select whose account I'm scanning for." Admins pick any
+    # account (like the machine's, machine_account.py); everyone else sees their own.
+    # The page keeps the choice and hands it back each time its scanner starts.
+    def scanner_account_state(sc: Scanner):
+        on = accounts.enabled()
+        me = accounts.current()
+        admin = on and accounts.can("admin")
+        people = accounts.everyone() if on else []
+        return {
+            "accounts": on,
+            "user": (sc.account or accounts.owner()) if on else None,
+            "owner": accounts.owner() if on else None,
+            "me": me,
+            "can_pick": admin,
+            "choices": [{"username": a["username"], "name": a["name"], "owner": a["owner"]}
+                        for a in people if admin or a["username"] in (me, sc.account)],
+        }
+
+    def own_scanner() -> Scanner:
+        sc = current()
+        if sc is scanner:
+            abort(make_response(jsonify({"error": "That's the machine's camera: pick its account on the Machine page"}), 409))
+        if accounts.enabled() and mine(sc) != accounts.current() and not accounts.can("admin"):
+            refuse("That's someone else's scanner")
+        return sc
+
+    @app.get("/api/scanner/account")
+    def scanner_account():
+        return jsonify(scanner_account_state(own_scanner()))
+
+    @app.post("/api/scanner/account")
+    def scanner_account_pick():
+        if not accounts.enabled():
+            return jsonify({"error": "Turn on accounts first (Settings, Accounts)."}), 400
+        if not accounts.can("admin"):
+            refuse("Only an admin can scan cards into someone else's account")
+        sc = own_scanner()
+        user = str((request.get_json(silent=True) or {}).get("user") or "").strip()[:40]
+        if user and not accounts.get(user):
+            return jsonify({"error": "There's no account with that username."}), 400
+        with sc.lock:
+            sc.account = user or mine(sc) or accounts.current()
+        return jsonify(scanner_account_state(sc))
 
     def browser_scanner():
         token = request.headers.get("X-Scanner") or request.headers.get("X-Camera-Token") or ""
@@ -1427,13 +1674,14 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     def frame():
         """One picture from the device's camera (a JPEG, sent as the request body)."""
         sc = browser_scanner()
-        if sc is not None and accounts.enabled() and sc.account != accounts.current():
+        if sc is not None and accounts.enabled() and mine(sc) != accounts.current():
             sc = None
         if sc is None:
             return jsonify({"error": "This device isn't scanning anymore: pick its camera again"}), 409
         too_big = jsonify({"error": "That picture is too big"}), 413
         if (request.content_length or 0) > FRAME_MAX_BYTES:
             return too_big
+        system.hold_updates()   # scanning right now: a new version waits a few minutes
         data = request.stream.read(FRAME_MAX_BYTES + 1)
         if len(data) > FRAME_MAX_BYTES:
             return too_big
@@ -1470,7 +1718,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         body = request.get_json(force=True, silent=True) or {}
         token = str(body.get("token") or "")
         sc = scanners.get(token)
-        if sc is not None and accounts.enabled() and sc.account != accounts.current() and not accounts.can("admin"):
+        if sc is not None and accounts.enabled() and mine(sc) != accounts.current() and not accounts.can("admin"):
             sc = None
         if sc is not None:
             scanners.pop(token, None)
@@ -1674,6 +1922,11 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                 for _, m in identify_card(scanner.matcher, frame, outlines, wait=FETCH_SECONDS)
             ]
             cards = [m for m in found if m.card]
+            if not cards:
+                # Nothing read: the card may fill the whole photo, edges and all.
+                filled = identify_filled(scanner.matcher, frame, wait=FETCH_SECONDS)
+                if filled is not None:
+                    found = cards = [filled]
             if not found:
                 results.append(
                     {"file": f.filename, "index": index, "error": "No card found in the photo"}
@@ -1897,6 +2150,11 @@ def main():
         # Mk2: the relay gives the servos, feeder and lights their 5 V (MK2.md, Power)
         print("Machine: the power relay is on.")
         time.sleep(0.3)   # let the 5 V settle before the light bars are sent their colour
+    if isinstance(machine, Machine):
+        # The Mault sorter's gate 1 counts the cards fed in; each one starts the table afresh,
+        # so copies of one card fed back to back each count (Scanner._new_card_check).
+        machine.watch_arrivals()
+        scanner.card_arrivals = lambda: machine.arrivals
     scanner.lights = make_lights()
     scanner.lights.start()  # shows the saved color (nothing happens without light bars)
     threading.Thread(target=scanner.run, daemon=True).start()
