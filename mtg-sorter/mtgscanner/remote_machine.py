@@ -142,6 +142,13 @@ class RemoteMachine:
     def gates_watch(self, ms: float = 0) -> dict:
         return self._call(f"/api/machine/gates?ms={int(max(0, min(1000, float(ms or 0))))}")
 
+    def feed_pulsed(self, speed=None, should_stop=None, pulse=None, pause=None,
+                    pullback=None, pullback_speed=None) -> dict:
+        # should_stop can't cross to the Pi; one pulsed feed lasts a few seconds at most
+        return self._call("/api/machine/feed_pulsed", {"speed": speed, "pulse": pulse, "pause": pause,
+                                                       "pullback": pullback, "pullback_speed": pullback_speed},
+                          timeout=(2, 20)).get("feed", {})
+
     def feed_to_gate(self, speed=None, max_seconds=None) -> dict:
         return self._call("/api/machine/feed_gate", {"speed": speed, "max_seconds": max_seconds},
                           timeout=(2, 15)).get("feed", {})
@@ -210,8 +217,11 @@ class RemoteMachine:
     def save_position(self, part: str, position: str, angle: float):
         self._call("/api/machine/save", {"part": part, "position": position, "angle": angle})
 
-    def save_feeder(self, seconds: float, speed: float, backoff=None, push=None):
-        self._call("/api/machine/save", {"seconds": seconds, "speed": speed, "backoff": backoff, "push": push})
+    def save_feeder(self, seconds: float, speed: float, backoff=None, push=None,
+                    pulse=None, pause=None, pullback=None, pullback_speed=None):
+        self._call("/api/machine/save", {"seconds": seconds, "speed": speed, "backoff": backoff, "push": push,
+                                         "pulse": pulse, "pause": pause, "pullback": pullback,
+                                         "pullback_speed": pullback_speed})
 
     def set_feeder_reverse(self, on: bool):
         self._call("/api/machine/save", {"reverse": bool(on)})

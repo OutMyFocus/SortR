@@ -2113,3 +2113,23 @@ def test_a_runs_own_unread_bin_takes_unread_cards(monkeypatch):
     assert SortRun.unread_tray(rules) == 5 and SortRun.tray_for(rules, 0) == 5 and SortRun.tray_for(rules, 2) == 2
     monkeypatch.setattr(sort_rules, "trays", lambda: config.SORT_BINS)       # a sorter with no bin 5
     assert SortRun.unread_tray(rules) == config.SORT_FALLBACK_BIN
+
+
+def test_mault_pulsed_feed_uses_the_saved_pulse_and_pull_back(client, machine, mault_one, monkeypatch):
+    assert client.post("/api/machine/save", json={"seconds": 0.5, "speed": 0.4, "pulse": 0.08,
+                                                  "pullback": 0.3, "pullback_speed": 0.9}).status_code == 200
+    d = machine.feeder_defaults()
+    assert (d["pulse"], d["pullback"], d["pullback_speed"]) == (0.08, 0.3, 0.9)
+    module = FakeModule(machine, monkeypatch, pulses=2)
+    out = machine.feed_pulsed()
+    assert out["result"] == "landed" and out["pullback"] == 0.3
+    assert module.feeds == [(0.08, 0.4, False)] * 2 + [(0.3, 0.9, True)]
+
+
+def test_mault_calibrate_feed_one_like_a_sort_tries_values_without_saving(client, machine, mault_one, monkeypatch):
+    module = FakeModule(machine, monkeypatch, pulses=3)
+    got = client.post("/api/machine/feed_pulsed", json={"speed": 0.5, "pulse": 0.06, "pullback": 0.2,
+                                                         "pullback_speed": 0.6}).get_json()
+    assert got["feed"]["result"] == "landed" and got["feed"]["pulses"] == 3
+    assert module.feeds == [(0.06, 0.5, False)] * 3 + [(0.2, 0.6, True)]
+    assert machine.feeder_defaults()["pulse"] == config.MAULT_FEED_PULSE      # trying is not saving
