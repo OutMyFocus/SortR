@@ -537,6 +537,19 @@
   // ---------- who's logged in ----------
   const NEEDS = { machine: "machine", calibrate: "machine", health: "machine", lights: "machine", maintenance: "admin" };
   fetch("/api/me").then(r => r.ok ? r.json() : null).then(s => {
+    if (s && s.demo) {   // the public demo (demo.py): no machine or server pages, and a bar saying so
+      blocked = new Set([...Object.keys(NEEDS), "passes"]);
+      document.documentElement.classList.add("demo");
+      hideBlocked();
+      healthCard.hidden = true;
+      window.MTGMe = s;
+      const bar = document.createElement("div");
+      bar.className = "demo-bar";
+      bar.innerHTML = 'Demo with sample cards: look around, changes are off. ' +
+        '<a href="https://github.com/OutMyFocus/SortR#try-it" target="_blank" rel="noopener">Get SortR free</a>';
+      document.body.prepend(bar);
+      return;
+    }
     if (!s || !s.accounts) return;
     blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => !s.perms[perm]).map(([key]) => key));
     if (!s.perms.machine) {

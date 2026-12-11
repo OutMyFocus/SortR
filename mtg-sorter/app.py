@@ -42,7 +42,7 @@ from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
 from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, logins, machine_account, offers, pi_sync, prefs, security, push, sort_rules, speed, system, wishlist
+from mtgscanner import accounts, assets, demo, logins, machine_account, offers, pi_sync, prefs, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.places import add_places_routes
@@ -1224,6 +1224,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     app = Flask(__name__, static_folder=None)
 
     speed.install(app)  # gzip, "same as before" answers and long-lived scripts; first, so it runs last
+    demo.install(app, scanner)  # the public demo (MTG_DEMO=1): sample cards, looking only
 
     # On the server, MTG_MACHINE_URL points at the sorter's Pi, which does the moving.
     machine = machine or (RemoteMachine(remote_url()) if remote_url() else Machine())
