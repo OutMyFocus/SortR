@@ -68,10 +68,8 @@
   ];
   const LINKS = ["home", "scan", "collection", "decks", "cards", "offers", "play", "settings"];
   const GROUPS = [
-    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "history", "news"] },
-    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "calibrate", "health", "bins", "lights", "shuffler", "maintenance"] },
     { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "places", "review", "history", "news"] },
-    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "passes", "calibrate", "health", "bins", "lights", "maintenance"] },
+    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "passes", "calibrate", "health", "bins", "lights", "shuffler", "maintenance"] },
   ];
   const TABS = LINKS.slice(0, 4);                       // the phone's tab bar
   const REST = LINKS.slice(4);                          // the sheet's first block

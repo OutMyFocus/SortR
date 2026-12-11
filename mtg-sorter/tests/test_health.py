@@ -159,8 +159,11 @@ def test_a_full_bin_counts_only_when_every_reading_agrees(data):
     assert sensors.blocked(reads=3, gap=0) == {"full": [3], "out": []}
 
 
-def test_the_sort_run_stops_before_feeding_when_a_bin_is_full(data, machine):
+def test_the_sort_run_stops_before_feeding_when_a_bin_is_full(data, machine, monkeypatch):
+    from mtgscanner import config
     from mtgscanner.sort_run import SortRun
+
+    monkeypatch.setattr(config, "SORT_STOP_WHEN_BIN_FULL", True)
 
     class Sensors:
         def __init__(self):
@@ -175,15 +178,18 @@ def test_the_sort_run_stops_before_feeding_when_a_bin_is_full(data, machine):
         def sort_one(self, *a, **k):
             Watcher.fed += 1
             return {"result": "none"}
+    class Scanner:
+        hold_saves = False
+
     sensors = Sensors()
-    run = SortRun(Watcher(), None, machine, sensors)
+    run = SortRun(Watcher(), Scanner(), machine, sensors)
     assert run._blocked_bins() is None
     sensors.answer = {"full": [2], "out": [4]}
     assert run._blocked_bins() == "bin 2 is full and bin 4 is out: empty or seat it, then press Start again"
     run.state["running"] = True
     run._run(1.0, 0)
     assert Watcher.fed == 0 and run.state["done"].startswith("bin 2 is full")
-    assert SortRun(Watcher(), None, machine)._blocked_bins() is None     # no sensors: never blocked
+    assert SortRun(Watcher(), Scanner(), machine)._blocked_bins() is None   # no sensors fitted: never blocked
 # --- the Mault pusher's camera check ---------------------------------------------------------
 
 def pusher_last(status, text):

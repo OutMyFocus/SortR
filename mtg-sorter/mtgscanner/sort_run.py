@@ -70,7 +70,6 @@ class StopHere(RuntimeError):
 class SortRun:
     def __init__(self, watcher, scanner, machine, sensors=None):
         self.watcher, self.scanner, self.machine = watcher, scanner, machine
-        self.sensors = sensors      # Mk2's bin sensors (bin_sensors.py), or None
         self.sensors = sensors      # the bin sensors (bin_sensors.shared() unless given)
         self.lock = threading.Lock()
         self.thread = None
@@ -451,10 +450,11 @@ class SortRun:
         """Why the next card can't be fed: a bin full or out (fitted bin sensors only), or
         None. Checked before the feed, so the run stops with the bed empty, not with a card
         waiting for a bin it can't go into."""
-        if self.sensors is None or not getattr(config, "SORT_STOP_WHEN_BIN_FULL", True):
+        # The Mault sorter's sensor pins are its hopper and gates, not bin sensors (see above).
+        if self._mault() or not getattr(config, "SORT_STOP_WHEN_BIN_FULL", True):
             return None
         try:
-            b = self.sensors.blocked()
+            b = self._bin_sensors().blocked()
         except Exception:           # a sensor that can't be read never stops a run
             return None
         parts = []
