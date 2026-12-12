@@ -537,10 +537,10 @@
   if (here !== "/lock") setInterval(() => { if (!document.hidden && !newVersion) fetch("/api/me").catch(() => {}); }, 10 * 60000);
 
   // ---------- who's logged in ----------
-  const NEEDS = { machine: "machine", calibrate: "machine", health: "machine", lights: "machine", shuffler: "machine", maintenance: "admin" };
+  const NEEDS = { machine: "machine", passes: "machine", calibrate: "machine", health: "machine", lights: "machine", shuffler: "machine", maintenance: "admin" };
   fetch("/api/me").then(r => r.ok ? r.json() : null).then(s => {
     if (s && s.demo) {   // the public demo (demo.py): no machine or server pages, and a bar saying so
-      blocked = new Set([...Object.keys(NEEDS), "passes"]);
+      blocked = new Set(Object.keys(NEEDS));
       document.documentElement.classList.add("demo");
       hideBlocked();
       healthCard.hidden = true;
