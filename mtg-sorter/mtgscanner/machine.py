@@ -336,7 +336,12 @@ class Machine:
                 # Feed one card: forward push after the card lands, then the wheels run
                 # backwards (feed_watch.py); only kept when saved from the Machine page
                 "backoff": float(saved.get("backoff", config.FEED_BACKOFF_SECONDS)),
-                "push": float(saved.get("push", getattr(config, "FEED_PUSH_SECONDS", 0.0)))}
+                "push": float(saved.get("push", getattr(config, "FEED_PUSH_SECONDS", 0.0))),
+                # Mault's pulsed feed (feed_pulsed, what a sort run uses), tuned on the Calibrate page
+                "pulse": float(saved.get("pulse", getattr(config, "MAULT_FEED_PULSE", 0.05))),
+                "pause": float(saved.get("pause", getattr(config, "MAULT_FEED_PAUSE", 0.1))),
+                "pullback": float(saved.get("pullback", getattr(config, "MAULT_PULLBACK_SECONDS", 0.45))),
+                "pullback_speed": float(saved.get("pullback_speed", getattr(config, "MAULT_PULLBACK_SPEED", 0.75)))}
 
     def _write(self, saved: dict):
         with self._saving:
@@ -364,9 +369,11 @@ class Machine:
         self._write(saved)
 
     @saves
-    def save_feeder(self, seconds: float, speed: float, backoff=None, push=None):
+    def save_feeder(self, seconds: float, speed: float, backoff=None, push=None,
+                    pulse=None, pause=None, pullback=None, pullback_speed=None):
         """The timed push's seconds and speed (the speed is Feed one card's too), and, when
-        given, Feed one card's forward push after landing and its back-off, in seconds."""
+        given, Feed one card's forward push after landing and its back-off, in seconds, and
+        the Mault pulsed feed's pulse, pause, pull-back seconds and pull-back speed."""
         saved = load_saved()
         feeder = saved.setdefault("feeder", {})
         feeder.update(seconds=round(min(5.0, max(0.05, float(seconds))), 2),
@@ -375,6 +382,10 @@ class Machine:
             feeder["backoff"] = round(min(float(getattr(config, "FEED_BACKOFF_MAX", 1.0)), max(0.0, float(backoff))), 2)
         if push is not None:
             feeder["push"] = round(min(1.0, max(0.0, float(push))), 2)
+        for key, value, low, high in (("pulse", pulse, 0.02, 0.5), ("pause", pause, 0.02, 1.0),
+                                      ("pullback", pullback, 0.0, 1.5), ("pullback_speed", pullback_speed, 0.1, 1.0)):
+            if value is not None:
+                feeder[key] = round(min(high, max(low, float(value))), 2)
         self._write(saved)
 
     def sort_defaults(self) -> dict:
@@ -1308,7 +1319,8 @@ class Machine:
                     time.sleep(pause)
         time.sleep(float(getattr(config, "MAULT_RECENTRE_SETTLE", 0.5)))
 
-    def feed_pulsed(self, speed=None, should_stop=None) -> dict:
+    def feed_pulsed(self, speed=None, should_stop=None, pulse=None, pause=None,
+                    pullback=None, pullback_speed=None) -> dict:
         """Mault: feed one card into module 1 the way that worked by hand: the feeder turns in
         short pulses (config.MAULT_FEED_PULSE) and gate 1 is read in the pause after each
         (MAULT_FEED_PAUSE), so it stops the moment the card arrives instead of dragging the
@@ -1316,7 +1328,9 @@ class Machine:
         pulls the following card back into the hopper. Gives up after MAULT_FEED_PULSED_MAX
         seconds, and at once when should_stop() says so; both end with the same pull-back, so
         a card that came half way out goes back in.
-        Returns {"result": "landed" | "none" | "stopped", "pulses", "seconds"}.
+        The pulse, pause and pull-back come from the saved feeder settings (Calibrate page)
+        unless given here.
+        Returns {"result": "landed" | "none" | "stopped", "pulses", "seconds", "pullback"}.
         Raises RuntimeError when gate 1's sensor isn't wired or already sees a card."""
         if self.model() != "mault":
             raise ValueError("The pulsed feed is for the Mault sorter (it watches module 1's gate sensor)")
@@ -1325,9 +1339,12 @@ class Machine:
             raise RuntimeError(SENSORS_OFF)
         if before:
             raise RuntimeError("Gate 1 already sees a card: take it off the module (or check the sensor).")
-        speed = min(1.0, max(0.1, float(speed or self.feeder_defaults()["speed"])))
-        pulse = min(0.5, max(0.05, float(getattr(config, "MAULT_FEED_PULSE", 0.05))))
-        pause = max(0.02, float(getattr(config, "MAULT_FEED_PAUSE", 0.1)))
+        d = self.feeder_defaults()
+        speed = min(1.0, max(0.1, float(speed or d["speed"])))
+        pulse = min(0.5, max(0.02, float(d["pulse"] if pulse is None else pulse)))
+        pause = min(1.0, max(0.02, float(d["pause"] if pause is None else pause)))
+        back = min(1.5, max(0.0, float(d["pullback"] if pullback is None else pullback)))
+        back_speed = min(1.0, max(0.1, float(d["pullback_speed"] if pullback_speed is None else pullback_speed)))
         limit = min(15.0, max(0.5, float(getattr(config, "MAULT_FEED_PULSED_MAX", 5.0))))
         start = time.monotonic()
         result, pulses = "none", 0
@@ -1349,17 +1366,15 @@ class Machine:
                         break
                     time.sleep(0.01)
             took = round(time.monotonic() - start, 2)
-            back = float(getattr(config, "MAULT_PULLBACK_SECONDS", 0.45))
             if back > 0 and pulses:
-                back = min(1.5, back)
-                self.feed(seconds=back, speed=float(getattr(config, "MAULT_PULLBACK_SPEED", 0.75)), backward=True)
+                self.feed(seconds=back, speed=back_speed, backward=True)
                 time.sleep(back)
         finally:
             self.stop_feeder()      # never leave the feeder turning
         health.event("feed", f"Pulsed feed: {result} after {pulses} pulses, {took:g} s"
                      if result != "none" else f"Pulsed feed: nothing reached gate 1 in {took:g} s ({pulses} pulses)",
                      "info" if result == "landed" else "warn")
-        return {"result": result, "pulses": pulses, "seconds": took}
+        return {"result": result, "pulses": pulses, "seconds": took, "pullback": back if pulses else 0.0}
 
     def feed_to_gate(self, speed=None, max_seconds=None) -> dict:
         """Mault: turn the feeder until module 1's gate sensor sees a card, keep pushing for the
@@ -1671,6 +1686,23 @@ def add_machine_routes(app, machine: Machine, web_dir):
             return got
         return jsonify(got.get_json() | {"feed": out})
 
+    @app.post("/api/machine/feed_pulsed")
+    def machine_feed_pulsed():
+        """Mault: feed one card the way a sort run does: short pulses until gate 1 sees it,
+        then the pull-back (Calibrate page, Feed one like a sort). Values not given are the saved ones."""
+        body = request.get_json(silent=True) or {}
+        out = {}
+        def num(key):
+            v = body.get(key)
+            return None if v in (None, "") else float(v)
+        def run():
+            out.update(machine.feed_pulsed(num("speed"), pulse=num("pulse"), pause=num("pause"),
+                                           pullback=num("pullback"), pullback_speed=num("pullback_speed")))
+        got = answer(run, "Lost touch with the feeder servo. Check its wiring, then try again.", guard="claim")
+        if isinstance(got, tuple):
+            return got
+        return jsonify(got.get_json() | {"feed": out})
+
     @app.post("/api/machine/camera_calibrate")
     def machine_camera_calibrate():
         """Mault: sweep a pusher and learn where its green dots go (Calibrate page, Camera
@@ -1712,7 +1744,9 @@ def add_machine_routes(app, machine: Machine, web_dir):
         if "reverse" in body and "seconds" not in body:
             return answer(lambda: machine.set_feeder_reverse(bool(body["reverse"])), SAVING)
         return answer(lambda: machine.save_feeder(body.get("seconds"), body.get("speed"),
-                                                  body.get("backoff"), body.get("push")), SAVING)
+                                                  body.get("backoff"), body.get("push"),
+                                                  body.get("pulse"), body.get("pause"),
+                                                  body.get("pullback"), body.get("pullback_speed")), SAVING)
 
     @app.post("/api/machine/reset")
     def machine_reset():
