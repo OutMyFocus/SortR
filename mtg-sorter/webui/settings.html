@@ -69,6 +69,16 @@
         <button class="btn ghost" id="outAll">Log out my other devices</button>
       </div>
     </section>
+    <section class="panel setting" id="placePanel">
+      <h3>Where you are</h3>
+      <p class="sub">Your country sets the money prices are shown in and where they come from, and members near you come
+        first on the Trades page. Only what you pick here is saved, never your exact location.</p>
+      <div class="acct-grid">
+        <label>Country<select class="field" id="plCountry" aria-label="Your country"></select></label>
+        <label>City<input class="field" id="plCity" autocomplete="address-level2" placeholder="Like Montreal (optional)"></label>
+      </div>
+      <div class="row"><button class="btn primary" id="plSave">Save</button><span class="sub" id="plMsg"></span></div>
+    </section>
     <section class="panel setting acct-people" id="acctPeople" hidden>
       <h3>People and permissions</h3>
       <p class="sub">Everyone here has their own cards. Pick a role, or tick the exact permissions. Taking someone away keeps
@@ -168,7 +178,7 @@
     <section class="panel setting">
       <h3>Alerts while scanning</h3>
       <p class="sub">The scanner page chimes and shows a banner for these, on every phone and laptop.</p>
-      <label class="row">Valuable card: worth at least $<input class="field price" id="aBig" type="number" min="0" step="1" placeholder="off"></label>
+      <label class="row">Valuable card: worth at least <span class="cur-sym">$</span><input class="field price" id="aBig" type="number" min="0" step="1" placeholder="off"></label>
       <label class="switch"><input type="checkbox" id="aWish"><span></span>A card on your wishlist, or one your decks still need, is scanned</label>
       <label class="switch"><input type="checkbox" id="aSound"><span></span>Play a chime</label>
       <div class="row"><button class="btn ghost" id="aTest">Try it</button><span class="sub" id="aSaved"></span></div>
@@ -216,5 +226,6 @@
   <script src="/static/push.js"></script>
   <script src="/static/accounts.js"></script>
   <script src="/static/about.js"></script>
+  <script src="/static/place.js"></script>
 </body>
 </html>

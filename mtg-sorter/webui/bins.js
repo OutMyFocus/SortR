@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const money = v => "$" + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = v => window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", M: "Multicolor", C: "Colorless" };
   let info = null, draft = null, saved = null, previewT, toastT;
   let trades = [];     // open trades you give cards in: the wanted list can be filled from one
@@ -180,7 +180,7 @@
   function say(c) {
     const n = c.not ? "not " : "";
     switch (c.f) {
-      case "price": return `price ${n}${range(c.min, c.max, "$", "to under")}`;
+      case "price": return `price ${n}${range(c.min, c.max, window.sortrSymbol || "$", "to under")}`;
       case "noprice": return c.not ? "has a price" : "has no price";
       case "foil": return c.not ? "not foil" : "foil";
       case "copies": return `${n}copy ${(c.over ?? 4) + 1} or later`;

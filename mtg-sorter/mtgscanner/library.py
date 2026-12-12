@@ -25,7 +25,7 @@ from pathlib import Path
 
 from flask import Response, jsonify, request, send_from_directory
 
-from . import accounts, config, montreal
+from . import accounts, config, montreal, region
 from .collection import COLLECTION_LOCK, COLUMNS, add_card, extra_columns, read_text, replace_csv
 from .database import Card
 from . import sort_rules
@@ -761,7 +761,8 @@ def export_names(items):
 def export_prices(items):
     """A spreadsheet of everything with today's prices (opens in Excel or Google Sheets)."""
     money = lambda v: "" if v is None else f"{v:.2f}"   # noqa: E731
-    return _csv(["Name", "Set", "Set name", "Number", "Rarity", "Foil", "Quantity", "Price CAD", "Value CAD",
+    cur = region.current()["currency"]   # the account's own money (CAD in Canada)
+    return _csv(["Name", "Set", "Set name", "Number", "Rarity", "Foil", "Quantity", f"Price {cur}", f"Value {cur}",
                  "Price when scanned", "Paid each", "Gain on what you paid", "Condition", "Language", "Tags",
                  "Price source", "Bin now", "First scanned", "Proxy"],
                 [[i["name"], i["set"], i["set_name"], i["number"], i["rarity"], "yes" if i["foil"] else "",
@@ -838,8 +839,8 @@ def add_collection_routes(app, scanner, web_dir):
             "history": note_value(summary),
             "live": bool(live),
             "refresh": dict(refresh),
-            "prices": (f"Commander Vault prices, {scanner.vault.date}" if scanner.vault else
-                       f"Scryfall {'live ' if live else ''}prices, US$1 = CA${config.USD_TO_CAD:.4f}"),
+            "prices": region.prices_line(f"Commander Vault prices, {scanner.vault.date}" if scanner.vault else
+                                         f"Scryfall {'live ' if live else ''}prices, US$1 = CA${config.USD_TO_CAD:.4f}"),
             "exports": [{"id": k, "label": v[0], "hint": v[1]} for k, v in EXPORTS.items()],
             "bins": [{"bin": int(n), "label": label} for n, label in sort_rules.names().items()],
             # As [code, name] lists: jsonify would put a dict's keys in A-Z order

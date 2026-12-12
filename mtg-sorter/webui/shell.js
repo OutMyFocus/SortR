@@ -307,7 +307,7 @@
     document.body.append(el);
     const input = el.querySelector("input"), listEl = el.querySelector(".cmdk-list"), note = el.querySelector(".cmdk-note");
     let cards = null, loading = null, items = [], sel = 0, last = null;
-    const money = v => v == null ? "" : "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const money = v => v == null ? "" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v).toFixed(2);
     const small = url => url ? url.replace("version=normal", "version=small") : "";
     function loadCards() {
       if (cards || loading) return loading;

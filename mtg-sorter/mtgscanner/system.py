@@ -692,7 +692,7 @@ def forget_wifi(name: str):
 BACKUP_FILES = ["collection.csv", "cards.db", "app_settings.json", "machine_settings.json",
                 "vault_prices.json", "usd_cad.json", "decks.json", "wishlist.json", "alerts.json",
                 "sort_rules.json", "games.json", "trades.json", "price_history.json", "card_prices.json",
-                "users.json", "lights.json", "news_settings.json", "machine_key"]
+                "users.json", "lights.json", "news_settings.json", "machine_key", "place.json", "fx_rates.json"]
 # Folders a backup holds too: everyone else's cards (accounts.py) and deck guides.
 BACKUP_FOLDERS = ["users", "guides"]
 # What belongs to one machine rather than to the cards: its camera and scan bed, its servos,

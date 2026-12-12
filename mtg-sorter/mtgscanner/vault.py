@@ -626,6 +626,7 @@ class Weekly:
         while not self.offline:
             try:
                 exchange.load_rate()
+                exchange.load_all()    # the other currencies, for members outside Canada
             except Exception:
                 pass
             try:
