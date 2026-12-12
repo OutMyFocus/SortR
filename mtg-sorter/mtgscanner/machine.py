@@ -338,10 +338,10 @@ class Machine:
                 "backoff": float(saved.get("backoff", config.FEED_BACKOFF_SECONDS)),
                 "push": float(saved.get("push", getattr(config, "FEED_PUSH_SECONDS", 0.0))),
                 # Mault's pulsed feed (feed_pulsed, what a sort run uses), tuned on the Calibrate page
-                "pulse": float(saved.get("pulse", getattr(config, "MAULT_FEED_PULSE", 0.05))),
-                "pause": float(saved.get("pause", getattr(config, "MAULT_FEED_PAUSE", 0.1))),
-                "pullback": float(saved.get("pullback", getattr(config, "MAULT_PULLBACK_SECONDS", 0.45))),
-                "pullback_speed": float(saved.get("pullback_speed", getattr(config, "MAULT_PULLBACK_SPEED", 0.75)))}
+                "pulse": float(saved.get("pulse", config.MAULT_FEED_PULSE)),
+                "pause": float(saved.get("pause", config.MAULT_FEED_PAUSE)),
+                "pullback": float(saved.get("pullback", config.MAULT_PULLBACK_SECONDS)),
+                "pullback_speed": float(saved.get("pullback_speed", config.MAULT_PULLBACK_SPEED))}
 
     def _write(self, saved: dict):
         with self._saving:

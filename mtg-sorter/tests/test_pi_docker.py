@@ -42,7 +42,9 @@ def test_feeder_can_be_turned_around(db, data):  # noqa: F811
     # Saving the usual push keeps the direction.
     s = client.post("/api/machine/save", json={"seconds": 0.8, "speed": 0.7}).get_json()
     assert s["feeder_defaults"] == {"seconds": 0.8, "speed": 0.7, "reverse": True,
-                                    "backoff": config.FEED_BACKOFF_SECONDS, "push": config.FEED_PUSH_SECONDS}
+                                    "backoff": config.FEED_BACKOFF_SECONDS, "push": config.FEED_PUSH_SECONDS,
+                                    "pulse": config.MAULT_FEED_PULSE, "pause": config.MAULT_FEED_PAUSE,
+                                    "pullback": config.MAULT_PULLBACK_SECONDS, "pullback_speed": config.MAULT_PULLBACK_SPEED}
     client.post("/api/machine/stop", json={})
 
 
