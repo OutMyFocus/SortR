@@ -168,7 +168,7 @@
     const rec = (s.recent || []).slice(0, 8);
     $("recent").innerHTML = rec.length ? rec.map((x) => `<li><span class="t">${esc(x.time || "")}</span>
       <span>${esc(x.name)} <span class="sub">${esc(x.set || "")} ${esc(x.number || "")}${x.foil ? " · foil" : ""}</span></span>
-      <span class="r">${x.price != null ? "$" + Number(x.price).toFixed(2) : ""}${x.bin != null ? ` · bin ${x.bin}` : ""}</span></li>`).join("")
+      <span class="r">${x.price != null ? (window.sortrMoney ? window.sortrMoney(x.price) : "$" + Number(x.price).toFixed(2)) : ""}${x.bin != null ? ` · bin ${x.bin}` : ""}</span></li>`).join("")
       : `<li><span></span><span class="empty">No cards saved since the app started.</span><span></span></li>`;
   }
 

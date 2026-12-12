@@ -3,8 +3,17 @@
 // A store that only has other printings of the card shows nothing. Used by the scanner's card panel
 // and the Collection's card details:  Montreal.show(element, card)
 window.Montreal = (() => {
+  // Where the account is (mtgscanner/region.py). The Canadian stores are only asked for
+  // accounts in Canada; anyone else gets links to the market their prices come from.
+  const place = window.SORTR_PLACE || { country: "CA", market: "ca", montreal: true };
+  const canada = place.market === "ca";
+  const title = place.montreal ? "Montreal stores" : "Canadian stores";
+  const MARKETS = {
+    tcgplayer: { name: "TCGplayer", url: n => "https://www.tcgplayer.com/search/magic/product?q=" + encodeURIComponent(n) },
+    cardmarket: { name: "Cardmarket", url: n => "https://www.cardmarket.com/en/Magic/Products/Search?searchString=" + encodeURIComponent(n) },
+  };
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const money = v => "$" + Number(v).toFixed(2);
+  const money = v => window.sortrMoney ? window.sortrMoney(window.sortrFromCad(v)) : "$" + Number(v).toFixed(2);   // store prices are Canadian
   const answers = new Map();   // the same card again (rescans, reopening details) answers at once
 
   const style = document.createElement("style");
@@ -38,19 +47,28 @@ window.Montreal = (() => {
         <span class="tag exact">${["this printing", s.checked === "weekly" && d.checked === "today" ? "weekly price" : ""].filter(Boolean).join(" · ")}${s.in_stock === false ? " · out of stock" : ""}</span>
         <b>${money(s.price)}</b></li>`).join("");
     const links = (d.links || []).map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.store)}</a>`).join(" · ");
-    el.innerHTML = `<div class="mtl-head">Montreal stores <small>${esc(when)}${d.foil ? " · foil" : ""} · Near Mint</small></div>
-      ${rows ? `<ul>${rows}</ul>` : `<div class="note">No Montreal store lists this exact printing${d.foil ? " in foil" : ""} right now.</div>`}
+    el.innerHTML = `<div class="mtl-head">${title} <small>${esc(when)}${d.foil ? " · foil" : ""} · Near Mint</small></div>
+      ${rows ? `<ul>${rows}</ul>` : `<div class="note">No ${place.montreal ? "Montreal" : "Canadian"} store lists this exact printing${d.foil ? " in foil" : ""} right now.</div>`}
       ${links ? `<div class="mtl-links">Also check: ${links}</div>` : ""}`;
+  }
+
+  // Outside Canada: where this account's prices come from, and where to look the card up.
+  function elsewhere(el, c) {
+    const first = place.market === "cardmarket" ? ["cardmarket", "tcgplayer"] : ["tcgplayer", "cardmarket"];
+    const links = first.map(k => `<a href="${esc(MARKETS[k].url(c.name))}" target="_blank" rel="noopener">${MARKETS[k].name}</a>`).join(" · ");
+    el.innerHTML = `<div class="mtl-head">Prices for ${esc(place.label || "you")} <small>${esc(place.source || "")}</small></div>
+      <div class="mtl-links">Look it up: ${links}</div>`;
   }
 
   async function show(el, c) {
     if (!el) return;
     if (!c || !c.name) { el.hidden = true; el.dataset.key = ""; return; }
+    if (!canada) { el.hidden = false; el.dataset.key = ""; return elsewhere(el, c); }
     const key = params(c).toString();
     if (el.dataset.key === key) return;   // already showing (or fetching) this card
     el.dataset.key = key; el.hidden = false;
     if (answers.has(key)) return render(el, answers.get(key));
-    el.innerHTML = `<div class="mtl-head">Montreal stores <small>checking Face to Face Games and others…</small></div>`;
+    el.innerHTML = `<div class="mtl-head">${title} <small>checking Face to Face Games and others…</small></div>`;
     try {
       const r = await fetch("/api/montreal?" + key);
       const d = await r.json();
@@ -58,18 +76,27 @@ window.Montreal = (() => {
       answers.set(key, d);
       if (el.dataset.key === key) render(el, d);
     } catch (e) {
-      if (el.dataset.key === key) { el.innerHTML = `<div class="mtl-head">Montreal stores <small>couldn't reach the stores</small></div>`; el.dataset.key = ""; }
+      if (el.dataset.key === key) { el.innerHTML = `<div class="mtl-head">${title} <small>couldn't reach the stores</small></div>`; el.dataset.key = ""; }
     }
   }
 
   // The Collection table's Montreal cell: Face to Face Games' price for this exact printing,
   // or the next Montreal store's (named under the price) when it doesn't list it.
   function cell(c) {
-    if (!c.mtl) return "";
+    if (!c.mtl || !canada) return "";
     const notes = [c.mtl.store === "Face to Face Games" ? "" : c.mtl.store, c.mtl.in_stock === false ? "sold out" : ""];
     const note = notes.filter(Boolean).join(" · ");
     return `${money(c.mtl.price)}${note ? `<small class="mtl-store">${esc(note)}</small>` : ""}`;
   }
 
-  return { show, cell };
+  // Outside Canada the Collection's Montreal column and its sort aren't shown.
+  if (!canada) {
+    const hide = document.createElement("style");
+    hide.textContent = ".mtl-cell, th.mtl-col { display: none; }";
+    document.head.appendChild(hide);
+    const drop = () => document.querySelectorAll('option[value="mtl"]').forEach(o => o.remove());
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", drop); else drop();
+  }
+
+  return { show, cell, canada, title };
 })();

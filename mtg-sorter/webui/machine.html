@@ -544,7 +544,7 @@ tuneApi("/api/machine/tune").then(showTune).catch(() => {});
 
 // --- the sort run: the machine on its own ---
 let sortTimer = null;
-const money = (v) => v == null ? "-" : "$" + Number(v).toFixed(2);
+const money = (v) => v == null ? "-" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v).toFixed(2);
 function showSort(d) {
   if (d.error) { $("sortStatus").textContent = d.error; return; }
   const cards = d.cards || [], c = d.counts || {};

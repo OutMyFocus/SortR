@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const money = v => v == null ? "No price" : "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = v => v == null ? "No price" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + money(Math.abs(v));
   const small = url => url ? url.replace("version=normal", "version=small") : "";
   // The small picture where it's enough, the sharp one on a phone's screen or a big tile:
@@ -296,7 +296,7 @@
     if (f("fFoil")) out.push(["fFoil", label("fFoil")]);
     if (f("fProxy")) out.push(["fProxy", label("fProxy")]);
     const lo = f("fMin"), hi = f("fMax");
-    if (lo || hi) out.push(["price", lo && hi ? `$${lo} to $${hi}` : lo ? `$${lo} and up` : `Up to $${hi}`]);
+    if (lo || hi) out.push(["price", lo && hi ? `${window.sortrSymbol || "$"}${lo} to ${window.sortrSymbol || "$"}${hi}` : lo ? `${window.sortrSymbol || "$"}${lo} and up` : `Up to ${window.sortrSymbol || "$"}${hi}`]);
     return out;
   }
   function renderChips() {
@@ -333,7 +333,7 @@
     else if (prefs.view === "grid") $("results").innerHTML = `<div class="results-grid">${page.map(c => tile(c)).join("")}</div>`;
     else if (prefs.view === "binder") renderBinder();
     else $("results").innerHTML = `<div class="table-wrap"><table class="list"><thead><tr>
-        <th>Card</th><th class="hide-sm">Set</th><th class="hide-sm">Rarity</th><th>Copies</th><th class="num">Price</th><th class="num" title="This exact printing at Face to Face Games, or at the next Montreal store that lists it">Montreal</th><th class="num hide-sm">Value</th><th class="num hide-sm">Since scanned</th><th class="num hide-sm" title="What you paid for each, and the gain since">Paid</th><th class="hide-sm">Bin</th></tr></thead><tbody>
+        <th>Card</th><th class="hide-sm">Set</th><th class="hide-sm">Rarity</th><th>Copies</th><th class="num">Price</th><th class="num mtl-col" title="This exact printing at Face to Face Games, or at the next Montreal store that lists it">${window.Montreal && !Montreal.title.startsWith("Montreal") ? "Canada" : "Montreal"}</th><th class="num hide-sm">Value</th><th class="num hide-sm">Since scanned</th><th class="num hide-sm" title="What you paid for each, and the gain since">Paid</th><th class="hide-sm">Bin</th></tr></thead><tbody>
       ${page.map(c => `<tr data-key="${esc(c.key)}"${selecting && picked.has(c.key) ? ' class="picked"' : ""}>
         <td class="card-cell">${c.image ? `<img class="thumb" src="${esc(small(c.image))}" alt="" loading="lazy">` : '<span class="thumb"></span>'}<span><span class="dotc" style="background:var(--mana-${esc(c.color)})" title="${esc(COLORS[c.color] ?? "")}"></span><span class="nm">${esc(c.name)}</span>${c.foil ? '<span class="foil-tag">foil</span>' : ""}${c.proxy ? '<span class="proxy-tag" title="Proxy: not counted in the value">proxy</span>' : ""}${c.condition !== "NM" || c.language !== "EN" ? `<span class="foil-tag cond-tag">${esc([c.condition !== "NM" ? c.condition : "", c.language !== "EN" ? c.language : ""].filter(Boolean).join(" · "))}</span>` : ""}${(c.tags || []).map(t => `<span class="tag-pill">${esc(t)}</span>`).join("")}<small class="sub show-sm">${esc(c.set)} #${esc(c.number)}</small></span></td>
         <td class="hide-sm">${esc(c.set)} #${esc(c.number)}</td>

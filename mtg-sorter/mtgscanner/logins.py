@@ -10,11 +10,11 @@ from urllib.parse import quote
 
 from flask import jsonify, make_response, redirect, request, send_from_directory
 
-from . import accounts, config, demo, security, system
+from . import accounts, config, demo, region, security, system
 from .remote_machine import server_allowed
 
 OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
-              "/lock", "/api/lock", "/join", "/api/join", "/kindle/login"}
+              "/lock", "/api/lock", "/join", "/api/join", "/kindle/login", "/api/place/countries"}
 
 # Looking at these needs a permission (path, or path prefix ending in /).
 GET_NEEDS = [
@@ -28,7 +28,8 @@ GET_NEEDS = [
 POST_NEEDS = {
     "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/combos", "/api/decks/ideas/build", "/api/bins/preview",
          "/api/bins/wanted/list", "/api/piles/preview",
-         "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs", "/api/push/"],
+         "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs", "/api/push/",
+         "/api/place"],
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
              "/api/correct", "/api/undo", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
@@ -78,6 +79,7 @@ def view_as(username: str, method: str, path: str):
         return jsonify({"error": "Log in to look at other members' cards", "forbidden": True}), 403
     if username not in accounts.usernames():
         return jsonify({"error": f"There's no account called {username}"}), 404
+    region.look_as(me)        # their cards, but priced in the looker's own money
     accounts.set_current(username)
     return None
 
@@ -109,6 +111,7 @@ def install(app, web_dir):
     @app.before_request
     def account_guard():
         accounts.set_current(None)
+        region.forget()
         if not accounts.enabled():
             return None
         if server_allowed():     # the server driving this Pi's machine (remote_machine.py)
@@ -147,6 +150,7 @@ def install(app, web_dir):
     @app.teardown_request
     def forget_account(_exc=None):
         accounts.set_current(None)
+        region.forget()
 
     def _admin_name():
         o = accounts.get(accounts.owner()) or {}
@@ -279,9 +283,15 @@ def install(app, web_dir):
         if "username" not in js:
             return jsonify({"invite": invite})
         try:
+            place = region.clean(js["place"]) if js.get("place") else None
             username = accounts.join(js.get("code"), js.get("username"), js.get("password"), js.get("name") or "")
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+        if place:
+            try:
+                region.save(place, username)
+            except OSError:
+                pass   # they can pick it again in Settings
         return signed_in(username)
 
     @app.post("/api/accounts/setup")

@@ -1,7 +1,7 @@
 """Decide which bin a card goes into. Set the bins on the Bins page (sort_rules.py);
 without saved rules they're the price bins in config.py."""
 
-from . import config, sort_rules
+from . import config, exchange, region, sort_rules
 from .database import Card
 from .vault_prices import VaultPrices
 
@@ -10,12 +10,11 @@ from .vault_prices import VaultPrices
 # never made in the finish you picked (Scryfall's "finishes" say so): a foil-only promo
 # scanned with Foil off, or an etched-only card marked Foil, gets the price of the finish
 # that printing really comes in.
-_OWN = {False: "usd", True: "usd_foil"}
-_MADE_AS = [("nonfoil", "usd", "non-foil price"), ("foil", "usd_foil", "foil price"),
-            ("etched", "usd_etched", "etched price")]
+_MADE_AS = [("nonfoil", "", "non-foil price"), ("foil", "_foil", "foil price"),
+            ("etched", "_etched", "etched price")]
 
 
-def _usd(prices: dict, key: str) -> float | None:
+def _money(prices: dict, key: str) -> float | None:
     try:
         value = prices.get(key)
         return float(value) if value else None
@@ -23,44 +22,76 @@ def _usd(prices: dict, key: str) -> float | None:
         return None
 
 
-def _pick_usd(prices: dict, foil: bool, finishes: list | None = None) -> tuple[float | None, str]:
-    """(USD price of this finish, note). Another finish's price only when `finishes` shows
-    the printing was never made in this one."""
-    if (usd := _usd(prices, _OWN[foil])) is not None:
-        return usd, ""
-    if foil and (not finishes or "foil" not in finishes) and (usd := _usd(prices, "usd_etched")) is not None:
-        return usd, "etched price"   # an etched foil is the foil of its printing
+def _usd(prices: dict, key: str) -> float | None:
+    return _money(prices, key)
+
+
+def _pick(prices: dict, foil: bool, finishes: list | None = None, cur: str = "usd") -> tuple[float | None, str]:
+    """(price of this finish in `cur` ("usd" for TCGplayer, "eur" for Cardmarket), note).
+    Another finish's price only when `finishes` shows the printing was never made in this one."""
+    if (value := _money(prices, cur + ("_foil" if foil else ""))) is not None:
+        return value, ""
+    if foil and (not finishes or "foil" not in finishes) and (value := _money(prices, cur + "_etched")) is not None:
+        return value, "etched price"   # an etched foil is the foil of its printing
     want = "foil" if foil else "nonfoil"
     if finishes and want not in finishes and not (foil and "etched" in finishes):
-        for finish, key, note in _MADE_AS:
-            if finish in finishes and (usd := _usd(prices, key)) is not None:
-                return usd, f"{note}, the only finish this printing comes in"
+        for finish, suffix, note in _MADE_AS:
+            if finish in finishes and (value := _money(prices, cur + suffix)) is not None:
+                return value, f"{note}, the only finish this printing comes in"
     return None, ""
 
 
-def card_price(card: Card, foil: bool, vault: VaultPrices | None = None, live=None) -> tuple[float | None, str]:
-    """Return (price in CAD, where it came from). Price is None if nobody has one.
+def _pick_usd(prices: dict, foil: bool, finishes: list | None = None) -> tuple[float | None, str]:
+    return _pick(prices, foil, finishes, "usd")
 
-    Order: the Canadian store price of this exact printing (set, collector number and
-    finish), then today's Scryfall price of this printing (if live lookups are on and the
-    card has been fetched), then the Scryfall price saved in the database. Every one of
-    them is for this printing only: a price of another printing of the same card is never
-    used.
+
+def card_price(card: Card, foil: bool, vault: VaultPrices | None = None, live=None) -> tuple[float | None, str]:
+    """Return (price in the account's own money, where it came from). Price is None if
+    nobody has one. Which money and which source depend on where the account is (region.py).
+
+    Canada (the default): the Canadian store price of this exact printing (set, collector
+    number and finish), then today's Scryfall price of this printing (if live lookups are on
+    and the card has been fetched), then the Scryfall price saved in the database.
+    Europe: Cardmarket's price of this printing first (Scryfall carries it), then the US one.
+    Everywhere else: the US (TCGplayer) price of this printing, in the local money.
+    Every one of them is for this printing only: a price of another printing of the same
+    card is never used.
     """
-    if vault and (found := vault.price(card, foil)):
-        return found
-    usd, note, source = None, "", ""
+    place = region.current()
+    market, currency = place["market"], place["currency"]
+    if market == region.CANADA and vault and (found := vault.price(card, foil)):
+        if currency == "CAD":
+            return found
+        converted = region.convert(found[0], "CAD", currency)
+        return (converted, found[1] + f", converted to {currency}") if converted is not None else (None, "")
     finishes = live.finishes(card.id) if live and hasattr(live, "finishes") else None
-    if live and (prices := live.prices(card.id)):
-        usd, note = _pick_usd(prices, foil, finishes)
+    today = live.prices(card.id) if live else None
+    if market == region.CARDMARKET and today:
+        eur, note = _pick(today, foil, finishes, "eur")
+        if eur is not None:
+            value = region.convert(eur, "EUR", currency)
+            if value is not None:
+                how = "Cardmarket price" + ("" if currency == "EUR" else f" × {exchange.rate('EUR', currency):.2f}")
+                return value, how + (", " + note if note else "")
+    usd, note, source = None, "", ""
+    if today:
+        usd, note = _pick(today, foil, finishes, "usd")
         source = "Scryfall today"
     if usd is None:
-        usd, note = _pick_usd({"usd": card.price_usd, "usd_foil": card.price_usd_foil}, foil, finishes)
+        usd, note = _pick({"usd": card.price_usd, "usd_foil": card.price_usd_foil}, foil, finishes)
         source = "Scryfall"
     if usd is None:
         return None, ""
-    rate = config.USD_TO_CAD
-    return round(usd * rate, 2), f"{source} US price × {rate:.2f}{', ' + note if note else ''}"
+    if market == region.TCGPLAYER:
+        source = "TCGplayer" + (" today" if source.endswith("today") else "")
+    if currency == "CAD":
+        rate = config.USD_TO_CAD
+        return round(usd * rate, 2), f"{source} US price × {rate:.2f}{', ' + note if note else ''}"
+    value = region.convert(usd, "USD", currency)
+    if value is None:
+        return None, ""
+    words = f"{source} US price" + ("" if currency == "USD" else f" × {exchange.rate('USD', currency):.2f}")
+    return value, words + (", " + note if note else "")
 
 
 def bin_for(card: Card, foil: bool, price: float | None, rules: dict | None = None, copy: int | None = None,

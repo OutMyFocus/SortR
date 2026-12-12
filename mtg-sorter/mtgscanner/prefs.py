@@ -19,7 +19,7 @@ from pathlib import Path
 
 from flask import jsonify, request
 
-from . import accounts, assets
+from . import accounts, assets, region
 from .decks import write_json
 
 FILE = "prefs.json"
@@ -81,7 +81,8 @@ def _snippet() -> bytes:
     data = load()
     boot = {"user": me or "", "values": data["values"], "saved": data["saved"]}
     text = json.dumps(boot, separators=(",", ":")).replace("<", "\\u003c")
-    return (b'<script>window.SORTR_PREFS=' + text.encode() + b';</script>'
+    place = json.dumps(region.boot(), separators=(",", ":")).replace("<", "\\u003c")
+    return (b'<script>window.SORTR_PREFS=' + text.encode() + b';</script><script>window.SORTR_PLACE=' + place.encode() + b';</script>'
             b'<script src="/static/prefs.js"></script>')
 
 

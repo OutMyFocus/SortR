@@ -201,7 +201,7 @@
   function renderMatches() {
     $("matchPanel").hidden = !found.length;
     $("matches").innerHTML = found.map(m => `<article class="offer trade-match" data-user="${esc(m.username)}">
-        <div class="offer-head"><span>With <b>${esc(m.name)}</b></span>${m.get.length && m.give.length ? '<span class="pill st-accepted">Good for both</span>' : ""}</div>
+        <div class="offer-head"><span>With <b>${esc(m.name)}</b>${m.where ? ` <small class="sub">${esc(m.where)}${m.near_words ? " · " + esc(m.near_words) : ""}</small>` : ""}</span>${m.get.length && m.give.length ? '<span class="pill st-accepted">Good for both</span>' : ""}</div>
         <div class="offer-sides">
           <div><span class="label">You could get · ${money(m.get_value)}</span><div class="off-cards">${matchCards(m.get, m.get_count)}</div></div>
           <div><span class="label">You could give · ${money(m.give_value)}</span><div class="off-cards">${matchCards(m.give, m.give_count)}</div></div>
@@ -232,7 +232,7 @@
       return;
     }
     $("withPick").innerHTML = '<option value="">Pick a member</option>' +
-      state.members.map(m => `<option value="${esc(m.username)}">${esc(m.name)}${m.name !== m.username ? ` (${esc(m.username)})` : ""}</option>`).join("");
+      state.members.map(m => `<option value="${esc(m.username)}">${esc(m.name)}${m.name !== m.username ? ` (${esc(m.username)})` : ""}${m.where ? ` · ${esc(m.where)}` : ""}</option>`).join("");
     renderOffers();
     loadMatches();
     await loadSides();
