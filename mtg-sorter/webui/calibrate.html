@@ -195,6 +195,19 @@
       <button class="btn primary" id="feedGate">Feed to the gate<small style="color:inherit;opacity:.8">until gate 1 sees a card</small></button>
       <button class="btn ghost" id="feedStop">Stop</button>
     </div>
+    <h3 style="margin:1rem 0 .3rem">Feed one card like a real sort</h3>
+    <p class="sub">A sort turns the feeder in short pulses, stops the moment gate 1 sees the card, then runs it
+      backwards to pull the next card back into the hopper. Two cards came out: longer or faster pull-back, or shorter
+      pulses. Card stops short: longer pulses or more speed.</p>
+    <div class="row">
+      <label class="inline">Pulse <input type="number" id="feedPulse" min="0.02" max="0.5" step="0.01"> s</label>
+      <label class="inline">Pause <input type="number" id="feedPause" min="0.02" max="1" step="0.01"> s</label>
+      <label class="inline">Pull back for <input type="number" id="feedPullback" min="0" max="1.5" step="0.05"> s</label>
+      <label class="inline">at speed <input type="number" id="feedPullSpeed" min="0.1" max="1" step="0.05"></label>
+    </div>
+    <div class="tests">
+      <button class="btn primary" id="feedPulsed">Feed one like a sort<small style="color:inherit;opacity:.8">pulses, stop at gate 1, pull back</small></button>
+    </div>
     <label class="switch"><input type="checkbox" id="feedReverse"><span></span>Feeder turns the other way (cards go back
       into the hopper on Push)</label>
     <div class="row"><button class="btn" id="feedSave">Save speed and times</button></div>
@@ -337,6 +350,8 @@ function show(s) {
     $("feedSpeed").value = f.speed ?? 0.5; $("feedSpeedOut").value = (+$("feedSpeed").value).toFixed(2);
     $("feedSecs").value = f.seconds ?? 0.5; $("feedAfter").value = f.push ?? 0;
     $("feedReverse").checked = !!f.reverse;
+    $("feedPulse").value = f.pulse ?? 0.05; $("feedPause").value = f.pause ?? 0.1;
+    $("feedPullback").value = f.pullback ?? 0.45; $("feedPullSpeed").value = f.pullback_speed ?? 0.75;
   }
 }
 function drawChips(names) {
@@ -541,12 +556,22 @@ $("feedGate").onclick = async () => {
   $("feedResult").textContent = d.error || (d.feed && d.feed.message) || "";
   if (d.parts) show(d);
 };
+const pulsedValues = () => ({ pulse: +$("feedPulse").value, pause: +$("feedPause").value,
+  pullback: +$("feedPullback").value, pullback_speed: +$("feedPullSpeed").value });
+$("feedPulsed").onclick = async () => {
+  $("feedResult").textContent = "Feeding in pulses, watching gate 1…";
+  const d = await api("/api/machine/feed_pulsed", { speed: +$("feedSpeed").value, ...pulsedValues() });
+  const f = d.feed || {};
+  $("feedResult").textContent = d.error
+    || (f.result === "landed" ? `Gate 1 saw the card after ${f.pulses} pulses (${f.seconds} s), then pulled back ${f.pullback} s. How many cards came out?`
+      : f.result === "stopped" ? "Stopped." : `No card reached gate 1 in ${f.seconds} s (${f.pulses} pulses). Cards in the hopper? More speed or longer pulses?`);
+};
 $("feedReverse").onchange = async (e) => {
   if (await call("/api/machine/save", { reverse: e.target.checked }))
     toast(e.target.checked ? "Saved: the feeder turns the other way now." : "Saved: the feeder turns the normal way.");
 };
 $("feedSave").onclick = async () => {
-  if (await call("/api/machine/save", { seconds: +$("feedSecs").value, speed: +$("feedSpeed").value, push: +$("feedAfter").value || 0 }))
+  if (await call("/api/machine/save", { seconds: +$("feedSecs").value, speed: +$("feedSpeed").value, push: +$("feedAfter").value || 0, ...pulsedValues() }))
     toast("Saved: the feeder uses this speed and these times from now on.");
 };
 
