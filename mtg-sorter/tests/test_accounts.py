@@ -3,7 +3,9 @@
 import csv
 import hashlib
 import io
+import re
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -505,3 +507,19 @@ def test_other_websites_cant_press_the_buttons(app):
     c.post("/api/lock/remove")
     assert c.get("/api/me", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200   # looking is fine
     assert c.post("/api/accounts/setup", json=setup).status_code == 200
+
+
+def test_menu_hides_every_page_a_member_cannot_open(app):
+    """A member's menu must not link to a page that answers "can't open this page"."""
+    js = (Path(__file__).resolve().parents[1] / "webui" / "shell.js").read_text()
+    pages = dict(re.findall(r'\{ key: "([a-z]+)", href: "(/[a-z/]*)"', js))
+    needs = set(re.findall(r'([a-z]+): "(?:machine|admin)"', re.search(r"const NEEDS = \{(.*?)\};", js).group(1)))
+    nic = device(app)
+    nic.post("/api/accounts/setup", json={"username": "nic", "password": "nic-pass1"})
+    member = {"username": "alex", "password": "alex-pass", "role": "member"}
+    nic.post("/api/accounts/add", json=member)
+    alex = device(app)
+    assert alex.post("/api/login", json=member).status_code == 200
+    blocked = {key for key, href in pages.items() if alex.get(href).status_code == 403}
+    assert "passes" in blocked
+    assert blocked <= needs, blocked - needs
