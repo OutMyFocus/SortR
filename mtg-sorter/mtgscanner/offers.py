@@ -15,7 +15,7 @@ from pathlib import Path
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, config
+from . import accounts, config, region
 from .collection import COLLECTION_LOCK
 from .decks import write_json
 from .library import holdings, read_rows, row_key, split_key, take_copies, write_rows
@@ -96,9 +96,31 @@ def value(cards: list[dict]) -> float:
     return round(sum((c.get("price") or 0) * c["qty"] for c in cards if not c.get("proxy")), 2)
 
 
+def _in_my_money(cards: list[dict], currency: str) -> list[dict]:
+    """An offer's cards were priced in the sender's money: show them in the viewer's."""
+    mine = region.current()["currency"]
+    if not currency or currency == mine:
+        return cards
+    return [c | {"price": region.convert(c.get("price"), currency, mine)} for c in cards]
+
+
 def public(o: dict, me: str) -> dict:
+    give, get = _in_my_money(o["give"], o.get("currency", "")), _in_my_money(o["get"], o.get("currency", ""))
     return o | {"from_name": name_of(o["from"]), "to_name": name_of(o["to"]), "mine": o["from"] == me,
-                "give_value": value(o["give"]), "get_value": value(o["get"])}
+                "give": give, "get": get, "give_value": value(give), "get_value": value(get)}
+
+
+def where(username: str) -> dict:
+    """A member's place, for the Trades page: "Laval, Canada" and how close to the viewer."""
+    return region.load(username)
+
+
+def nearness(me: str, username: str) -> int:
+    """0 same city, 1 same country, 2 same part of the world, 3 farther (region.closeness)."""
+    return region.closeness(where(me), where(username))
+
+
+NEAR_WORDS = {0: "Same city", 1: "Same country", 2: "Nearby country", 3: ""}
 
 
 MATCH_CARDS = 40       # cards shown on each side of one suggested trade
@@ -149,18 +171,23 @@ def matches(scanner, me: str) -> list[dict]:
         return hits
 
     from .decks import name_key
-    mine, my_wants = _spare(scanner, me)
+    with region.priced_for(me):   # everyone's cards in my money
+        mine, my_wants = _spare(scanner, me)
+        others = {u: _spare(scanner, u) for u in accounts.usernames() if u != me}
     out = []
     for u in accounts.usernames():
         if u == me:
             continue
-        theirs, their_wants = _spare(scanner, u)
+        theirs, their_wants = others[u]
         get, give = side(theirs, my_wants), side(mine, their_wants)
         if get or give:
+            near = nearness(me, u)
             out.append({"username": u, "name": name_of(u), "get": get[:MATCH_CARDS], "give": give[:MATCH_CARDS],
                         "get_count": len(get), "give_count": len(give),
-                        "get_value": value(get), "give_value": value(give)})
-    out.sort(key=lambda m: (not (m["get"] and m["give"]), -(m["get_value"] + m["give_value"])))
+                        "get_value": value(get), "give_value": value(give),
+                        "where": where(u)["label"], "near": near, "near_words": NEAR_WORDS[near]})
+    # Members close by first (a trade in person beats shipping), then trades good for both.
+    out.sort(key=lambda m: (m["near"], not (m["get"] and m["give"]), -(m["get_value"] + m["give_value"])))
     return out
 
 
@@ -170,7 +197,9 @@ def send(scanner, me: str, to: str, give, get, note="", counter_of="") -> dict:
         raise OfferError("Pick someone else to trade with")
     if to not in accounts.usernames():
         raise OfferError(f"There's no account called {to}", 404)
-    give_cards, get_cards = _side(scanner, me, give), _side(scanner, to, get)
+    with region.priced_for(me):   # both sides in the sender's money (saved with the offer)
+        give_cards, get_cards = _side(scanner, me, give), _side(scanner, to, get)
+        currency = region.current()["currency"]
     if not give_cards and not get_cards:
         raise OfferError("Pick at least one card")
     with _lock:
@@ -185,7 +214,7 @@ def send(scanner, me: str, to: str, give, get, note="", counter_of="") -> dict:
         now = time.time()
         offer = {"id": uuid.uuid4().hex[:12], "from": me, "to": to, "give": give_cards, "get": get_cards,
                  "note": str(note or "").strip()[:500], "status": OPEN, "created": now, "updated": now,
-                 "counter_of": old["id"] if old else ""}
+                 "counter_of": old["id"] if old else "", "currency": currency}
         if old:
             old.update(status="countered", updated=now, replaced_by=offer["id"])
         items.append(offer)
@@ -269,7 +298,9 @@ def install(app, scanner, web_dir):
         me = accounts.current()
         mine = [public(o, me) for o in load() if me in (o["from"], o["to"])]
         mine.sort(key=lambda o: o.get("updated", 0), reverse=True)
-        members = [{"username": u, "name": name_of(u)} for u in accounts.usernames() if u != me]
+        members = [{"username": u, "name": name_of(u), "where": where(u)["label"], "near": nearness(me, u)}
+                   for u in accounts.usernames() if u != me]
+        members.sort(key=lambda m: m["near"])   # members close by first
         return jsonify({"accounts": accounts.enabled(), "me": me, "members": members, "offers": mine,
                         "waiting": sum(1 for o in mine if o["status"] == OPEN and o["to"] == me)})
 

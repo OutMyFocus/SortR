@@ -118,7 +118,7 @@ window.SortRCharts = (() => {
     const unit = k ? 1000 : 1, s = step / unit;
     const dec = s >= 1 || !isFinite(s) ? (k && v < 10000 && s < 10 ? 1 : 0) : Math.min(2, Math.ceil(-Math.log10(s)));
     const n = (v / unit).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
-    return "$" + n + (k ? "k" : "");
+    return (window.sortrSymbol || "$") + n + (k ? "k" : "");
   }
 
   return { line, donut, bars, spark, countUp, axisMoney };

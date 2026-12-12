@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const money = v => v == null ? "No price" : "$" + v.toFixed(2);
+  const money = v => v == null ? "No price" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   // Bin names come from the Bins page (state.bin_names); these are the defaults until it answers.
   let BIN_NAMES = { 0: "Unknown", 1: "Bulk", 2: "$1–10", 3: "$10+" };
   let BIN_WORD = "Bin";
@@ -1017,7 +1017,7 @@
 
   // ---------- Start sorting: the machine on its own (sort_run.py) ----------
   let sortRun = null, sortT = null;
-  const cash = v => v == null ? "" : "$" + Number(v).toFixed(2);
+  const cash = v => v == null ? "" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   function showSortRun(d) {
     sortRun = d;
     const btn = $("sortBtn"), running = !!d?.running;

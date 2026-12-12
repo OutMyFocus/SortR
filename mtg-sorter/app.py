@@ -42,7 +42,7 @@ from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
 from mtgscanner.vision import fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, demo, logins, machine_account, offers, pi_sync, prefs, security, push, sort_rules, speed, system, wishlist
+from mtgscanner import accounts, assets, demo, exchange, logins, machine_account, offers, pi_sync, prefs, region, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.places import add_places_routes
@@ -1235,6 +1235,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     scanner.account = machine_account.picked() or scanner.account
     pi_sync.install(app)  # the Pi follows the server: its cards copied there, its pages sent there
     prefs.install(app, WEB)  # each account's settings, the same on every device
+    region.install(app)  # where each account is: its money, price source and nearby traders
     assets.install(app, WEB)  # versioned script and style links, so caches never mix old and new
     logins.install(app, WEB)  # user accounts, once they're on: logging in, and who may do what
     security.install(app, WEB)  # the optional PIN lock, checked before every page (without accounts)
@@ -1405,7 +1406,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         s["db_count"] = scanner.matcher.card_count
         s["learned"] = scanner.matcher.learned_count
         rate = f"US$1 = CA${config.USD_TO_CAD:.4f}"
-        s["prices"] = (
+        s["prices"] = region.prices_line(
             f"Commander Vault prices, {scanner.vault.date}"
             if scanner.vault
             else f"Scryfall {'live ' if live else ''}prices in CAD ({rate})"
@@ -2103,6 +2104,7 @@ def main():
     matcher = Matcher(connect(config.DB_PATH))
     vault = VaultPrices.load(config.VAULT_PRICES)
     rate, rate_date = load_rate()
+    exchange.load_all()
     print(
         f"US dollar = {rate:.4f} CAD"
         + (f" (Bank of Canada, {rate_date})" if rate_date else " (offline default)")

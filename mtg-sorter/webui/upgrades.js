@@ -186,7 +186,7 @@ window.UPGRADES = (() => {
     if (st) { const s = steps[+st.dataset.step]; window.BUILDER.apply(s.part.map(x => [x.cut.n, x.add.c.n]), `Made ${s.part.length} swaps`); }
     if (sh) {
       const b = toBuy(steps[+sh.dataset.shop]); if (!b.length) return toast("Nothing to buy: you own all of these");
-      copy(b.map(x => `1 ${x.add.c.n}${x.add.price != null ? ` ($${x.add.price.toFixed(2)} CAD)` : ""}`).join("\n")).then(() => toast(`Shopping list copied (${b.length} cards)`), () => toast("Couldn't copy"));
+      copy(b.map(x => `1 ${x.add.c.n}${x.add.price != null ? ` (${cad(x.add.price)} ${window.sortrCurrency || "CAD"})` : ""}`).join("\n")).then(() => toast(`Shopping list copied (${b.length} cards)`), () => toast("Couldn't copy"));
     }
     if (wi) {
       const b = toBuy(steps[+wi.dataset.wish]); if (!b.length) return toast("Nothing to buy: you own all of these");

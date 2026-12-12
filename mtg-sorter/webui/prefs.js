@@ -4,6 +4,34 @@
 // this script copies them into the browser before any page script reads them. After that,
 // every setting a page saves in the browser is also sent to your account, so the next
 // phone, tablet or computer you open SortR on looks and behaves the same.
+// Money in the account's own currency (mtgscanner/region.py puts window.SORTR_PLACE on every
+// page): sortrMoney(12.5) is "$12.50" in Canada and the US, "€12.50" or "12,50 €" in Europe,
+// "£12.50" in the UK. sortrFromCad() turns a Canadian store price into that currency.
+(function () {
+  "use strict";
+  const place = window.SORTR_PLACE || {};
+  const cur = place.currency || "CAD";
+  const dollars = cur === "CAD" || cur === "USD";
+  let fmt = null, symbol = "$";
+  if (!dollars) {
+    try {
+      fmt = new Intl.NumberFormat(undefined, { style: "currency", currency: cur, currencyDisplay: "narrowSymbol" });
+      symbol = (fmt.formatToParts(0).find(p => p.type === "currency") || {}).value || cur;
+    } catch (e) { fmt = null; symbol = cur + " "; }
+  }
+  window.sortrCurrency = cur;
+  window.sortrSymbol = symbol;
+  window.sortrMoney = v => {
+    const n = Number(v || 0);
+    if (fmt) return fmt.format(n);
+    return (dollars ? "$" : symbol) + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+  window.sortrFromCad = v => v == null || isNaN(v) ? v : cur === "CAD" ? Number(v) : Math.round(Number(v) * (place.per_cad || 1) * 100) / 100;
+  // "$" printed in a page (price boxes, filters) becomes this currency's sign.
+  const signs = () => { if (!dollars) document.querySelectorAll(".cur-sym").forEach(el => { el.textContent = symbol; }); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", signs); else signs();
+})();
+
 (function () {
   "use strict";
   const boot = window.SORTR_PREFS;

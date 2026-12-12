@@ -462,6 +462,27 @@ Carta Magica and L'Expédition run on Crystal Commerce, which refuses automated 
 Le Valet d'Coeur sits behind a bot check, so the app can't read their prices. The card panel
 links to a search for the card on each of those sites instead. See `mtgscanner/montreal.py`.
 
+### Prices where you live
+
+Everyone picks their country (and city, if they like) when they sign up, and can change it
+under **Settings, Where you are**. Only that choice is saved, never a GPS location. It sets:
+
+| Where | Prices come from | Money |
+|---|---|---|
+| Canada | Canadian stores first (above), then Scryfall's US price | CAD |
+| US, Mexico | TCGplayer's market price | USD, MXN |
+| Europe | Cardmarket's trend price, then TCGplayer's when Cardmarket has none | EUR, GBP, CHF, SEK, ... |
+| Anywhere else | Scryfall's US price | the local money when the Bank of Canada publishes it, else USD |
+
+Every one of them is the price of that exact printing and finish, as above. TCGplayer and
+Cardmarket prices come through Scryfall, which publishes them for each printing; no store
+site is scraped. Money is converted with the Bank of Canada's daily rates
+(`data/fx_rates.json`). An account that never picked a place is in Montreal.
+
+On the Trades page, members in the same city come first, then the same country, then
+the same part of the world. Prices on someone else's cards (their collection, a trade)
+show in your own money. See `mtgscanner/region.py`.
+
 ## Run the tests
 
 ```bash

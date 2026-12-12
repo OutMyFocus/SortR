@@ -175,7 +175,7 @@
       <h4>Similar cards</h4><div class="minis">${similar(c).map(x => `<button class="mini" data-card="${esc(x.n)}">${esc(x.n)} <span class="sub">${V.money(V.priceInfo(x.n))}</span></button>`).join("") || '<span class="sub">None close enough.</span>'}</div>
       <div class="add-row">
         ${S.decks.length ? `<select id="kAddDeck" aria-label="Deck">${S.decks.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select><button class="btn ghost" id="kAddBtn">Add to deck</button>` : ""}
-        <label class="price-range">Up to $<input id="kWishMax" type="number" step="0.5" min="0" placeholder="any"></label><button class="btn ghost" id="kWishBtn">Add to wishlist</button>
+        <label class="price-range">Up to <span class="cur-sym">$</span><input id="kWishMax" type="number" step="0.5" min="0" placeholder="any"></label><button class="btn ghost" id="kWishBtn">Add to wishlist</button>
       </div>
       <p class="sub"><a href="https://scryfall.com/search?q=${encodeURIComponent('!"' + c.n + '"')}" target="_blank" rel="noopener">See it on Scryfall</a> · <a href="https://edhrec.com/cards/${encodeURIComponent(c.n.split(" // ")[0].toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/\s+/g, "-"))}" target="_blank" rel="noopener">EDHREC</a></p>`;
     for (const b of document.querySelectorAll(".result")) b.setAttribute("aria-current", b.dataset.card === c.n);
@@ -243,7 +243,7 @@
     await Promise.all([V.loadPrices(), V.loadOwned().catch(() => []), V.loadDecks().catch(() => [])]);
     $("kFor").innerHTML = '<option value="">Fits any deck</option>' + S.decks.filter(d => d.commander).map(d => `<option value="${esc(d.id)}">Fits ${esc(d.name)}</option>`).join("");
     await V.loadCards((text, pct) => { $("kSummary").textContent = pct != null ? `${text}, ${pct}%` : text; });
-    $("kStatus").textContent = S.cards ? `${S.cards.length.toLocaleString()} Commander cards${S.caDate ? ` · Canadian Near Mint prices from ${S.caDate} (Face to Face Games first, then 401 Games, The Mythic Store, Hobbiesville, and the Montreal stores Card Brawlers and L'Univers de la Carte)` : ""}` : "";
+    $("kStatus").textContent = S.cards ? `${S.cards.length.toLocaleString()} Commander cards${S.caDate ? ` · Canadian Near Mint prices from ${S.caDate} (Face to Face Games first, then 401 Games, The Mythic Store, Hobbiesville, and the Montreal stores Card Brawlers and L'Univers de la Carte)${window.sortrCurrency && window.sortrCurrency !== "CAD" ? `, shown in ${window.sortrCurrency}` : ""}` : ""}` : "";
     render();
     if (params.get("card")) show(params.get("card"));
   })().catch(e => toast(e.message));

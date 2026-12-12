@@ -37,6 +37,9 @@
         placeholder="Letters and numbers, for logging in"></label>
       <label>Password<input class="field" id="password" type="password" autocomplete="new-password" required placeholder="At least 6 characters"></label>
       <label>Password again<input class="field" id="password2" type="password" autocomplete="new-password" required></label>
+      <label>Where are you?<select class="field" id="country" required aria-describedby="whereWhy"><option value="">Pick your country</option></select></label>
+      <label>City<input class="field" id="city" autocomplete="address-level2" placeholder="Like Montreal or Lyon (optional)"></label>
+      <p class="sub small" id="whereWhy">Card prices and money follow your country, and traders near you show up first. Only what you pick here is saved, never your exact location. You can change it in Settings.</p>
       <button type="submit" class="btn primary">Make my account</button>
     </div>
     <p class="err" id="err" hidden></p>
@@ -57,11 +60,24 @@
         $("sub").textContent = `${inv.by || "The owner"} invited you to keep your Magic cards here, as a ${inv.role}.` +
           (inv.role === "member" ? " You'll have your own collection, decks and wishlist, and can scan with your phone." : " You'll be able to look around.");
         $("fields").hidden = false; $("name").focus();
+        countries();
       }).catch(() => { $("sub").textContent = "Couldn't reach the sorter. Try again in a moment."; });
+      // Countries to pick from. The browser's language only suggests one (fr-CA: Canada); nothing is looked up.
+      async function countries() {
+        try {
+          const list = (await (await fetch("/api/place/countries")).json()).countries || [];
+          const guess = ((navigator.language || "").split("-")[1] || "").toUpperCase();
+          const pick = $("country");
+          for (const c of list) pick.add(new Option(c.name + (c.code === "XX" ? "" : ` (${c.currency})`), c.code));
+          if (list.some(c => c.code === guess)) pick.value = guess;
+        } catch (e) { }
+      }
       $("form").onsubmit = async e => {
         e.preventDefault(); err.hidden = true;
         if ($("password").value !== $("password2").value) return show("The two passwords don't match");
-        const r = await post({ name: $("name").value.trim(), username: $("username").value.trim().toLowerCase(), password: $("password").value });
+        if (!$("country").value) return show("Pick your country");
+        const r = await post({ name: $("name").value.trim(), username: $("username").value.trim().toLowerCase(), password: $("password").value,
+          place: { country: $("country").value, city: $("city").value.trim() } });
         const js = await r.json().catch(() => ({}));
         if (!r.ok) return show(js.error || "That didn't work");
         history.replaceState(null, "", "/join");   // the code is spent: keep it out of the history
