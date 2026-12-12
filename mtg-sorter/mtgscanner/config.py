@@ -299,8 +299,10 @@ MAULT_FEED_PULSED_MAX = 5.0    # no card in the gate after this long: nothing ca
 # The moment the gate sees the card the feeder runs backwards, pulling the next card (which has
 # started to follow) back into the hopper. Without it two cards came out ("you need to pull
 # back the cards when you feed one out", Nic, 2026-11-30). 0 seconds = no pull-back.
-MAULT_PULLBACK_SECONDS = 0.45
-MAULT_PULLBACK_SPEED = 0.75
+# Tuning run on Nic's machine (2026-12-11, 13 cards): 0.45 s at 0.75 let a second card follow;
+# 0.7 s at full speed pulled it back every time. A 0.03 s pulse jammed; keep 0.05.
+MAULT_PULLBACK_SECONDS = 0.7
+MAULT_PULLBACK_SPEED = 1.0
 # Before every card the module is put back, one part at a time: pusher to the centre, paddles
 # shut, trapdoor shut ("everything to recenter before feeding a new card", Nic, 2026-11-30).
 # One at a time because the 5 V supply sags when two servos start together.
