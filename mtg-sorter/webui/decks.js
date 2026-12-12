@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const money = v => v == null ? "–" : "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = v => v == null ? "–" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   const DRAFT_KEY = "mtg-deck-draft", VIEW_KEY = "mtg-deck-view";
   let decks = [], currentId = null, result = null, show = "all", toastT, view = "list";
   try { if (localStorage.getItem(VIEW_KEY) === "pics") view = "pics"; } catch (e) {}

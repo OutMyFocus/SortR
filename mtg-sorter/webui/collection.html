@@ -117,7 +117,7 @@
         <select id="fProxy" aria-label="Real or proxy" hidden>
           <option value="">Real and proxies</option><option value="real">Real cards only</option><option value="proxy">Proxies only</option>
         </select>
-        <label class="price-range">$<input id="fMin" type="number" min="0" step="0.5" placeholder="min" aria-label="Lowest price"> – <input id="fMax" type="number" min="0" step="0.5" placeholder="max" aria-label="Highest price"></label>
+        <label class="price-range"><span class="cur-sym">$</span><input id="fMin" type="number" min="0" step="0.5" placeholder="min" aria-label="Lowest price"> – <input id="fMax" type="number" min="0" step="0.5" placeholder="max" aria-label="Highest price"></label>
         </div>
         <select id="sort" aria-label="Sort">
           <option value="value">Most value first</option>
@@ -208,7 +208,7 @@
             <span class="cd-label">Language</span>
             <select id="dLang" aria-label="Language"></select>
             <span class="cd-label">Paid</span>
-            <div class="paid-row"><label class="paid">$<input id="dPaid" type="number" min="0" step="0.01" inputmode="decimal" placeholder="each" aria-label="What you paid for each copy"></label><small id="dGain"></small></div>
+            <div class="paid-row"><label class="paid"><span class="cur-sym">$</span><input id="dPaid" type="number" min="0" step="0.01" inputmode="decimal" placeholder="each" aria-label="What you paid for each copy"></label><small id="dGain"></small></div>
             <span class="cd-label">Tags</span>
             <div class="tag-edit"><span id="dTags"></span><input id="dTagInput" list="tagList" placeholder="Add a tag" aria-label="Add a tag" maxlength="30" enterkeyhint="done"></div>
             <span class="cd-label">Kept in</span>
@@ -254,7 +254,7 @@
         <span class="cd-label">Language</span>
         <div class="bulk-row"><select id="bLang" aria-label="Language of all the picked cards"></select></div>
         <span class="cd-label">Paid each</span>
-        <div class="bulk-row"><label class="paid">$<input id="bPaid" type="number" min="0" step="0.01" inputmode="decimal" placeholder="each" aria-label="What you paid for each"></label><button class="btn ghost" id="bPaidSet">Set</button><button class="link-btn" id="bPaidClear">Clear it</button></div>
+        <div class="bulk-row"><label class="paid"><span class="cur-sym">$</span><input id="bPaid" type="number" min="0" step="0.01" inputmode="decimal" placeholder="each" aria-label="What you paid for each"></label><button class="btn ghost" id="bPaidSet">Set</button><button class="link-btn" id="bPaidClear">Clear it</button></div>
         <p class="sub" id="bNote"></p>
       </div>
     </div>

@@ -30,7 +30,7 @@ from urllib.parse import quote_plus
 
 from flask import jsonify, request
 
-from . import ca_prices, exact
+from . import ca_prices, exact, region
 from .ca_prices import STORES, Shop, norm
 from .vault_prices import printing_key
 
@@ -208,6 +208,8 @@ def add_montreal_routes(app, scanner, montreal: Montreal | None = None):
         if not name:
             return jsonify({"error": "Which card?"}), 400
         foil = a.get("foil") in ("1", "true", "yes")
+        if region.current()["market"] != region.CANADA:   # the Canadian stores are for accounts in Canada
+            return jsonify({"name": name, "foil": foil, "links": [], "date": "", "stores": [], "checked": "elsewhere"})
         vault = getattr(scanner, "vault", None)
         out = {"name": name, "foil": foil, "links": links(name), "date": getattr(vault, "date", "") if vault else ""}
         set_code, number, set_name = a.get("set", ""), a.get("number", ""), a.get("set_name", "")

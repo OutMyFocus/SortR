@@ -99,7 +99,7 @@
   $("bShop").onclick = () => {
     read(); const st = V.deckStats(deck);
     if (!st.need.length) return toast("Nothing to buy");
-    copy(st.need.map(([n, q, p]) => `${q} ${n}${p ? ` ($${p.toFixed(2)} CAD)` : ""}`).join("\n") + `\n\nTotal about ${cad(st.cost)} CAD`)
+    copy(st.need.map(([n, q, p]) => `${q} ${n}${p ? ` (${cad(p)} ${window.sortrCurrency || "CAD"})` : ""}`).join("\n") + `\n\nTotal about ${cad(st.cost)} ${window.sortrCurrency || "CAD"}`)
       .then(() => toast(`Shopping list copied (${st.need.length} cards)`), () => toast("Couldn't copy"));
   };
   $("bProxy").onchange = async () => {

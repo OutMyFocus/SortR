@@ -8,7 +8,7 @@
   const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
   const day = iso => new Date(iso.length === 10 ? iso + "T12:00:00" : iso);
   const pct = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(Math.abs(v) < 10 ? 1 : 0) + "%";
-  const axisMoney = v => v >= 10000 ? "$" + (v / 1000).toFixed(0) + "k" : v >= 1000 ? "$" + (v / 1000).toFixed(1) + "k" : "$" + Math.round(v);
+  const axisMoney = v => { const s = window.sortrSymbol || "$"; return v >= 10000 ? s + (v / 1000).toFixed(0) + "k" : v >= 1000 ? s + (v / 1000).toFixed(1) + "k" : s + Math.round(v); };
   const BINVAR = b => `var(--bin${b}, var(--muted))`;
   const COLORS = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", M: "Multicolor", C: "Colorless" };
   const PREF = "sortr-home";
