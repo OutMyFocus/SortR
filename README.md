@@ -36,7 +36,7 @@
   scans with the phone's own camera) and a tablet: collection with charts and exports to
   Moxfield, ManaBox, Archidekt and TCGplayer, set completion, decks with a Commander deck
   builder and upgrade paths, wishlist, trade binder, trades between members, a life counter
-  and game log, and Magic news.
+  and game log, Magic news, and collector boosters ranked by their chase cards.
 - **Has accounts**: each person gets their own collection, with roles and permissions.
 - **Looks after itself**: health checks, backups, self-updates and a machine health page.
 
@@ -193,6 +193,7 @@ other designers and keep their own licences: the Mault sorter's parts (CC BY-NC-
 copied here, see [MAULT.md](mtg-sorter/hardware/mault/MAULT.md)) and the Card Catalog drawers
 in `mtg-sorter/hardware/bambu/`.
 
-Card data and images come from [Scryfall](https://scryfall.com). Magic: The Gathering is a
-trademark of Wizards of the Coast. SortR is a fan project, not made or endorsed by Wizards of
-the Coast or Scryfall.
+Card data and images come from [Scryfall](https://scryfall.com). What's in each booster pack
+and its cards' prices (the Boosters page) come from [MTGJSON](https://mtgjson.com). Magic: The
+Gathering is a trademark of Wizards of the Coast. SortR is a fan project, not made or endorsed
+by Wizards of the Coast, Scryfall or MTGJSON.
