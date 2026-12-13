@@ -29,6 +29,7 @@
     settings: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     sets: '<rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 16.5h7M16.5 13v7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     news: '<path d="M5 5.5h11.5V18a2 2 0 0 0 2 2H6.5A1.5 1.5 0 0 1 5 18.5v-13Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M16.5 9H19v9a2 2 0 0 1-2.5 2M8 9h5.5M8 12.5h5.5M8 16h3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    boosters: '<rect x="6.5" y="3.5" width="11" height="17" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6.5 7h11M6.5 17h11" stroke="currentColor" stroke-width="1.7"/><path d="M12 9.3c.3 1.7 1 2.4 2.7 2.7-1.7.3-2.4 1-2.7 2.7-.3-1.7-1-2.4-2.7-2.7 1.7-.3 2.4-1 2.7-2.7Z" fill="currentColor"/>',
     more: '<circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/>',
     search: '<circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
     sun: '<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
@@ -50,6 +51,7 @@
     { key: "offers", href: "/offers", label: "Trades", desc: "Look at members' cards and trade with them" },
     { key: "wishlist", href: "/wishlist", label: "Wishlist", desc: "Cards you want, and your trade binder" },
     { key: "news", href: "/news", label: "News", desc: "New sets, previews and ban announcements" },
+    { key: "boosters", href: "/boosters", label: "Boosters", desc: "Collector packs ranked by their chase cards" },
     { key: "cards", href: "/cards", label: "Card lookup", desc: "Any Commander card, with Canadian prices" },
     { key: "review", href: "/review", label: "Check scans", desc: "Cards the scanner wasn't sure about" },
     { key: "places", href: "/places", label: "Places", desc: "Which box, binder or deck each card is in" },
@@ -68,7 +70,7 @@
   ];
   const LINKS = ["home", "scan", "collection", "decks", "cards", "offers", "play", "settings"];
   const GROUPS = [
-    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "places", "review", "history", "news"] },
+    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "places", "review", "history", "news", "boosters"] },
     { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "passes", "calibrate", "health", "bins", "lights", "shuffler", "maintenance"] },
   ];
   const TABS = LINKS.slice(0, 4);                       // the phone's tab bar
