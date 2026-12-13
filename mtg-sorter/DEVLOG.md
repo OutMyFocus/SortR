@@ -354,6 +354,10 @@ def number_match(shown, wanted) -> int:
   and the flaps are the default.
 - Polished the repository: a new front page with screenshots and an architecture diagram,
   an MIT licence, and links updated to the new repository name, SortR.
+- A Boosters page for people who like opening packs: every collector booster ranked by the
+  cards worth the most in it, with each card's odds, what a pack's cards are worth (on average
+  and in a typical pack), Face to Face Games' price of the pack and how many packs are worth
+  more than they cost.
 
 **Challenges and how I solved them**
 

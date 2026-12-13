@@ -172,6 +172,20 @@ Then open **http://localhost:5000** in your browser. You get:
   Official, Bans, Previews or Arena, or search. The news is fetched every 30 minutes and saved in
   `data/news_cache.json`, so it still shows when the internet is down; `--offline` turns
   fetching off.
+- **Boosters** (under More): for people who like opening packs. Every collector booster, ranked
+  by the cards worth the most in it. Each card shows its exact version (borderless, surge foil,
+  Japanese...), today's price and its odds ("1 in 1,700 packs"). Each pack shows what its cards
+  are worth together: on average, and in a typical pack (half the packs hold less; a few big
+  cards pull the average up). In Canada it also shows Face to Face Games' price of the pack,
+  whether it's in stock, and how many packs are worth more than they cost. Sort by biggest
+  card, average or typical pack, value for the price, odds to beat the price, pack price or
+  newest; **All its top cards** lists a pack's 60 most expensive cards and its numbered ones
+  (1 of 500 and the like, which are left out of the ranking and the numbers). What's in each
+  pack and the odds come from [MTGJSON](https://mtgjson.com) and are estimates; card prices are
+  TCGplayer's (Cardmarket's in Europe) for the exact printing and finish, in your account's
+  money. Nothing is fetched until someone opens the page. After that card prices are fetched
+  once a day and pack prices every 6 hours, all saved in `data/boosters/`, so the page still
+  shows when the internet is down; `--offline` turns fetching off.
 - **Decks**: paste a decklist from Moxfield, Archidekt, MTG Arena, MTGO or
   any website. It shows how much of the deck you already own (any printing counts), which cards
   are missing, what they'd cost at today's prices, and which bin your copies are in. **Copy the
