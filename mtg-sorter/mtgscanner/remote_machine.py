@@ -429,6 +429,17 @@ class RemoteCameraSource:
             self.arrivals = self._frame_arrivals
             return self._frame
 
+    def newest(self, after: int = 0, timeout: float = 1.0):
+        """(number, picture) of the newest picture once there's one newer than number `after`,
+        without using it up: the scanner still gets it from read(). The live view (Scanner.
+        _live) shows every picture this way, so it never waits for a card to be recognized.
+        (after, None) when none comes in time."""
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._stop or (self._frame is not None and self._seq > after),
+                                       timeout) or self._stop:
+                return after, None
+            return self._seq, self._frame
+
     def info(self) -> dict:
         out = {"index": self.index, "name": self.name, "format": self.format,
                "size": list(self.size) if self.size else None, "remote": self.url, "pi": True}

@@ -173,6 +173,7 @@ def needed_for(name: str) -> list[str]:
 FRAME_MAX_BYTES = 10 * 1024 * 1024   # the biggest picture a phone may send to /api/frame
 STREAM_RESEND_SECONDS = 2.0    # a still picture is sent again this often (see stream())
 STREAM_GIVE_UP_SECONDS = 10.0  # a stream with no picture at all ends after this long
+LIVE_WAIT_SECONDS = 2.0        # /api/live waits this long for a newer picture before answering
 # Each saved card's number ("seq"), for every scanner: it starts from the time the app
 # started, in ms, so it keeps going up after a restart and the page's alerts never wait.
 _SAVE_NUMBERS = itertools.count(time.time_ns() // 1_000_000)
@@ -229,6 +230,9 @@ class Scanner:
         self._preview_lock = threading.Lock()
         self._preview_frame = None   # the newest picture, not encoded yet
         self._preview = None         # the last one encoded
+        self._frame_no = 0           # goes up with each picture published (_publish)
+        self._preview_no = 0         # the number of the one in _preview
+        self._pub_cond = threading.Condition()   # wakes the streams when a picture is published
         self.tap = None  # feed_watch.FrameTap: "Feed one card" watches the pictures through it
         self.frame_size = None  # (width, height) of the camera picture
         self.started = False  # True once the first picture arrived
@@ -313,6 +317,15 @@ class Scanner:
         self.jpeg_full = None         # the full-size picture, made only while someone streams ?full=1
         self.full_viewers = 0
         self.viewers_lock = threading.Lock()   # for full_viewers, counted by each open stream
+        # The live view (_live): the pages get every camera picture on a thread of their own,
+        # however long a card takes to recognize. Before, a picture was only shown once the
+        # scanner had finished with it, so the Pi's picture moved at its recognizing speed
+        # (a few pictures a second, each one late by that long), and a still picture only
+        # 4 times a second (Nic, 2026-12-14: "the latency and frames are terrible").
+        self.stream_viewers = 0       # open /stream.mjpg streams, previews and full ones
+        self._viewed_at = 0.0         # when a page last asked /api/live (time.monotonic)
+        self._live_thread = None
+        self._motion_ref = None       # (small grey picture, when) for _picture_moved, LIVE_MOTION_GAP old
         workers = config.IDENTIFY_THREADS or min(8, os.cpu_count() or 2)
         self._pool = ThreadPoolExecutor(
             max_workers=workers, thread_name_prefix="identify"
@@ -321,10 +334,16 @@ class Scanner:
     @property
     def jpeg(self) -> bytes | None:
         """The latest camera picture as a JPEG preview (None before the first one)."""
+        return self.preview()[1]
+
+    def preview(self) -> tuple[int, bytes | None]:
+        """(its number, the latest picture as a JPEG preview). Encoded once per picture,
+        however many pages look."""
         with self._preview_lock:
             if self._preview_frame is not None:
                 self._preview, self._preview_frame = self._encode(self._preview_frame), None
-            return self._preview
+                self._preview_no = self._frame_no
+            return self._preview_no, self._preview
 
     @jpeg.setter
     def jpeg(self, value):
@@ -761,12 +780,18 @@ class Scanner:
             self._arrival_waiting = None    # nothing moved: the gate counted the card still lying there
 
     def _picture_moved(self, frame) -> bool:
-        """True when this picture differs clearly from the one before it (a card moving)."""
+        """True when this picture differs clearly from the one before it (a card moving),
+        or from the one about LIVE_MOTION_GAP seconds before: at the Pi's full frame rate
+        a card sliding in changes each picture only a little from the last."""
         small = cv2.cvtColor(cv2.resize(frame[::4, ::4], (64, 48), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         last, self._motion_small = self._motion_small, small
-        if last is None:
-            return False
-        return float(np.mean(cv2.absdiff(small, last))) >= float(config.ARRIVAL_MOTION_LEVEL)
+        now = time.monotonic()
+        ref = self._motion_ref
+        if ref is None or now - ref[1] >= float(config.LIVE_MOTION_GAP):
+            self._motion_ref = (small, now)
+        level = float(config.ARRIVAL_MOTION_LEVEL)
+        return any(old is not None and float(np.mean(cv2.absdiff(small, old))) >= level
+                   for old in (last, ref[0] if ref is not None else None))
 
     def _still(self, frame) -> bool:
         """True when the picture is the same as the last one looked at and no card on the
@@ -782,16 +807,85 @@ class Scanner:
         with self.lock:
             return not any(t.needs_check(now) for t in self.tracks)
 
-    def _publish(self, frame):
+    def _publish(self, frame, arrivals=-1):
         """Keep the picture for the pages (and for a full-size stream when one is open).
-        The preview is only encoded when a page asks for it (see jpeg)."""
+        The preview is only encoded when a page asks for it (see jpeg). `arrivals` is the
+        machine's card count to send with it (the scanner's own when left out)."""
         full = self._encode(frame, full=True) if self.full_viewers > 0 else None
         with self._preview_lock:
             self._preview_frame = frame
+            self._frame_no += 1
         with self.lock:
             self.started = True
             self.frame_size = (frame.shape[1], frame.shape[0])
-            self.jpeg_full, self.arrivals_full = full, self._arrivals_seen
+            self.jpeg_full = full
+            self.arrivals_full = self._arrivals_seen if arrivals == -1 else arrivals
+        with self._pub_cond:
+            self._pub_cond.notify_all()
+
+    def wait_picture(self, seen: int, timeout: float) -> int:
+        """The number of the newest published picture, once it isn't `seen` (or after
+        `timeout` seconds): the streams wait here instead of looking every 40 ms."""
+        with self._pub_cond:
+            self._pub_cond.wait_for(lambda: self._frame_no != seen or self.stopped, timeout)
+            return self._frame_no
+
+    # --- the live view ---------------------------------------------------------------
+
+    def watch(self):
+        """A page (or the server) is looking at the live picture: keep _live running."""
+        self._viewed_at = time.monotonic()
+        t = self._live_thread
+        if t is not None and t.is_alive():
+            return
+        with self.viewers_lock:
+            t = self._live_thread
+            if t is None or not t.is_alive():
+                self._live_thread = threading.Thread(target=self._live, name="live-view", daemon=True)
+                self._live_thread.start()
+
+    def _watched(self) -> bool:
+        return self.stream_viewers > 0 or time.monotonic() - self._viewed_at < config.LIVE_IDLE_SECONDS
+
+    def live_on(self) -> bool:
+        """True while _live hands the pages every picture, so process() needn't."""
+        t = self._live_thread
+        return (t is not None and t.is_alive() and self._watched()
+                and callable(getattr(self.source, "newest", None)))
+
+    def _live(self):
+        """Publish each new camera picture (turned, cropped and straightened like the
+        scanner's) as soon as the camera takes it, at most LIVE_MAX_FPS a second, while
+        anyone watches. The scanner still reads every picture itself and takes its time."""
+        source, seq, sent = None, 0, 0.0
+        while not self.stopped and self._watched():
+            if self.source is not source:
+                source, seq = self.source, 0
+            newest = getattr(source, "newest", None)
+            if not callable(newest) or (self.tap is not None and self.tap.watching):
+                time.sleep(0.05)    # a feed being watched: turn() shows each picture itself
+                continue
+            fps = config.STREAM_FULL_FPS if self.full_viewers > 0 else config.LIVE_MAX_FPS
+            wait = sent + 1.0 / max(1.0, float(fps)) - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                got, frame = newest(seq, 0.5)
+                if frame is None:
+                    time.sleep(0.02)
+                    continue
+                seq = got
+                arrivals = self._arrivals_now()   # the count that goes with this picture
+                if self.rotate or self.crop:
+                    frame = view.apply(frame, self.rotate, self.crop)
+                straight = self.straight
+                if straight:
+                    frame = view.straighten(frame, straight)
+                sent = time.monotonic()
+                self._publish(frame, arrivals)
+            except Exception as e:      # a bad picture mustn't end the live view
+                print(f"Live view: skipped a picture after an error: {e!r}")
+                time.sleep(0.2)
 
     def process(self, frame):
         """Find every card in one camera picture and update what's known about each."""
@@ -881,7 +975,8 @@ class Scanner:
                     self.finish_capture(t)
                     self.tracks.remove(t)
             self._note_speed(t0, t1, t2)
-        self._publish(frame)
+        if not self.live_on():      # else the live view has shown it already
+            self._publish(frame)
 
     # Called with the lock held.
     def _note_speed(self, t0, t1, t2):
@@ -1396,19 +1491,28 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         """The live picture: a preview unless ?full=1 (the server's RemoteCameraSource)."""
         sc = current()
         full = request.args.get("full") in ("1", "true", "yes")
+        fps = float(config.STREAM_FULL_FPS if full else config.STREAM_PREVIEW_FPS)
 
         def frames():
             # Only a write notices that the page has gone, so a still picture is sent again
             # every STREAM_RESEND_SECONDS, and with no picture at all the stream ends after
             # STREAM_GIVE_UP_SECONDS (the page and the server ask again). Before, each
             # stream left behind kept a thread busy until the app restarted.
-            last, began = None, time.monotonic()
-            sent_at = began
-            if full:
-                with sc.viewers_lock:
+            # Each new picture is sent the moment it's published (no more looking every
+            # 40 ms), at most `fps` a second, so a slow link isn't sent more than it can take.
+            last, seen, began = None, -1, time.monotonic()
+            sent_at = 0.0
+            with sc.viewers_lock:
+                sc.stream_viewers += 1
+                if full:
                     sc.full_viewers += 1
             try:
                 while not sc.stopped:
+                    sc.watch()
+                    gap = sent_at + 1.0 / max(1.0, fps) - time.monotonic()
+                    if gap > 0:
+                        time.sleep(gap)
+                    seen = sc.wait_picture(seen, 0.5)
                     jpeg = sc.jpeg_full if full else sc.jpeg
                     arrivals = sc.arrivals_full if full else None
                     picture = jpeg if jpeg is not None else last
@@ -1424,13 +1528,37 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                         yield (
                             b"--frame\r\nContent-Type: image/jpeg\r\n" + count + b"\r\n" + picture + b"\r\n"
                         )
-                    time.sleep(0.04)
             finally:
-                if full:
-                    with sc.viewers_lock:
+                with sc.viewers_lock:
+                    sc.stream_viewers = max(0, sc.stream_viewers - 1)
+                    if full:
                         sc.full_viewers = max(0, sc.full_viewers - 1)
 
         return Response(frames(), mimetype="multipart/x-mixed-replace; boundary=frame")
+
+    @app.get("/api/live")
+    def live_picture():
+        """The next live picture after ?after=N (its number comes back in X-Picture). The
+        Scanner page asks for the next one as soon as one has arrived, so there's only ever
+        one on its way: the picture keeps up with the camera on a fast link and is never
+        behind on a slow one. A stream (/stream.mjpg) through the internet piled pictures up
+        in buffers along the way and fell seconds behind (Nic, 2026-12-14)."""
+        sc = current()
+        sc.watch()
+        try:
+            after = int(request.args.get("after", "-1"))
+        except ValueError:
+            after = -1
+        sc.wait_picture(after, LIVE_WAIT_SECONDS)
+        number, jpeg = sc.preview()
+        if jpeg is None:
+            res = make_response("", 204)
+        else:
+            res = make_response(jpeg)
+            res.mimetype = "image/jpeg"
+        res.headers["X-Picture"] = str(number)
+        res.headers["Cache-Control"] = "no-store"
+        return res
 
     @app.get("/api/state")
     def state():

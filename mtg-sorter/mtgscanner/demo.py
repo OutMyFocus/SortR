@@ -32,7 +32,7 @@ MESSAGE = "Changes are off in the demo. Get SortR free at github.com/OutMyFocus/
 
 # Not shown in the demo at all (the machine, the server, the camera).
 HIDDEN = ("/maintenance", "/machine", "/api/machine", "/lights", "/api/lights", "/shuffler", "/api/shuffler", "/api/system", "/api/accounts",
-          "/api/pi_sync", "/api/training", "/captures/", "/stream.mjpg", "/api/cameras", "/kindle", "/api/lock",
+          "/api/pi_sync", "/api/training", "/captures/", "/stream.mjpg", "/api/live", "/api/cameras", "/kindle", "/api/lock",
           "/lock", "/join")
 # Buttons that only look, so they work in the demo too.
 LOOKS = ("/api/collection/export", "/api/decks/check", "/api/decks/combos", "/api/decks/ideas/build",
