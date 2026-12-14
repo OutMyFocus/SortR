@@ -210,8 +210,25 @@
   const sayRule = r => r.conds.length ? r.conds.map(c => `<b>${esc(say(c))}</b>`).join(r.match === "any" ? " or " : " and ") : "<b>every card</b>";
   const groups = () => ["Price", "Card", "Play"].map(g => `<optgroup label="${{ Price: "Price and copies", Card: "The card", Play: "Decks and formats" }[g]}">${Object.entries(FIELDS).filter(([, v]) => v[2] === g).map(([k, v]) => opt(k, v[0])).join("")}</optgroup>`).join("");
 
+  // Rules above that sort by price alone and together take every price: a rule below them
+  // only ever sees cards with no price. (Nic, 2026-12-14: "in one of my decks → bin 5" sat
+  // under "under $1" and "$1 and up", so his deck cards went to the price bins.)
+  function shadowed() {
+    const spans = [], out = [];
+    draft.rules.forEach((r, i) => {
+      if (!r.on) return;
+      let at = 0;                                     // how far up from $0 the price rules above reach
+      for (const [lo, hi] of [...spans].sort((a, b) => a[0] - b[0])) { if (lo > at) break; at = Math.max(at, hi); }
+      const onlyNoPrice = r.conds.length && r.conds.every(c => c.f === "noprice" && !c.not);
+      if (at === Infinity && !onlyNoPrice) out[i] = true;
+      if (r.conds.length === 1 && r.conds[0].f === "price" && !r.conds[0].not)
+        spans.push([r.conds[0].min ?? 0, r.conds[0].max ?? Infinity]);
+      else if (!r.conds.length) spans.push([0, Infinity]);
+    });
+    return out;
+  }
   function renderRules() {
-    const hits = info.rule_hits || [];
+    const hits = info.rule_hits || [], under = shadowed();
     $("rules").innerHTML = draft.rules.length ? draft.rules.map((r, i) => `<div class="rule2${r.on ? "" : " off"}" data-i="${i}" style="--c: var(--bin${r.bin})">
       <div class="r-head">
         <span class="no">${i + 1}</span>
@@ -226,6 +243,7 @@
         </span>
       </div>
       <div class="r-say">${sayRule(r)} <span>→ ${W()} ${r.bin}</span></div>
+      ${under[i] ? `<div class="r-warn"><b>This rule never gets a card.</b> The price rules above it take every card that has a price first: rules are checked from the top. <button type="button" class="btn" data-top>Move it to the top</button></div>` : ""}
       ${r.conds.length > 1 ? `<div class="r-match">Cards that match
         <span class="seg"><button type="button" data-match="all" aria-pressed="${r.match !== "any"}">all</button><button type="button" data-match="any" aria-pressed="${r.match === "any"}">any</button></span>
         of these</div>` : ""}
@@ -293,6 +311,7 @@
     } else if (not) { const c = condAt(not); c.not = !c.not; }
     else if (match) r.match = match.dataset.match;
     else if (cdel) r.conds.splice(+cdel.closest(".cond2").dataset.j, 1);
+    else if (t.closest("[data-top]")) draft.rules.unshift(draft.rules.splice(i, 1)[0]);
     else if (move) { const j = i + +move.dataset.move; [draft.rules[i], draft.rules[j]] = [draft.rules[j], draft.rules[i]]; }
     else if (dup) draft.rules.splice(i + 1, 0, clone(r));
     else if (del) draft.rules.splice(i, 1);
