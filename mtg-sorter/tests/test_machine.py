@@ -1700,6 +1700,7 @@ def mault_one(client, machine, mault, monkeypatch):
     monkeypatch.setattr(config, "MAULT_PULLBACK_SECONDS", 0.05)
     monkeypatch.setattr(config, "MAULT_FEED_PULSED_MAX", 0.6)
     monkeypatch.setattr(config, "MAULT_READ_SECONDS", 0.05)
+    monkeypatch.setattr(config, "MAULT_HOLD_UNREAD", False)     # these tests have no camera: nothing reads
     monkeypatch.setattr(config, "MAULT_CLEAR_SECONDS", 0.1)
     assert client.post("/api/machine/save", json={"mault_modules": 1}).get_json()["bins"] == [1, 2, 5]
     return client
@@ -1797,6 +1798,25 @@ def test_mault_sort_run_feeds_reads_and_pushes_each_card(mault_one, machine, mon
     for i in firsts:
         assert module.log[i - 3:i] == ["m1_push centre", "m1_paddle closed", "m1_door closed"]
     assert machine.feeding is False and machine.run is None
+
+
+def test_mault_sort_run_never_pushes_a_card_it_has_not_saved(mault_one, machine, monkeypatch):
+    """Nic, 2026-12-14: 6 in 10 cards went into the bins without being read or saved. An
+    unread card now waits in module 1 until you choose: nothing is pushed meanwhile."""
+    client = mault_one
+    monkeypatch.setattr(config, "MAULT_HOLD_UNREAD", True)
+    module = FakeModule(machine, monkeypatch, cards=3)
+    assert client.post("/api/machine/sort", json={"max_cards": 3}).status_code == 200
+    end = time.monotonic() + 5
+    while not (client.get("/api/machine/sort").get_json().get("waiting")) and time.monotonic() < end:
+        time.sleep(0.02)
+    d = client.get("/api/machine/sort").get_json()
+    assert d["running"] and d["waiting"] and "not recognized" in d["waiting"]["message"], d
+    time.sleep(0.3)
+    assert module.drops == []                                     # still waiting: nothing pushed
+    assert client.post("/api/machine/sort/decide", json={"action": "stop"}).status_code == 200
+    d = sort_done(client)
+    assert module.drops == [] and "unread card" in d["done"], d
 
 
 def test_mault_sort_run_sends_a_bin_this_build_lacks_to_one_it_has(mault_one, machine, monkeypatch):

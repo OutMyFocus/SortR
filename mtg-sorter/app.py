@@ -973,7 +973,10 @@ class Scanner:
             )  # a guess, with the alternatives, never auto-saved
         else:
             t.status, t.confidence = "locked", t.streak_conf
-        if self.auto and t.status == "locked" and not t.saved and not getattr(self, "hold_saves", False):
+        if (self.auto and t.status == "locked" and not t.saved and not getattr(self, "hold_saves", False)
+                and not getattr(self.source, "sorting", False)):
+            # (A sort run on the sorter's Pi saves the cards it reads, and the server copies
+            # them: the server's own Auto saved them a second time, Nic 2026-12-14.)
             self._save(shown, self.foil, t, auto=True)
 
     def collection(self):
@@ -1411,6 +1414,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                 while not sc.stopped:
                     jpeg = sc.jpeg_full if full else sc.jpeg
                     arrivals = sc.arrivals_full if full else None
+                    sorting = full and bool(getattr(sc, "sorting", False))
                     picture = jpeg if jpeg is not None else last
                     now = time.monotonic()
                     if picture is None:
@@ -1421,6 +1425,9 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                         # The server's scanner learns from this when the machine fed a new card
                         # (Scanner._new_card_check); a page's <img> ignores it.
                         count = b"" if arrivals is None else b"X-Card-Arrivals: %d\r\n" % arrivals
+                        # A sort run going here saves its own cards: the server's scanner
+                        # mustn't save them too (RemoteCameraSource.sorting).
+                        count += b"X-Sort-Run: 1\r\n" if sorting else b""
                         yield (
                             b"--frame\r\nContent-Type: image/jpeg\r\n" + count + b"\r\n" + picture + b"\r\n"
                         )

@@ -310,7 +310,11 @@ MAULT_PULLBACK_SPEED = 0.5
 # One at a time because the 5 V supply sags when two servos start together.
 MAULT_RECENTRE_PAUSE = 0.3     # between two parts
 MAULT_RECENTRE_SETTLE = 0.5    # after the last one, before the feeder turns
-MAULT_READ_SECONDS = 3.0       # the camera gets this long to read a card; then the unread bin
+MAULT_READ_SECONDS = 6.0       # the camera gets this long to read a card; then the unread bin (3 s left 6 in 10 unread, Nic 2026-12-14)
+# A card not read in that time stays in module 1, and the run waits for you on the Machine page
+# (Look again, Unread bin, Stop), so no card goes into a bin without being saved (Nic,
+# 2026-12-14). False: push it into the unread bin at once and carry on.
+MAULT_HOLD_UNREAD = True
 MAULT_CLEAR_SECONDS = 1.0      # after a push, gate 1 has this long to see the card gone
 MAULT_EMPTY_SHARE = 0.25       # after a push, this much of module 1 looking different from before the card = it's still there
 MAULT_EMPTY_SETTLE = 0.4       # s standing still before that picture
