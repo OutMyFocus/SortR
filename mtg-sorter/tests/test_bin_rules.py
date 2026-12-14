@@ -190,7 +190,7 @@ def test_old_saved_rules_still_work():
     {"rules": [{"bin": 1, "conds": [{"f": "mv", "min": "lots"}]}]},
     {"rules": [{"bin": 1, "conds": [{"f": "color", "mode": "rainbow"}]}]},
     {"rules": [{"bin": 1, "conds": [{"f": "price"}] * 13}]},
-    {"rules": [{"bin": 5}]},
+    {"rules": [{"bin": 6}]},
 ])
 def test_bad_rules_are_refused(bad):
     with pytest.raises(ValueError):
@@ -210,3 +210,12 @@ def test_bins_page_counts_rules_and_offers_bin_4(db, monkeypatch):  # noqa: F811
     assert js["facts"]["have"] and "modern" in js["formats"] and "Land" in js["types"]
     saved = client.post("/api/bins", json=js["rules"]).get_json()
     assert saved["custom"] and saved["rules"]["rules"][0]["conds"][0]["over"] == 1
+
+
+def test_a_rule_can_send_cards_to_the_end_bin():
+    """Nic, 2026-12-14: the Mault sorter's end bin (bin 5) had a tray but no rule could pick it."""
+    from mtgscanner.sort_run import SortRun
+    rules = sort_rules.clean({"rules": [sort_rules.rule(5, [sort_rules.cond("type", types=["Land"])])],
+                              "fallback": 1, "names": {}})
+    assert rules["rules"][0]["bin"] == 5 and rules["names"]["5"] == "End bin"
+    assert SortRun.real_bin(5, {1: None, 2: None, 5: None}) == 5

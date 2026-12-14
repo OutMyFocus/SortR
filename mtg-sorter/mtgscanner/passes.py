@@ -96,8 +96,8 @@ def bins_here(machine=None) -> tuple[list[int], int]:
             trays = list(sort_rules.trays())
         except Exception:
             trays = [1, 2, 3]
-    usable = sorted(b for b in trays if b in sort_rules.BINS and b != 0)[:MAX_BINS] or [1, 2, 3]
-    spare = sorted(b for b in trays if b not in sort_rules.BINS and 1 <= b <= 9)
+    usable = sorted(b for b in trays if b in sort_rules.PASS_BINS and b != 0)[:MAX_BINS] or [1, 2, 3]
+    spare = sorted(b for b in trays if b not in sort_rules.PASS_BINS and 1 <= b <= 9)
     if spare:
         return usable, spare[0]
     return usable[:-1], usable[-1]
@@ -202,16 +202,17 @@ def rules_for(by: str, step: int, bins: list[int] | None = None, unread: int | N
     for pile in sorted(s["_piles"], key=lambda x: x["i"]):
         for conds in pile["alts"]:
             rules.append(sort_rules.rule(where[pile["i"]], conds))
-    names = {str(b): "Not used" for b in sort_rules.BINS}
+    names = {str(b): "Not used" for b in sort_rules.PASS_BINS}
     names["0"] = "Not read, or not from this stack"
     for slot in s["bins"]:
         names[str(slot["bin"])] = slot["label"][:40]
     out = {"rules": rules, "fallback": 0, "names": names, "wanted": {"on": False}}
-    if unread in sort_rules.BINS:        # the last bin, kept free for them
+    if unread in sort_rules.PASS_BINS:        # the last bin, kept free for them
         out["fallback"] = unread
         names[str(unread)] = names["0"]
     elif unread:                         # a tray of its own (the end bin)
         out["unread"] = unread
+        names[str(unread)] = names["0"]
     return sort_rules.clean(out)
 
 
@@ -227,7 +228,7 @@ def from_start(body: dict, machine=None) -> tuple[dict | None, bool]:
     step = asked.get("step", 1)
     bins, unread = bins_here(machine)
     if isinstance(asked.get("bins"), list) and asked["bins"]:      # the plan the page showed
-        bins = [int(b) for b in asked["bins"] if isinstance(b, int) and b in sort_rules.BINS and b][:MAX_BINS]
+        bins = [int(b) for b in asked["bins"] if isinstance(b, int) and b in sort_rules.PASS_BINS and b][:MAX_BINS]
         unread = asked.get("unread") if isinstance(asked.get("unread"), int) else unread
     rules = rules_for(str(asked.get("by")), step, bins, unread)
     try:

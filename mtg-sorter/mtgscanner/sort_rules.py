@@ -34,7 +34,11 @@ from . import card_facts, config
 
 # The sorter's bins. Mk2 has trays 1 to 4. Bin 0 ("Unknown price", the original price
 # bins' catch-all) has no tray: its cards drop into config.SORT_FALLBACK_BIN (sort_run.py).
-BINS = [0, 1, 2, 3, 4]
+# Bin 5 is the Mault sorter's end bin, past the last module (Nic, 2026-12-14: he had a tray
+# there and no way to pick it in a rule). Sorting in passes keeps to PASS_BINS and uses bin 5
+# as its own unread bin (passes.py).
+BINS = [0, 1, 2, 3, 4, 5]
+PASS_BINS = [0, 1, 2, 3, 4]
 COLORS = ["W", "U", "B", "R", "G", "M", "C"]
 RARITIES = ["common", "uncommon", "rare", "mythic", "special", "bonus"]
 TYPES = ["Creature", "Instant", "Sorcery", "Artifact", "Enchantment", "Planeswalker", "Land", "Battle",
@@ -194,7 +198,7 @@ def default_rules() -> dict:
         names[str(number)] = label
         rules.append(_rule(number, min_price=minimum))
     for b in BINS:
-        names.setdefault(str(b), f"Bin {b}")
+        names.setdefault(str(b), "End bin" if b == 5 else f"Bin {b}")
     return {"rules": rules, "fallback": config.NO_PRICE_BIN[0], "names": names, "wanted": default_wanted()}
 
 
@@ -409,7 +413,8 @@ def clean(data) -> dict:
     names = {}
     for b in BINS:
         name = str((data.get("names") or {}).get(str(b), "")).strip()[:40]
-        names[str(b)] = name or (config.NO_PRICE_BIN[1] if b == config.NO_PRICE_BIN[0] else f"Bin {b}")
+        names[str(b)] = name or (config.NO_PRICE_BIN[1] if b == config.NO_PRICE_BIN[0]
+                                 else "End bin" if b == 5 else f"Bin {b}")
     out = {"rules": rules, "fallback": _bin(data.get("fallback", 0)), "names": names,
            "wanted": clean_wanted(data.get("wanted"))}
     # One run's own unread bin (sorting in passes, passes.py): a tray no rule can name, like

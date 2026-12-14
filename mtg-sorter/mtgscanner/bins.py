@@ -108,7 +108,7 @@ def add_bins_routes(app, scanner, web_dir):
             # the bins with a tray on this sorter; a card for any other bin (bin 0 on the
             # Mk1) drops into fallback_tray, as a sort run does it with these rules.
             # Piles are on a table: every numbered pile is real.
-            "trays": [b for b in sort_rules.BINS if b] if piles else sorted(sort_rules.trays()),
+            "trays": [b for b in sort_rules.PASS_BINS if b] if piles else sorted(sort_rules.trays()),
             "fallback_tray": None if piles else SortRun.tray_for(rules, 0),
             "decks": [{"id": k, "name": d["name"], "ci": d["ci"], "cards": len(d["names"])}
                       for k, d in sort_rules.deck_info().items()],
