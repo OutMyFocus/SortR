@@ -432,6 +432,19 @@
           </div>
 
           <aside class="current panel" id="current">
+            <!-- First in the panel: nothing above it grows or shrinks, so Stop sorting never moves under a finger (Nic, 2026-12-14) -->
+            <div class="sorter" id="sorter" hidden>
+              <button class="btn primary start" id="sortBtn" title="Feed, read and sort every card in the hopper by your Bins rules">
+                <svg><use href="#i-bolt" /></svg><span id="sortBtnText">Start sorting</span>
+              </button>
+              <small id="sortInfo">Feeds every card, reads it, saves it and drops it into the bin your <a href="/bins">Bins</a> rules give it.</small>
+              <div class="sort-wait" id="sortWait" hidden>
+                <small id="sortWaitText"></small>
+                <button class="btn" data-decide="retry">Look again</button>
+                <button class="btn" data-decide="fallback">Unread bin</button>
+                <button class="btn ghost" data-decide="stop">Stop</button>
+              </div>
+            </div>
             <div class="table-head">
               <h3>On the table <span class="count" id="tableCount"></span></h3>
               <span class="sub" id="tableValue"></span>
@@ -472,18 +485,6 @@
             </div>
             <div class="card-list" id="cardList"></div>
             <div class="controls">
-              <div class="sorter" id="sorter" hidden>
-                <button class="btn primary start" id="sortBtn" title="Feed, read and sort every card in the hopper by your Bins rules">
-                  <svg><use href="#i-bolt" /></svg><span id="sortBtnText">Start sorting</span>
-                </button>
-                <small id="sortInfo">Feeds every card, reads it, saves it and drops it into the bin your <a href="/bins">Bins</a> rules give it.</small>
-                <div class="sort-wait" id="sortWait" hidden>
-                  <small id="sortWaitText"></small>
-                  <button class="btn" data-decide="retry">Look again</button>
-                  <button class="btn" data-decide="fallback">Unread bin</button>
-                  <button class="btn ghost" data-decide="stop">Stop</button>
-                </div>
-              </div>
               <button class="btn primary" id="saveBtn" disabled>
                 Save all <kbd>Space</kbd>
               </button>
