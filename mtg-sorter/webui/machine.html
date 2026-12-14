@@ -220,6 +220,10 @@
       <button class="btn" data-decide="retry">Look again</button>
       <button class="btn" data-decide="fallback">Unread bin</button>
       <button class="btn ghost" data-decide="stop">Stop</button>
+      <a class="sort-pic" id="sortWaitPic" target="_blank" rel="noopener" hidden>
+        <img alt="What the sorter's camera saw of this card">
+        <small class="sub">What the camera saw. A box is what it took for a card: red not read, orange a guess, green read, yellow tried. The thin blue line is what changed when the card came.</small>
+      </a>
     </div>
     <p class="sub" id="sortTally"></p>
     <table id="sortTable" hidden><thead><tr><th>#</th><th>Card</th><th>Price</th><th>Bin</th><th>Result</th><th>Time</th></tr></thead><tbody></tbody></table>
@@ -554,10 +558,14 @@ function showSort(d) {
   $("sortTally").textContent = (d.tally || []).map((t) => `Bin ${t.bin} (${t.label}): ${t.cards}`).join(" · ") + wanted + (d.warning ? ` — ${d.warning}` : "");
   $("sortTable").hidden = cards.length === 0;
   $("sortTable").querySelector("tbody").innerHTML = cards.slice().reverse().map((k) =>
-    `<tr><td>${k.n}</td><td>${k.name ? `${k.name} <small>${k.set || ""} ${k.number || ""}</small>` : (k.status === "none" ? "nothing came out" : "not recognized")}${k.status === "unsure" ? " <small>(unsure)</small>" : ""}</td><td>${money(k.price)}</td><td>${k.bin == null ? "-" : `${k.bin} ${k.bin_label || ""}`}</td><td>${k.status === "none" ? "no card" : (k.dropped === false ? "still on the bed" : (k.drop_tries > 1 ? "dropped (2nd try)" : "dropped"))}</td><td>${k.seconds ?? "-"} s${k.seconds_reading != null ? ` <small>(read ${k.seconds_reading} s${k.dimmed ? ", dimmed" : ""})</small>` : ""}</td></tr>`).join("");
+    `<tr><td>${k.n}</td><td>${k.name ? `${k.name} <small>${k.set || ""} ${k.number || ""}</small>` : (k.status === "none" ? "nothing came out" : "not recognized")}${k.status === "unsure" ? " <small>(unsure)</small>" : ""}${k.picture ? ` <small><a href="/api/machine/sort/picture/${k.n}" target="_blank" rel="noopener">what the camera saw</a></small>` : ""}</td><td>${money(k.price)}</td><td>${k.bin == null ? "-" : `${k.bin} ${k.bin_label || ""}`}</td><td>${k.status === "none" ? "no card" : (k.dropped === false ? "still on the bed" : (k.drop_tries > 1 ? "dropped (2nd try)" : "dropped"))}</td><td>${k.seconds ?? "-"} s${k.seconds_reading != null ? ` <small>(read ${k.seconds_reading} s${k.dimmed ? ", dimmed" : ""})</small>` : ""}</td></tr>`).join("");
   const w = d.running && d.waiting;
   $("sortWait").hidden = !w;
   if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;
+  // What the camera saw of a card it couldn't read (kept by the sorter): why is in the picture
+  const pic = $("sortWaitPic"), src = w && w.picture ? `/api/machine/sort/picture/${w.n}?s=${Math.round(w.since || 0)}` : "";
+  pic.hidden = !src;
+  if (src && pic.dataset.src !== src) { pic.dataset.src = src; pic.href = src; pic.querySelector("img").src = src; }
   // a full bin waits for you to empty it: its "look again" button means carry on
   for (const b of document.querySelectorAll('[data-decide="retry"]')) b.textContent = w && w.kind === "full" ? "Bin emptied: carry on" : "Look again";
   sortRunning = !!d.running; lockOut();

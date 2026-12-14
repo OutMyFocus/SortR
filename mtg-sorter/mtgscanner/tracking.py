@@ -95,6 +95,7 @@ class Track:
     piece: bool = False             # only a piece of the card shows right now
     printing_lead: float = 0.0      # how clearly the card's printing was told from its look-alikes
     lookalikes: tuple = ()          # ids of the printings the fingerprint couldn't tell from it
+    printing_pending: bool = False  # ...and their stock pictures hadn't arrived at the last look
 
     @property
     def center(self) -> np.ndarray:

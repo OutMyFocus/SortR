@@ -1897,6 +1897,188 @@ def test_mault_sort_run_stops_mid_feed_when_stop_is_pressed(mault_one, machine, 
     assert d["done"] == "stopped" and module.drops == [] and machine.feeding is False
 
 
+def test_mault_sort_run_lets_the_scanner_look_only_while_a_card_lies_in_the_module(mault_one, machine, monkeypatch):
+    """2026-12-14: the scanner took looks all through a run. One started on the bare module,
+    or on a card still sliding in, read nothing and was still going when the card had landed
+    (2-3 s on the Pi, of the 6 a card gets). The run now pauses the looks until the card lies
+    in the module, starts the scanner on a clean table there, and pauses again for the push."""
+    import re
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=2)
+    monkeypatch.setattr(Scanner, "pause_looks",
+                        lambda self, on=True: module.log.append("looks off" if on else "looks on"))
+    forget = Scanner.forget_tracks
+
+    def forget_noted(self):
+        module.log.append("forget")
+        forget(self)
+    monkeypatch.setattr(Scanner, "forget_tracks", forget_noted)
+    assert client.post("/api/machine/sort", json={"max_cards": 2}).status_code == 200
+    d = sort_done(client)
+    assert d["done"] == "did the 2 cards asked for", d
+    steps = " ".join(x for x in module.log if x in ("pulse", "back", "forget") or x.startswith(("looks", "drop")))
+    one_card = r"forget looks off ((pulse|back) )+forget looks on looks off drop \d "
+    assert re.fullmatch(f"({one_card}){{2}}looks on", steps), steps    # ...and on again when the run ends
+
+
+def _track(n, top, status, card=None, size=1.0):
+    w, h = 120 * size, 170 * size
+    t = Track(n, n, np.array([[40, top], [40 + w, top], [40 + w, top + h], [40, top + h]], float))
+    t.status, t.card, t.checked_time = status, card, time.monotonic()
+    t.streak_key = card.id if card else "unknown"
+    return t
+
+
+def _reading_run(db, machine):  # noqa: F811
+    from mtgscanner.sort_run import SortRun
+    scanner = Scanner(db, None, source=None)
+    scanner.frame_size = (300, 400)
+    return scanner, SortRun(None, scanner, machine)
+
+
+def test_mault_run_takes_the_card_that_was_read_before_anything_only_taken_for_one(db, machine, mault_one):  # noqa: F811
+    """A screw or a label on the module found as an "unknown" card lower in the picture was
+    the one the run waited on (the lowest won): the card read beside it ran out of time."""
+    scanner, run = _reading_run(db, machine)
+    read, label = _track(1, 40, "locked", db.get_card("id1")), _track(2, 300, "unknown", size=0.5)
+    scanner.tracks = [read, label]
+    with scanner.lock:
+        assert run._read({}, 0.0) is read
+    guess = _track(3, 40, "unsure", db.get_card("id2"))
+    scanner.tracks = [guess, label]
+    with scanner.lock:
+        assert run._read({}, 0.0) is guess
+    read.missing = 2                    # no longer in the picture: not the card lying there now
+    scanner.tracks = [read, label]
+    with scanner.lock:
+        assert run._read({}, 0.0) is label
+
+
+def test_mault_look_goes_on_past_a_guess_until_the_card_reads_or_its_time_is_up(db, machine, mault_one, monkeypatch):  # noqa: F811
+    """A card settled as a guess ("unsure") ended the look at once, most of its time unused,
+    and the whole run then waited for someone to come. A later picture often reads for sure
+    (sharper, or with the bars dimmed): the look goes on until one does, or the time is up."""
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 0.6)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 99)
+    scanner, run = _reading_run(db, machine)
+    t = _track(1, 40, "unsure", db.get_card("id2"))
+    scanner.tracks = [t]
+    start = time.monotonic()
+    assert run._look({"fed_at": 0.0}) is t and t.status == "unsure"     # a guess is all there was...
+    assert time.monotonic() - start >= 0.55                             # ...after its whole time
+
+    def reads_for_sure():
+        with scanner.lock:
+            t.status, t.card, t.streak_key = "locked", db.get_card("id1"), "id1"
+    threading.Timer(0.15, reads_for_sure).start()
+    start = time.monotonic()
+    got = run._look({"fed_at": 0.0})
+    assert got is t and got.status == "locked" and got.card.id == "id1"
+    assert time.monotonic() - start < 0.5                               # taken as soon as it read
+
+
+def test_mault_look_waits_a_moment_for_the_pictures_that_tell_the_printing(db, machine, mault_one, monkeypatch):  # noqa: F811
+    """The run saves the card the moment it is read. Read while the stock pictures of its
+    look-alike printings were still on their way, it was saved as whichever printing the
+    fingerprint liked: the look now waits up to SORT_PRINTING_WAIT for them."""
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 3.0)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 99)
+    monkeypatch.setattr(config, "SORT_PRINTING_WAIT", 0.3)
+    scanner, run = _reading_run(db, machine)
+    t = _track(1, 40, "locked", db.get_card("id1"))
+    t.printing_pending = True
+    scanner.tracks = [t]
+    start = time.monotonic()
+    assert run._look({"fed_at": 0.0}) is t
+    assert 0.25 <= time.monotonic() - start < 1.5       # they never came: saved as read, after the wait
+    monkeypatch.setattr(config, "SORT_PRINTING_WAIT", 2.0)
+    threading.Timer(0.15, lambda: setattr(t, "printing_pending", False)).start()
+    start = time.monotonic()
+    assert run._look({"fed_at": 0.0}) is t
+    assert time.monotonic() - start < 1.0               # they came: no longer than that
+
+
+def test_mault_look_keeps_a_read_that_one_later_picture_disagrees_with(db, machine, mault_one, monkeypatch):  # noqa: F811
+    """While the look waits for the printing's pictures the scanner goes on looking. One
+    picture that reads as nothing doesn't undo the read (the scanner keeps it until it is
+    sure of something else), so the run mustn't lose the card over it either."""
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 1.2)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 99)
+    monkeypatch.setattr(config, "SORT_PRINTING_WAIT", 0.4)
+    scanner, run = _reading_run(db, machine)
+    t = _track(1, 40, "locked", db.get_card("id1"))
+    t.printing_pending = True
+    scanner.tracks = [t]
+    threading.Timer(0.15, lambda: setattr(t, "streak_key", "unknown")).start()   # the next look read nothing
+    start = time.monotonic()
+    assert run._look({"fed_at": 0.0}) is t and t.status == "locked"
+    assert 0.3 <= time.monotonic() - start < 1.0        # at the end of the wait, not of the card's time
+
+    # ...but a card the scanner has given up on is no read any more
+    gone = _track(2, 40, "locked", db.get_card("id1"))
+    gone.printing_pending = True
+    scanner.tracks = [gone]
+
+    def give_up():
+        gone.status, gone.card, gone.streak_key = "unknown", None, "unknown"
+    threading.Timer(0.15, give_up).start()
+    assert run._look({"fed_at": 0.0}) is None
+
+
+def test_mault_sort_run_keeps_what_the_camera_saw_of_a_card_it_could_not_read(mault_one, machine, monkeypatch):
+    """Nic, 2026-12-14: "the cards are never recognized", and nothing was left to look at
+    afterwards. The run now keeps the camera's picture of each unread card, with what the
+    scanner took for the card drawn on it, and the page shows it beside Look again."""
+    import cv2
+    client = mault_one
+    monkeypatch.setattr(config, "MAULT_HOLD_UNREAD", True)
+    jpeg = cv2.imencode(".jpg", np.full((40, 30, 3), 90, np.uint8))[1].tobytes()
+    monkeypatch.setattr(Scanner, "unread_picture", lambda self, limit=960: jpeg)
+    FakeModule(machine, monkeypatch, cards=2)
+    assert client.get("/api/machine/sort/picture/1").status_code == 404        # no run yet
+    assert client.post("/api/machine/sort", json={"max_cards": 2}).status_code == 200
+    end = time.monotonic() + 5
+    while not (client.get("/api/machine/sort").get_json().get("waiting")) and time.monotonic() < end:
+        time.sleep(0.02)
+    d = client.get("/api/machine/sort").get_json()
+    assert d["waiting"]["n"] == 1 and d["waiting"]["picture"] is True, d
+    assert "stays in the module" in d["waiting"]["message"]         # no pins on this machine
+    res = client.get("/api/machine/sort/picture/1")
+    assert res.status_code == 200 and res.mimetype == "image/jpeg" and res.data == jpeg
+    assert res.headers["Cache-Control"] == "no-store"
+    assert client.get("/api/machine/sort/picture/2").status_code == 404        # card 2 hasn't come yet
+    client.post("/api/machine/sort/decide", json={"action": "fallback"})       # into the unread bin
+    end = time.monotonic() + 5
+    while (client.get("/api/machine/sort").get_json().get("waiting") or {}).get("n") != 2 and time.monotonic() < end:
+        time.sleep(0.02)
+    client.post("/api/machine/sort/decide", json={"action": "fallback"})
+    d = sort_done(client)
+    assert [c.get("picture") for c in d["cards"]] == [True, True]
+    assert client.get("/api/machine/sort/picture/1").data == jpeg              # still there after the run
+    assert client.post("/api/machine/sort", json={"max_cards": 1}).status_code == 200   # the next run starts afresh
+    client.post("/api/machine/sort/stop", json={})
+    sort_done(client)
+
+
+def test_a_sort_run_keeps_pictures_of_its_last_unread_cards_only(db, machine):  # noqa: F811
+    from mtgscanner import sort_run
+    scanner = Scanner(db, None, source=None)
+    scanner.unread_picture = lambda limit=960: b"\xff\xd8 a picture"
+    run = sort_run.SortRun(None, scanner, machine)
+    cards = [{"n": n} for n in range(1, sort_run.KEEP_PICTURES + 4)]
+    for card in cards:
+        run._keep_picture(card)
+        run.state["cards"].append(card)
+    assert run.picture(1) is None and run.picture(3) is None
+    assert run.picture(4) and run.picture(sort_run.KEEP_PICTURES + 3)
+    # the page links only the pictures that are still there
+    assert [c["n"] for c in run.status()["cards"] if c.get("picture")] == list(range(4, sort_run.KEEP_PICTURES + 4))
+    scanner.unread_picture = lambda limit=960: None             # no picture yet: nothing kept, nothing claimed
+    card = {"n": 99}
+    run._keep_picture(card)
+    assert "picture" not in card and run.picture(99) is None
+
+
 def test_mault_waits_for_the_card_in_its_modules_gate_before_pushing(client, logged, mault, monkeypatch):
     seen = iter([False, False, True])
     asked = []

@@ -443,6 +443,11 @@
                 <button class="btn" data-decide="retry">Look again</button>
                 <button class="btn" data-decide="fallback">Unread bin</button>
                 <button class="btn ghost" data-decide="stop">Stop</button>
+                <!-- Under the buttons, so they don't move when the picture arrives -->
+                <a class="sort-pic" id="sortWaitPic" target="_blank" rel="noopener" hidden>
+                  <img alt="What the sorter's camera saw of this card">
+                  <small>What the camera saw. A box is what it took for a card: red not read, orange a guess, green read, yellow tried. The thin blue line is what changed when the card came.</small>
+                </a>
               </div>
             </div>
             <div class="table-head">

@@ -128,3 +128,52 @@ def test_a_card_sliding_in_slowly_still_counts_as_moving(db, monkeypatch):  # no
     assert any(moved[2:])                   # but against the picture before: a move
     still = Scanner(db, None, source=None)
     assert not any(still._picture_moved(np.full((240, 320, 3), 60, np.uint8)) for _ in range(5))
+
+
+class StillCamera(Camera):
+    """A camera whose picture never changes (30 pictures a second, all the same but for
+    the sensor's noise), until `move()` puts something in it."""
+
+    def _take(self, gap):
+        rng = np.random.default_rng(1)
+        self.thing = 0
+        while not self._stop:
+            frame = np.clip(120 + rng.normal(0, 4, (240, 320, 3)), 0, 255).astype(np.uint8)
+            if self.thing:
+                frame[40:140, 60:60 + self.thing] = 230
+            with self._cond:
+                self._frame, self.taken_at, self._seq = frame, time.monotonic(), self._seq + 1
+                self._cond.notify_all()
+            time.sleep(gap)
+
+    def move(self):
+        self.thing += 12
+
+
+def test_a_still_picture_is_sent_a_few_times_a_second_not_every_time(db, monkeypatch):  # noqa: F811
+    """The server watches the sorter's camera all day. Every picture, 20 a second, was
+    turned, straightened and packed for it, also when nothing moved: most of one of the
+    Pi's four cores, while the Pi was reading cards (2026-12-14). A picture that shows the
+    same as the last one sent now goes out every LIVE_STILL_SECONDS; anything moving still
+    goes out at once."""
+    monkeypatch.setattr(config, "LIVE_STILL_SECONDS", 0.25)
+    cam = StillCamera(gap=0.01)
+    scanner = Scanner(db, None, source=cam)
+    sent = []
+    publish = scanner._publish
+    monkeypatch.setattr(scanner, "_publish", lambda frame, arrivals=-1: (sent.append(time.monotonic()), publish(frame, arrivals)))
+    try:
+        scanner.stream_viewers = 1                  # the server's stream is open
+        scanner.watch()
+        time.sleep(1.1)
+        still = len(sent)
+        assert 3 <= still <= 8                      # about 4 a second, of the camera's 100
+        sent.clear()
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            cam.move()                              # a card sliding in
+            time.sleep(0.03)
+        assert len(sent) >= 8                       # every step of it
+    finally:
+        scanner.stream_viewers = 0
+        scanner.stop()

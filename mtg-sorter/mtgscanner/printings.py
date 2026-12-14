@@ -151,6 +151,11 @@ class StockPictures:
                     have[i] = job.result()
         return have
 
+    def coming(self, card_ids) -> bool:
+        """Whether any of these printings' pictures is being fetched right now."""
+        with self._lock:
+            return any(i in self._coming for i in card_ids)
+
     def _fetch_one(self, card_id: str) -> np.ndarray | None:
         try:
             return self.get(card_id)

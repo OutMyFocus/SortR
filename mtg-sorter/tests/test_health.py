@@ -48,6 +48,24 @@ def test_the_page_and_its_json_cover_every_part(client):
     assert r["feeder"]["pins"] == [17, 27]
 
 
+def test_the_report_tells_how_the_scanner_looks_at_its_camera(db, machine):  # noqa: F811
+    """The sorter's own Scan page can't be opened from the site, so the report carries its
+    settings: a drawn slot or a crop left from an earlier setup shows here."""
+    scanner = Scanner(db, None, source=None)
+    scanner.restore({"mode": "slots", "slots": [[0.1, 0.1, 0.4, 0.6]], "rotate": 90, "crop": [0.0, 0.1, 1.0, 0.9],
+                     "min_card": 0.2, "collect": True,
+                     "card_spot": [[0.2, 0.3], [0.8, 0.3], [0.8, 0.9], [0.2, 0.9]]})
+    view = create_app(scanner, machine).test_client().get("/api/machine/health").get_json()["camera"]["view"]
+    assert view["mode"] == "slots" and view["slots"] == 1 and view["rotate"] == 90
+    assert view["crop"] == [0.0, 0.1, 1.0, 0.9] and view["min_card"] == 0.2 and view["straight"] is False
+    assert view["card_spot"][2] == [0.8, 0.9] and view["auto"] is True and view["empty_bed"] is False
+
+    plain = Scanner(db, None, source=None)
+    view = create_app(plain, machine).test_client().get("/api/machine/health").get_json()["camera"]["view"]
+    assert view["mode"] == "auto" and view["slots"] == 0 and view["rotate"] == 0
+    assert view["crop"] is None and view["card_spot"] is None and view["min_card"] is None
+
+
 def test_a_move_and_a_feeder_pulse_are_recorded(client, machine):
     client.post("/api/machine/move", json={"part": "stop", "position": "up"})
     client.post("/api/machine/feed", json={"seconds": 0.05, "speed": 0.6})

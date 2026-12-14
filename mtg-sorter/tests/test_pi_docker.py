@@ -129,6 +129,7 @@ class Wire:
     def _reply(self, res):
         class R:
             status_code = res.status_code
+            content = res.data
             def json(self): return res.get_json()
         return R()
 
@@ -177,6 +178,20 @@ def test_the_pi_being_busy_reaches_the_servers_page_as_busy(db, pi):  # noqa: F8
     assert r.status_code == 409 and "sort run" in r.get_json()["error"]
     m.run = None
     assert server.post("/api/machine/move", json={"part": "pins", "position": "down"}).status_code == 200
+
+
+def test_the_server_shows_the_picture_the_pi_kept_of_an_unread_card(db, pi, monkeypatch):  # noqa: F811
+    """The run happens on the Pi, the page is the server's: the picture of a card the Pi
+    couldn't read comes through the server, like everything else the Machine page shows."""
+    from mtgscanner.sort_run import SortRun
+    _, pi_client = pi
+    _, server = server_with(db, pi_client)
+    assert server.get("/api/machine/sort/picture/3").status_code == 404        # the Pi kept none
+    monkeypatch.setattr(SortRun, "picture", lambda self, n: b"\xff\xd8 card %d" % n)
+    res = server.get("/api/machine/sort/picture/3")
+    assert res.status_code == 200 and res.mimetype == "image/jpeg" and res.data == b"\xff\xd8 card 3"
+    monkeypatch.setattr(SortRun, "picture", lambda self, n: b"<html>not a picture</html>")
+    assert server.get("/api/machine/sort/picture/3").status_code == 404
 
 
 def test_the_server_sends_its_bins_rules_when_it_starts_a_sort(db, pi, monkeypatch):  # noqa: F811

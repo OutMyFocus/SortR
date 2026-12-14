@@ -37,7 +37,9 @@ def card_list():
     raw = CACHE / "default-cards.download"
     if not raw.exists():
         info = requests.get("https://api.scryfall.com/bulk-data/default-cards", headers=HEADERS, timeout=30).json()
-        with requests.get(info["download_uri"], headers=HEADERS, stream=True, timeout=120) as r:
+        # (Scryfall now gives the list as gzipped JSON lines under "jsonl_download_uri")
+        url = info.get("jsonl_download_uri") or info["download_uri"]
+        with requests.get(url, headers=HEADERS, stream=True, timeout=120) as r:
             r.raise_for_status()
             with open(raw, "wb") as f:
                 for chunk in r.iter_content(1 << 20):

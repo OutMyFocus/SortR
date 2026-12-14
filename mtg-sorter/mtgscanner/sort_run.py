@@ -45,7 +45,7 @@ import logging
 import threading
 import time
 
-from flask import jsonify, request
+from flask import Response, jsonify, request
 
 from . import accounts, config, health, machine_account, passes, push, sort_rules
 from .collection import set_bin
@@ -57,6 +57,7 @@ log = logging.getLogger(__name__)
 DIMMED = "dimmed"           # _dim_lights: the bars were dimmed with Lights.dim
 LANDED_FROM = 0.45          # a landed card's middle is below this share of the picture's height
 MAX_CARDS = 1000
+KEEP_PICTURES = 12          # what the camera saw is kept for this many unread cards of a run
 
 
 class DoubleFeed(RuntimeError):
@@ -78,6 +79,7 @@ class SortRun:
         self.rules = None           # the Bins page rules for this run (fixed at the start)
         self.taken = {}             # wanted cards pulled this run: {name key: copies}
         self.owned, self.seen = {}, {}   # {name key: copies} before the run, and saved in it
+        self.pictures = {}          # {card number: JPEG} what the camera saw of the cards it couldn't read
         self.state = {"running": False, "cards": [], "done": None, "speed": None, "max_cards": 0,
                       "waiting": None}
 
@@ -107,6 +109,7 @@ class SortRun:
             self.stop_asked = False
             self.decision = None
             self.rules, self.taken = rules, {}
+            self.pictures = {}
             self.save = bool(save)
             # the scanner's own Auto-save mustn't save them either while this run reads them
             self.scanner.hold_saves = not self.save
@@ -338,6 +341,8 @@ class SortRun:
                 pass
             self.scanner.hold_saves = False
             self.scanner.sorting = False
+            self.scanner.any_spot = False
+            self._pause_looks(False)
             if hasattr(self.scanner, "note_bare_bed"):
                 self.scanner.note_bare_bed(False)
             release(self.machine, "sort run")    # free before the page sees "done"
@@ -367,6 +372,11 @@ class SortRun:
         camera can't read goes to the unread bin without waiting for anyone: the run is
         meant to carry on by itself. Returns what sort_one returns for the other machines."""
         m = self.machine
+        # Nothing to read until the card lies in the module: the scanner takes no looks
+        # meanwhile. One started on the bare bed, or on a card still sliding in, read nothing
+        # and was still going when the card had landed (2-3 s on the Pi, of the 6 it gets).
+        self._pause_looks(True)
+        self.scanner.any_spot = True    # the card is looked for in the whole picture, not in the Scan page's slots
         m.recentre_mault()
         gate = m.gates().get(1)
         if gate is None:
@@ -388,7 +398,17 @@ class SortRun:
                 raise StopHere("the hopper is empty: load more cards and press Start again")
             out["result"] = "none"          # stopped mid-feed, or nothing came: no card to sort
             return out
-        bin_no = self._choose(card)
+        # The card lies in the module: the scanner starts on it with a clean table (whatever
+        # it made of the bed while the card slid in is no card), and only what it reads from
+        # now on counts.
+        with self.scanner.lock:
+            self.scanner.forget_tracks()
+        card["fed_at"] = time.monotonic()
+        self._pause_looks(False)
+        try:
+            bin_no = self._choose(card)
+        finally:
+            self._pause_looks(True)     # while it's pushed out and the next one is fed
         bins = m.bins()
         if bin_no not in bins:
             # the rules name a bin on a module that isn't built (one module: bins 1, 2 and the end bin)
@@ -411,6 +431,39 @@ class SortRun:
             health.event("sort", f"Card {card['n']} is still {where} after the push: pushing again", "warn")
         out.update({"bin": bin_no, "dropped": dropped, "drop_tries": tries})
         return out
+
+    def _keep_picture(self, card: dict):
+        """A card wasn't read: keep what the camera saw and what the scanner made of it
+        (Scanner.unread_picture), for the page. "Cards are never recognized" used to leave
+        nothing to look at afterwards (Nic, 2026-12-14); now the reason is in the picture:
+        the card half out of view, a blurred picture, glare, or an outline beside the card."""
+        take = getattr(self.scanner, "unread_picture", None)
+        try:
+            jpeg = take() if take is not None else None
+        except Exception:
+            jpeg = None
+        if not jpeg:
+            return
+        with self.lock:
+            self.pictures.pop(card["n"], None)
+            self.pictures[card["n"]] = jpeg
+            while len(self.pictures) > KEEP_PICTURES:
+                gone = next(iter(self.pictures))
+                self.pictures.pop(gone)
+                for old in self.state.get("cards") or ():
+                    if old.get("n") == gone:
+                        old["picture"] = False     # the page offers no link to a picture that's gone
+        card["picture"] = True
+
+    def picture(self, n) -> bytes | None:
+        """The picture kept for card `n` of this run (or the last one), or None."""
+        with self.lock:
+            return self.pictures.get(int(n))
+
+    def _pause_looks(self, on: bool):
+        pause = getattr(self.scanner, "pause_looks", None)
+        if pause is not None:
+            pause(on)
 
     def _module_picture(self):
         look = getattr(self.machine, "module_picture", None)
@@ -573,6 +626,7 @@ class SortRun:
         tracks = [t for t in self.scanner.tracks
                   if t.status in ("locked", "unsure", "unknown") and t.checked_time >= fed_at
                   and t.streak_key == (t.card.id if t.card else "unknown")   # latest look agrees
+                  and not t.missing                                          # ...and it is still there
                   and float(t.center[1]) / height >= low]
         if len(tracks) >= 2 and self._apart(tracks):
             # Two cards on the bed at once: the feeder let a pair through. Sorting the pair
@@ -580,18 +634,25 @@ class SortRun:
             # and let someone take them off (seen 2026-11-06).
             card.update({"status": "double", "bin": None})
             raise DoubleFeed("two cards came out together: take them off the bed and press Start again")
-        return max(tracks, key=lambda t: float(t.center[1]), default=None)
+        # The card that was read, before anything the scanner only took for a card (a screw
+        # or a label on the module found as an "unknown" card lower in the picture used to
+        # win, and the card read beside it waited out its time unread); then the lowest.
+        rank = {"locked": 2, "unsure": 1, "unknown": 0}
+        return max(tracks, key=lambda t: (rank[t.status], float(t.center[1])), default=None)
 
     def _hold_for_decision(self, card: dict, fed_at: float):
         """An unread card stays on the bed, pins up, until it is read after all (returns
         the locked track), or the page says "retry" (returns "retry"), "fallback" (None)
         or "stop" (raises StopHere)."""
         self.decision = None
+        message = ("Card not recognized: it stays in the module, nothing is pushed. Straighten it if it lies "
+                   "crooked, then Look again, or send it to the unread bin." if self._mault() else
+                   "Card not recognized: the pins stay up. Straighten or turn it, "
+                   "then Look again, or send it to the unread bin.")
         with self.lock:
             self.state["waiting"] = {"n": card["n"], "status": card.get("status"), "name": card.get("name"),
-                                     "since": time.time(),
-                                     "message": "Card not recognized: the pins stay up. Straighten or turn it, "
-                                                "then Look again, or send it to the unread bin."}
+                                     "since": time.time(), "picture": bool(card.get("picture")),
+                                     "message": message}
         waiting_since = time.monotonic()
         try:
             while True:
@@ -627,6 +688,7 @@ class SortRun:
                 shown = track.card if track is not None else None
             card.update({"status": "unsure" if shown is not None else "unknown",
                          "name": shown.name if shown is not None else None})
+            self._keep_picture(card)
             if getattr(config, "SORT_DROP_UNREAD", False) or (
                     self._mault() and not getattr(config, "MAULT_HOLD_UNREAD", True)):
                 break
@@ -661,19 +723,41 @@ class SortRun:
         track = None
         dimmed = None
         fed_at = card.get("fed_at", 0.0)
+        printing_wait = float(getattr(config, "SORT_PRINTING_WAIT", 1.5))
+        held, locked_at = None, None     # the track once it was read, and when
         try:
             while time.monotonic() < deadline and not self.stop_asked:
                 if dimmed is None and time.monotonic() - started >= foil_after:
                     dimmed = self._dim_lights()     # a second look with less glare (foils)
                     card["dimmed"] = dimmed is not None
                 with self.scanner.lock:
-                    track = self._read(card, fed_at)
-                    if track is not None and track.status in ("locked", "unsure"):
-                        break
-                    # "unknown" so far: the first looks at a card are often while it is still
-                    # sliding or blurred, so keep waiting for a match until the deadline
-                    track = None
-                time.sleep(0.1)
+                    seen = self._read(card, fed_at)
+                    if ((seen is None or seen.status != "locked") and held is not None
+                            and held.status == "locked" and not held.missing
+                            and any(t is held for t in self.scanner.tracks)):
+                        # Read a moment ago, and one picture since says less: the scanner
+                        # keeps a read until it is sure of something else, and so does the
+                        # run (a read mustn't get lost while it waits for the printing).
+                        seen = held
+                    if seen is not None and seen.status == "locked":
+                        if seen is not held:
+                            held, locked_at = seen, time.monotonic()
+                        track = seen
+                        # Read. Which printing it is may still wait for the stock pictures
+                        # of its look-alikes: a moment more for those, they set the price.
+                        if (not getattr(seen, "printing_pending", False)
+                                or time.monotonic() - locked_at >= printing_wait):
+                            break
+                    elif seen is not None and seen.status == "unsure":
+                        # A guess so far. The time isn't up: a later picture (sharper, or with
+                        # the bars dimmed) often reads for sure, and a card left as a guess
+                        # stops the whole run until someone comes. It used to end the look.
+                        track, held, locked_at = seen, None, None
+                    else:
+                        # "unknown" so far: the first looks at a card are often while it is
+                        # still blurred, so keep waiting for a match until the deadline
+                        track, held, locked_at = None, None, None
+                time.sleep(0.05)
         finally:
             # Always put the bars back, also when a double feed stops the run mid-look:
             # left at 8 % the camera crawled at 4 fps and looked frozen (2026-11-08).
@@ -801,6 +885,14 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
     @app.post("/api/machine/sort/stop")
     def sort_stop():
         return answer(machine.sort_stop if run is None else run.stop)
+
+    @app.get("/api/machine/sort/picture/<int:n>")
+    def sort_picture(n):
+        """What the camera saw of card `n` of the run, kept because it couldn't be read."""
+        jpeg = machine.sort_picture(n) if run is None else run.picture(n)
+        if not jpeg:
+            return jsonify(error="No picture was kept for that card"), 404
+        return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.post("/api/machine/sort/decide")
     def sort_decide():
