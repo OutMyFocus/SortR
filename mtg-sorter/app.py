@@ -941,7 +941,13 @@ class Scanner:
         # Read before looking at the picture: when the table is forgotten meanwhile (a sort
         # run starting its next card), this picture may still show the card before it.
         table = self._table
-        cards, numbers = self._find(frame)
+        if getattr(self.source, "sorting", False):
+            # The sorter's Pi is running a sort and reads (and saves) every card itself:
+            # this server only shows its picture. Its own reads of that picture put
+            # dozens of cards that aren't there on the page (Nic, 2026-12-14).
+            cards, numbers = [], []
+        else:
+            cards, numbers = self._find(frame)
         t1 = time.perf_counter()
         now = time.monotonic()
         with self.lock:
@@ -1162,6 +1168,7 @@ class Scanner:
             }
         )
         self._moved_since_save = False   # the next copy has to move the picture to count
+        self._motion_ref = None          # ...from now on: a hand or card from before the save doesn't count
         if track:
             track.saved = True
             if track.card is None or track.card.id != card.id:

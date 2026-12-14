@@ -1044,6 +1044,9 @@
     sortRun = d;
     const btn = $("sortBtn"), running = !!d?.running;
     btn.classList.toggle("running", running);
+    // While the machine sorts, the cards it reads show in the line under the button; the
+    // card list and Save buttons stay out of the way (nothing to press there, Nic 2026-12-14).
+    document.body.classList.toggle("sort-running", running);
     $("sortBtnText").textContent = running ? "Stop sorting" : "Start sorting";
     if (!d || d.error) { $("sortInfo").textContent = d?.error || ""; return; }
     const cards = d.cards || [], c = d.counts || {};

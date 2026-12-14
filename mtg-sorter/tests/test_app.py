@@ -1200,6 +1200,9 @@ def test_the_servers_scanner_does_not_save_what_a_pi_sort_run_saves(db, tmp_path
         scanner._last_small = None
         scanner.turn()
     assert rows() == 0
+    # Nor does it show cards of its own on the page: the Pi reads them (Nic, 2026-12-14:
+    # "a million cards that aren't there", pushing the buttons about)
+    assert scanner.state()["cards"] == []
     Source.sorting = False                  # the run ended: Auto saves the next card again
     scanner.forget_tracks()
     for _ in range(config.STABLE_FRAMES + 2):
