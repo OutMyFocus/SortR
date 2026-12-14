@@ -61,7 +61,13 @@
   };
 
   // ---------- the bins ----------
-  const trays = () => info.trays || info.bins;
+  let machineInfo = null;   // GET /api/machine: model and built bins (set below)
+  // The sorter's Pi says which trays its built modules have (one Mault module: 1, 2 and 5).
+  const trays = () => {
+    const all = info.trays || info.bins, m = machineInfo;
+    if (piles() || !m || m.model !== "mault" || !Array.isArray(m.bins) || !m.bins.length) return all;
+    return all.filter(b => m.bins.includes(b));
+  };
   // Bin 0 (the original price bins' "Unknown price") has no tray: shown only while it's used.
   const used = b => draft.fallback === b || draft.rules.some(r => r.bin === b) || (draft.wanted.on && draft.wanted.bin === b);
   const shownBins = () => info.bins.filter(b => trays().includes(b) || used(b));
@@ -393,8 +399,7 @@
   // ---------- where each bin is (the Mault sorter, seen from above) ----------
   // Nic (2026-12-14): "a visual representation of what number is the bins". The machine
   // says which model it is and which bins its built modules have (/api/machine).
-  let machineInfo = null;
-  api("/api/machine").then(js => { machineInfo = js; if (draft) renderMap(); }).catch(() => {});
+  api("/api/machine").then(js => { machineInfo = js; if (draft) render(); }).catch(() => {});
   const SIDES = { 1: [1, "left"], 2: [1, "right"], 3: [2, "left"], 4: [2, "right"], 5: [null, "end"] };
   function renderMap() {
     const box = $("binMap"), m = machineInfo;
@@ -406,7 +411,7 @@
       if (!built.includes(b)) return `<div class="spot gap"></div>`;
       const notes = [b === draft.fallback || b === unread ? "catch-all" : "", draft.wanted.on && draft.wanted.bin === b ? "wanted cards" : "",
                      used(b) || b === unread ? "" : "no rule sends cards here"].filter(Boolean);
-      return `<div class="spot bin" style="--c: var(--bin${b}, #7c4dbd)"><span class="no">Bin ${b}${b === 5 ? " (end)" : ""}</span>
+      return `<div class="spot bin" style="--c: var(--bin${b})"><span class="no">Bin ${b}${b === 5 ? " (end)" : ""}</span>
         <span class="nm">${esc(draft.names[b] || "")}</span>${notes.length ? `<span class="tag">${notes.join(" · ")}</span>` : ""}</div>`;
     };
     let cells = `<div class="spot gap"></div><div class="spot part">Hopper</div><div class="spot gap"></div>
