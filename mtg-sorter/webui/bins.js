@@ -390,8 +390,42 @@
       : piles() ? (info.custom ? "These are your saved piles." : "You're following the sorter's bins. Change anything and save to make piles of your own.")
         : info.custom ? "These are your saved rules." : "Using the original price bins from config.py.";
   }
+  // ---------- where each bin is (the Mault sorter, seen from above) ----------
+  // Nic (2026-12-14): "a visual representation of what number is the bins". The machine
+  // says which model it is and which bins its built modules have (/api/machine).
+  let machineInfo = null;
+  api("/api/machine").then(js => { machineInfo = js; if (draft) renderMap(); }).catch(() => {});
+  const SIDES = { 1: [1, "left"], 2: [1, "right"], 3: [2, "left"], 4: [2, "right"], 5: [null, "end"] };
+  function renderMap() {
+    const box = $("binMap"), m = machineInfo;
+    if (piles() || !m || m.model !== "mault" || !Array.isArray(m.bins) || !m.bins.length) { box.hidden = true; return; }
+    const built = m.bins.filter(b => SIDES[b]);
+    const modules = Math.max(1, ...built.map(b => SIDES[b][0] || 0));
+    const unread = info.fallback_tray;
+    const bin = b => {
+      if (!built.includes(b)) return `<div class="spot gap"></div>`;
+      const notes = [b === draft.fallback || b === unread ? "catch-all" : "", draft.wanted.on && draft.wanted.bin === b ? "wanted cards" : "",
+                     used(b) || b === unread ? "" : "no rule sends cards here"].filter(Boolean);
+      return `<div class="spot bin" style="--c: var(--bin${b}, #7c4dbd)"><span class="no">Bin ${b}${b === 5 ? " (end)" : ""}</span>
+        <span class="nm">${esc(draft.names[b] || "")}</span>${notes.length ? `<span class="tag">${notes.join(" · ")}</span>` : ""}</div>`;
+    };
+    let cells = `<div class="spot gap"></div><div class="spot part">Hopper</div><div class="spot gap"></div>
+      <div class="spot gap"></div><div class="spot arrow" aria-hidden="true">↓</div><div class="spot gap"></div>`;
+    for (let mod = 1; mod <= modules; mod++) {
+      const left = mod === 1 ? 1 : 3, right = mod === 1 ? 2 : 4;
+      cells += `${bin(left)}<div class="spot part">◀ Module ${mod} ▶${mod === 1 ? '<span class="sub">camera reads here</span>' : ""}</div>${bin(right)}`;
+      cells += `<div class="spot gap"></div><div class="spot arrow" aria-hidden="true">↓</div><div class="spot gap"></div>`;
+    }
+    cells += `<div class="spot gap"></div>${bin(5)}<div class="spot gap"></div>`;
+    box.innerHTML = `<div class="map-title"><h3>Where each bin is</h3>
+      <span class="sub">Seen from above, standing at the hopper and looking down the machine</span></div>
+      <div class="map">${cells}</div>
+      <div class="sub map-note">Bin 5 is straight through, past the last module. Not sure which side is which on yours? Press Bin 1 on the Machine page and watch where the card goes.</div>`;
+    box.hidden = false;
+  }
+
   function render() {
-    renderPresets(); renderBins(); renderWanted();
+    renderPresets(); renderBins(); renderMap(); renderWanted();
     // Don't rebuild the rule rows while someone is typing in them (it would lose the cursor):
     // only the counts change.
     const typing = $("rules").contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);

@@ -329,6 +329,7 @@ class RemoteLights:
 
 
 ARRIVALS = re.compile(rb"X-Card-Arrivals: *(\d+)")
+SORTING = re.compile(rb"X-Sort-Run: *1")
 
 
 class RemoteCameraSource:
@@ -353,6 +354,10 @@ class RemoteCameraSource:
         # (X-Card-Arrivals): for the picture read() handed out last. None from an older Pi.
         self.arrivals = None
         self._frame_arrivals = None
+        # True while a sort run goes on the Pi (X-Sort-Run): it saves the cards itself, so the
+        # server's scanner doesn't save them a second time.
+        self.sorting = False
+        self._frame_sorting = False
         self._count, self._since = 0, time.monotonic()
         self._resp = None
         self._thread = threading.Thread(target=self._pump, name="pi-camera", daemon=True)
@@ -397,12 +402,14 @@ class RemoteCameraSource:
                     if end < 0:
                         buf = buf[start - min(start, 256):]
                         break
-                    counts = ARRIVALS.findall(buf[max(0, start - 256):start])
+                    head = buf[max(0, start - 256):start]
+                    counts = ARRIVALS.findall(head)
+                    sorting = bool(SORTING.search(head))
                     jpeg, buf = buf[start:end + 2], buf[end + 2:]
-                    self._push(jpeg, int(counts[-1]) if counts else None)
+                    self._push(jpeg, int(counts[-1]) if counts else None, sorting)
             self.error = "The Pi's stream ended."
 
-    def _push(self, jpeg: bytes, arrivals: int | None = None):
+    def _push(self, jpeg: bytes, arrivals: int | None = None, sorting: bool = False):
         frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             return
@@ -413,6 +420,7 @@ class RemoteCameraSource:
         with self._cond:
             self._frame, self._seq = frame, self._seq + 1
             self._frame_arrivals = arrivals
+            self._frame_sorting = sorting
             self.size = (frame.shape[1], frame.shape[0])
             self.error = None
             self._cond.notify_all()
@@ -427,6 +435,7 @@ class RemoteCameraSource:
                 return None
             self._given = self._seq
             self.arrivals = self._frame_arrivals
+            self.sorting = self._frame_sorting
             return self._frame
 
     def info(self) -> dict:

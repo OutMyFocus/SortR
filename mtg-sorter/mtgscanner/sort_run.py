@@ -110,6 +110,7 @@ class SortRun:
             self.save = bool(save)
             # the scanner's own Auto-save mustn't save them either while this run reads them
             self.scanner.hold_saves = not self.save
+            self.scanner.sorting = True     # told to the server's scanner with each picture
             # copies of each card before the run, and saved during it ("copies beyond N")
             self.owned, self.seen = owned, {}
             self._model_seen = None          # which machine: asked afresh for each run
@@ -123,6 +124,7 @@ class SortRun:
             except Exception:
                 self.state["running"] = False
                 self.scanner.hold_saves = False
+                self.scanner.sorting = False
                 release(self.machine, "sort run")
                 raise
         return self.status()
@@ -203,6 +205,8 @@ class SortRun:
         the machine lets a servo go 30 s after its last move (SERVO_HOLD_LIMIT), and the page
         says the card is being held. Same angle, so nothing moves. After 10 minutes it is
         left alone, so a forgotten run can't keep a servo powered against its end stop."""
+        if self._mault():
+            return      # the card lies in module 1: nothing to hold up
         now = time.monotonic()
         if now - since > 600 or now - getattr(self, "_stop_sent", 0.0) < 10:
             return
@@ -333,6 +337,7 @@ class SortRun:
             except Exception:
                 pass
             self.scanner.hold_saves = False
+            self.scanner.sorting = False
             release(self.machine, "sort run")    # free before the page sees "done"
             with self.lock:
                 self.state["running"] = False
@@ -616,8 +621,12 @@ class SortRun:
                 shown = track.card if track is not None else None
             card.update({"status": "unsure" if shown is not None else "unknown",
                          "name": shown.name if shown is not None else None})
-            if getattr(config, "SORT_DROP_UNREAD", False) or self._mault():
+            if getattr(config, "SORT_DROP_UNREAD", False) or (
+                    self._mault() and not getattr(config, "MAULT_HOLD_UNREAD", True)):
                 break
+            # (The Mault sorter used to push an unread card into the unread bin at once: 6 in
+            # 10 cards went into the bins unsaved. Nic, 2026-12-14: "make sure the cards are
+            # registered before bumping them". It now waits in the module like on the others.)
             held = self._hold_for_decision(card, card.get("fed_at", 0.0))
             if held == "retry":
                 # a fresh look: forget what was seen, so an old "unsure" doesn't end it at once

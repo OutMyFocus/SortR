@@ -79,3 +79,20 @@
   .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); }
   .presets .preset { max-width: none; }
 }
+
+/* Where each bin is on the Mault sorter, seen from above (Nic, 2026-12-14). */
+.bin-map[hidden] { display: none; }
+.bin-map { padding: 16px 18px; }
+.bin-map .map-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; align-items: baseline; margin-bottom: 12px; }
+.bin-map .map-title h3 { margin: 0; }
+.bin-map .map { display: grid; grid-template-columns: 1fr minmax(110px, 1fr) 1fr; gap: 10px 14px; align-items: stretch; max-width: 760px; margin: 0 auto; }
+.bin-map .spot { border-radius: calc(var(--radius) * .7); padding: 10px 12px; display: grid; gap: 2px; align-content: center; text-align: center; min-height: 86px; }
+.bin-map .bin { background: var(--c); color: #fff; border: 2px solid color-mix(in oklab, var(--c) 70%, black); }
+.bin-map .bin .no { font-size: 1.7rem; font-weight: 800; line-height: 1.1; }
+.bin-map .bin .nm { font-weight: 650; overflow-wrap: anywhere; }
+.bin-map .bin .tag { font-size: .76rem; opacity: .92; }
+.bin-map .part { background: var(--panel-solid); border: 1px dashed var(--line); color: var(--muted); font-weight: 650; }
+.bin-map .arrow { display: grid; place-items: center; color: var(--muted); font-size: 1.4rem; min-height: 0; padding: 0; }
+.bin-map .gap { min-height: 0; padding: 0; }
+.bin-map .map-note { margin-top: 10px; text-align: center; }
+@media (max-width: 520px) { .bin-map .map { grid-template-columns: 1fr 88px 1fr; gap: 8px; } .bin-map .bin .no { font-size: 1.3rem; } }

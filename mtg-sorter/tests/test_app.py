@@ -1134,6 +1134,47 @@ def test_the_pi_sends_its_card_count_with_each_picture(db, tmp_path, monkeypatch
     assert b"X-Card-Arrivals: 7\r\n" in first.split(b"\xff\xd8")[0]
 
 
+def test_the_servers_scanner_does_not_save_what_a_pi_sort_run_saves(db, tmp_path, monkeypatch):  # noqa: F811
+    """Nic, 2026-12-14: during a sort run the Pi saved each card it read, the server copied it,
+    and the server's own Scanner (Auto, watching the Pi camera) saved it again. The Pi now
+    says in its stream that a run is going, and the server's Auto waits."""
+    scanner, client = table_app(db, tmp_path, monkeypatch, auto=True)
+    picture = photograph(fake_card(1))
+
+    class Source:
+        sorting = True
+
+        def read(self):
+            return picture
+
+    scanner.source = Source()
+
+    def rows():
+        path = config.COLLECTION_CSV
+        return len(list(csv.DictReader(path.open()))) if path.exists() else 0
+
+    for _ in range(config.STABLE_FRAMES + 2):
+        scanner._last_small = None
+        scanner.turn()
+    assert rows() == 0
+    Source.sorting = False                  # the run ended: Auto saves the next card again
+    scanner.forget_tracks()
+    for _ in range(config.STABLE_FRAMES + 2):
+        scanner._last_small = None
+        scanner.turn()
+    assert rows() == 1
+
+    # The Pi's side: its stream says so while its run goes
+    scanner.full_viewers = 1
+    scanner.sorting = True
+    scanner._publish(picture)
+    scanner.stopped = False
+    res = client.get("/stream.mjpg?full=1", buffered=False)
+    first = next(res.response)
+    res.close()
+    assert b"X-Sort-Run: 1\r\n" in first.split(b"\xff\xd8")[0]
+
+
 def test_the_server_reads_the_pis_card_count(monkeypatch):
     from mtgscanner import remote_machine
 
@@ -1153,7 +1194,7 @@ def test_the_server_reads_the_pis_card_count(monkeypatch):
             yield from self.parts
 
     picture = jpeg(np.full((48, 64, 3), 90, np.uint8))
-    part = b"--frame\r\nContent-Type: image/jpeg\r\nX-Card-Arrivals: 4\r\n\r\n" + picture + b"\r\n"
+    part = b"--frame\r\nContent-Type: image/jpeg\r\nX-Card-Arrivals: 4\r\nX-Sort-Run: 1\r\n\r\n" + picture + b"\r\n"
     old = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + picture + b"\r\n"
 
     class Http:
@@ -1165,10 +1206,11 @@ def test_the_server_reads_the_pis_card_count(monkeypatch):
     src = remote_machine.RemoteCameraSource("http://pi", key="", http=Http())
     seen = []
     real = src._push
-    src._push = lambda j, n=None: (seen.append(n), real(j, n))
+    src._push = lambda j, n=None, sorting=False: (seen.append((n, sorting)), real(j, n, sorting))
     src._watch()
-    assert seen == [4, None]
+    assert seen == [(4, True), (None, False)]
     assert src.read(timeout=0.1) is not None and src.arrivals is None   # the newest picture: an older Pi's
+    assert src.sorting is False
 
 
 def test_a_copy_put_down_soon_after_on_a_phone_counts_too(db, tmp_path, monkeypatch):  # noqa: F811
