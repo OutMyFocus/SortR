@@ -181,6 +181,7 @@ def test_another_card_still_replaces_the_one_before(db, monkeypatch, tmp_path):
     t.saved = True
     other = _look("other", 0.0)
     other.lookalikes = ()
+    other.card.name = "Another card"    # another printing of the same name stays the saved one
     scanner._update(t, [PHOTO_CORNERS], other, frame)
     assert t.card.id == "other" and not t.saved
 

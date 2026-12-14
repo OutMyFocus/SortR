@@ -1033,13 +1033,92 @@ def test_copies_of_one_card_fed_back_to_back_each_count(db, tmp_path, monkeypatc
     look()
     assert rows() == 1                      # the same card still lying there: saved once
     for copies in (2, 3):
-        fed["n"] += 1                       # the next copy came in where the last one lay
+        fed["n"] += 1                       # the next copy came in where the last one lay:
+        Source.read = lambda self: EMPTY    # the picture moves as one leaves and the next slides in
+        scanner.turn()
+        Source.read = lambda self: picture
         look()
         assert rows() == copies
     # Without a count (a phone or webcam) the table isn't forgotten
     scanner.card_arrivals = None
     look()
     assert rows() == 3
+
+
+def test_a_flickering_gate_does_not_save_the_card_lying_there_again(db, tmp_path, monkeypatch):  # noqa: F811
+    """Nic, 2026-12-14: one card under the Pi's camera was saved 4 or 5 times. Gate 1 counted
+    "new cards" while that card lay still, and each count forgot the table. A count now needs
+    the picture to have moved since the last save; a real next copy moves it."""
+    scanner, client = table_app(db, tmp_path, monkeypatch, auto=True)
+    picture = photograph(fake_card(1))
+    shown = {"pic": picture}
+
+    class Source:
+        def read(self):
+            return shown["pic"]
+
+    scanner.source = Source()
+    fed = {"n": 0}
+    scanner.card_arrivals = lambda: fed["n"]
+
+    def look(times=config.STABLE_FRAMES + 2):
+        for _ in range(times):
+            scanner._last_small = None
+            scanner.turn()
+
+    def rows():
+        return len(list(csv.DictReader(config.COLLECTION_CSV.open())))
+
+    look()
+    assert rows() == 1
+    for _ in range(5):                      # the gate flickers: the picture never changes
+        fed["n"] += 1
+        look()
+    assert rows() == 1
+    # The count came before the card slid in: it waits for the picture to move
+    fed["n"] += 1
+    look(2)
+    shown["pic"] = EMPTY
+    scanner.turn()
+    shown["pic"] = picture
+    look()
+    assert rows() == 2
+    # A count that waited ARRIVAL_WAIT with nothing moving is dropped
+    monkeypatch.setattr(config, "ARRIVAL_WAIT", 0.0)
+    fed["n"] += 1
+    look()
+    shown["pic"] = EMPTY                    # someone's hand later on doesn't revive it
+    scanner.turn()
+    shown["pic"] = picture
+    look()
+    assert rows() == 2
+
+
+def test_a_saved_card_read_as_another_printing_is_not_saved_again(db, tmp_path, monkeypatch):  # noqa: F811
+    """Nic, 2026-12-14: one Pest Infestation was saved as SOC, EOC, SOC, C21, SOC: each time
+    the reading flipped to a printing outside the look-alikes, it counted as a new card."""
+    from mtgscanner.recognize import Match
+    from mtgscanner.tracking import Track
+    scanner, client = table_app(db, tmp_path, monkeypatch, auto=True)
+    from mtgscanner.database import Card
+    one = Card("soc-282", "Pest Infestation", "soc", "Commander", "282", "rare", "G", 0.4, None)
+    other = Card("c21-65", "Pest Infestation", "c21", "Commander 2021", "65", "rare", "G", 1.5, None)
+    saved = []
+    monkeypatch.setattr(scanner, "_save", lambda card, foil, t=None, auto=False: (
+        saved.append(card.id), setattr(t, "saved", True)))
+    monkeypatch.setattr(scanner, "_keep_scan", lambda *a, **k: None)
+    t = Track(1, 1, np.zeros((4, 2), np.float32))
+    corners = np.array([[0, 0], [10, 0], [10, 14], [0, 14]], np.float32)
+
+    def read(card):
+        m = Match(card=card, distance=5, margin=40, confidence="sure", corners=corners)
+        for _ in range(config.STABLE_FRAMES + 1):
+            scanner._update(t, [corners], m, EMPTY)
+
+    read(one)
+    assert saved == [one.id]
+    read(other)                             # same name, another printing
+    assert saved == [one.id] and t.card.id == one.id
 
 
 def test_the_pi_sends_its_card_count_with_each_picture(db, tmp_path, monkeypatch):  # noqa: F811

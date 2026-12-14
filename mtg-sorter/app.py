@@ -242,6 +242,9 @@ class Scanner:
         self.card_arrivals = None    # () -> int, for this computer's own camera
         self._arrivals_seen = None   # the count the cards on the table belong to
         self.arrivals_full = None    # and the one that goes with jpeg_full
+        self._moved_since_save = True   # the picture changed since the last card was saved
+        self._arrival_waiting = None    # a count that came with a still picture waits till then (monotonic)
+        self._motion_small = None       # small grey copy of the last picture, for that
         self.foil = False
         self.proxy = False  # every card saved is marked a proxy (scanning a proxy deck)
         self.auto = False
@@ -685,9 +688,9 @@ class Scanner:
                     self.stopped = True
             time.sleep(0.2)
             return
-        self._new_card_check()
         if self.rotate or self.crop:
             frame = view.apply(frame, self.rotate, self.crop)
+        self._new_card_check(frame)
         self._last_view = frame
         if self._pending_straight is not None:
             with self.lock:
@@ -729,19 +732,41 @@ class Scanner:
         except Exception:
             return None
 
-    def _new_card_check(self):
+    def _new_card_check(self, frame=None):
         """A new card came in where the last one lay: forget what's on the table, so the card
         gets a fresh look and is saved again even when it's another copy of the same card.
         Before, a copy fed right after the first sat where that one had been and took over its
-        track (and its "saved" mark), so 2 or 3 copies fed back to back counted as one."""
+        track (and its "saved" mark), so 2 or 3 copies fed back to back counted as one.
+
+        A new card moves the picture (the last one leaving, this one sliding in), so a count
+        only starts the table afresh once the picture has changed since the last card was
+        saved. A gate that flickered while one card lay still under the camera counted it
+        over and over, and that one card was saved again each time (Nic, 2026-12-14)."""
         now = self._arrivals_now()
         if now is None:
             return
+        if frame is not None and self._picture_moved(frame):
+            self._moved_since_save = True
         if self._arrivals_seen is not None and now != self._arrivals_seen:
+            self._arrival_waiting = time.monotonic() + float(config.ARRIVAL_WAIT)
+        self._arrivals_seen = now
+        if self._arrival_waiting is None:
+            return
+        if self._moved_since_save:
+            self._arrival_waiting = None
             with self.lock:
                 self.forget_tracks()
                 self._last_small = None     # look at the next picture whatever it looks like
-        self._arrivals_seen = now
+        elif time.monotonic() > self._arrival_waiting:
+            self._arrival_waiting = None    # nothing moved: the gate counted the card still lying there
+
+    def _picture_moved(self, frame) -> bool:
+        """True when this picture differs clearly from the one before it (a card moving)."""
+        small = cv2.cvtColor(cv2.resize(frame[::4, ::4], (64, 48), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        last, self._motion_small = self._motion_small, small
+        if last is None:
+            return False
+        return float(np.mean(cv2.absdiff(small, last))) >= float(config.ARRIVAL_MOTION_LEVEL)
 
     def _still(self, frame) -> bool:
         """True when the picture is the same as the last one looked at and no card on the
@@ -889,6 +914,13 @@ class Scanner:
             # apart most clearly keeps its answer (a card used to flip between printings
             # from one look to the next, and Auto could save it twice).
             card = t.card
+        elif (card is not None and t.saved and t.card is not None and card.id != t.card.id
+                and card.name == t.card.name):
+            # Saved already, and now read as another printing of the same card that isn't
+            # one of its look-alikes: still the card that was saved. It used to count as a
+            # new card and was saved again each time the reading flipped between printings
+            # (Nic, 2026-12-14: one Pest Infestation saved as SOC, EOC, SOC, C21, SOC).
+            card = t.card
         elif card is not None:
             t.printing_lead = result.printing_lead
             t.lookalikes = tuple(result.lookalikes or ())
@@ -980,6 +1012,7 @@ class Scanner:
                 "_csv": path,
             }
         )
+        self._moved_since_save = False   # the next copy has to move the picture to count
         if track:
             track.saved = True
             if track.card is None or track.card.id != card.id:

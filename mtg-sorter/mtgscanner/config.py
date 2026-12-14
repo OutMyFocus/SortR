@@ -351,6 +351,13 @@ MAULT_FEEDER_CHANNEL = 15     # the feeder's 360 degree (continuous) servo
 MAULT_GATE_PINS = {"hopper": 16, 1: 20, 2: 21}
 MAULT_ARRIVAL_CLEAR = 0.3     # gate 1 clear this long, then a card in it = a new card (the scanner starts afresh)
 MAULT_ARRIVAL_POLL = 0.03     # how often gate 1 is read for that
+# A count from gate 1 only starts the table afresh once the camera has seen the picture change
+# since the last card was saved (a card leaving, a new one sliding in): a gate that flickers
+# while a card lies still under the camera made the scanner save that one card again and
+# again (Nic, 2026-12-14). The change is a mean grey difference of ARRIVAL_MOTION_LEVEL
+# between pictures, and a count waits ARRIVAL_WAIT seconds for it before it's dropped.
+ARRIVAL_MOTION_LEVEL = 4.0
+ARRIVAL_WAIT = 3.0
 MAULT_GATE_TIMEOUT = 3.0      # wait this long at most for a card to reach its module's gate
 MAULT_FEED_MAX_SECONDS = 3.0  # "Feed to the gate" turns the feeder this long at most, waiting for gate 1 to see a card
 # The card shuffler (hardware/shuffler/SHUFFLER.md), wired to the same Pi: the wheel's 28BYJ-48 through a
