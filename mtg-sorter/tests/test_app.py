@@ -646,6 +646,49 @@ def test_the_bed_box_only_stands_in_for_a_card_at_rest(db, monkeypatch):  # noqa
     assert isinstance(outline, app.BedBox)
 
 
+def test_where_cards_lie_on_the_bed_is_learned_and_tried(db, tmp_path, monkeypatch):  # noqa: F811
+    """Nic (2026-12-14): a black-bordered card on the Mault's black bed often got half an
+    outline, or one pulled to the side, and never read; given its real edges it read "sure".
+    The spot where cards were read for sure is learned and tried as one more outline, also
+    when only a piece of the card (or nothing) was found."""
+    import app
+    from mtgscanner.vision import fingerprint
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(config, "BED_STILL_SECONDS", 0.0)
+    scanner = Scanner(db, None, source=None)
+    rng = np.random.default_rng(3)
+    scanner.min_card, scanner.bed_box = 0.2, [0.05, 0.05, 0.95, 0.95]
+    scanner.empty_bed = fingerprint(rng.integers(0, 255, (200, 100, 3), dtype=np.uint8))
+    scanner.frame_size = (1000, 1000)
+    card = np.array([[200, 100], [700, 100], [700, 800], [200, 800]], np.float32)   # 500 x 700
+    scanner._learn_spot(card)
+    assert np.allclose(scanner.card_spot, card / 1000, atol=1e-3)
+    assert app.load_settings()["card_spot"][0] == [0.2, 0.1]
+    scanner._learn_spot(card + 10)                   # the next one lay a little off: it moves a little
+    assert np.allclose(scanner.card_spot[0], [0.203, 0.103], atol=1e-3)
+    scanner._learn_spot(np.array([[0, 0], [900, 0], [900, 100], [0, 100]], np.float32))   # not card-shaped
+    assert np.allclose(scanner.card_spot[0], [0.203, 0.103], atol=1e-3)
+
+    frame = rng.integers(0, 255, (1000, 1000, 3), dtype=np.uint8)
+    monkeypatch.setattr(scanner, "bed_is_empty", lambda f: False)
+    half = np.array([[200, 100], [700, 100], [700, 400], [200, 400]], np.float32)
+    monkeypatch.setattr(app, "find_cards", lambda f, **kw: [[half]])
+    (outlines,) = scanner._whole_cards(frame)         # only a piece: the spot is tried first
+    assert isinstance(outlines, app.BedBox) and np.allclose(outlines[0], scanner.card_spot * 1000)
+    whole = np.array([[300, 100], [800, 100], [800, 800], [300, 800]], np.float32)   # pulled to the side
+    monkeypatch.setattr(app, "find_cards", lambda f, **kw: [[whole]])
+    (outlines,) = scanner._whole_cards(frame)
+    assert np.allclose(outlines[0], whole) and np.allclose(outlines[1], scanner.card_spot * 1000)
+    monkeypatch.setattr(app, "find_cards", lambda f, **kw: [])
+    (outlines,) = scanner._whole_cards(frame)         # nothing found, but the bed isn't bare
+    assert isinstance(outlines, app.BedBox)
+    monkeypatch.setattr(scanner, "bed_is_empty", lambda f: True)
+    assert scanner._whole_cards(frame) == []          # the bare bed: no card
+
+    scanner.restore_view({"rotate": 90})              # another view: where cards lie is measured again
+    assert scanner.card_spot is None
+
+
 def test_a_card_the_bare_bed_reads_as_only_counts_when_sure(db):  # noqa: F811
     """Nic (2026-11-09, evening): Precise Redaction still read from the bed. The cards the
     bare bed itself comes closest to are its lookalikes; on the bed one of them only counts

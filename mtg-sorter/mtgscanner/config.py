@@ -130,6 +130,9 @@ MIN_CARD_AREA = 0.01
 # is 0.36-0.39 of the picture, its art box or half of it 0.18-0.26, the text box 0.04-0.12.
 # 0.8 of the card (about 0.30) skips every piece and keeps every whole card.
 MIN_CARD_FROM_BED = 0.8
+# Where a card lies on the machine's bed (Scanner.card_spot) moves this much toward each card
+# read for sure there, and is tried as one more outline of the card on the bed.
+CARD_SPOT_WEIGHT = 0.3
 # On the bed, a card-shaped outline down to this share of min_card is the coloured frame
 # inside a black border lost against the bed (its 3 mm leave 84% of the card), not a
 # card's art box (under 72%). It's tried as an outline of the card, grown to its size.

@@ -40,7 +40,7 @@ from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa:
 from mtgscanner.captures import CaptureLog, true_card
 from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
-from mtgscanner.vision import fill_outlines, fingerprint, warp_card
+from mtgscanner.vision import _order_corners, fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
 from mtgscanner import accounts, assets, demo, exchange, logins, machine_account, offers, pi_sync, prefs, region, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
@@ -270,6 +270,13 @@ class Scanner:
         # glare) but whose art or text box shows there is read from this box instead.
         self.bed_box = None
         self.empty_bed = None   # fingerprint of the bare bed in the bed box (remember_empty_bed)
+        # Where a card lies on the machine's bed, learned from the cards read for sure (4
+        # corners as shares of the picture). A black-bordered card on the black bed often
+        # gets half an outline, or one pulled to the side, and then doesn't read at all
+        # (Nic, 2026-12-14: given its real edges, every card he fed read "sure"). Each card
+        # lands in the same spot, so that spot is tried as one more outline of the card.
+        self.card_spot = None
+        self._spot_saved_at = 0.0
         self.empty_look = None  # the bare bed's middle, small and grey (_bed_look)
         self._seen = None       # the last picture as the scanner sees it (rotated, cropped, straightened)
         self._bed_small = None  # the bed box, small and grey, on the last picture (_bed_still)
@@ -374,6 +381,7 @@ class Scanner:
         self.auto_straight = bool(saved.get("auto_straight", config.AUTO_STRAIGHTEN))
         self.min_card = clean_min_card(saved.get("min_card"))
         self.bed_box = view.clean_box(saved["bed_box"]) if saved.get("bed_box") else None
+        self.card_spot = clean_spot(saved.get("card_spot"))
         try:
             empty = bytes.fromhex(saved["empty_bed"]) if saved.get("empty_bed") else None
         except (TypeError, ValueError):
@@ -404,6 +412,7 @@ class Scanner:
         (x0, y0), (x1, y1) = corners.min(axis=0), corners.max(axis=0)
         self.bed_box = view.clean_box([x0 / w, y0 / h, x1 / w, y1 / h])
         self.empty_bed = self.empty_look = None   # measured in the old bed box: press Bed is empty again
+        self.card_spot = None    # measured in the old picture
         self.forget_tracks()
         return value
 
@@ -424,6 +433,7 @@ class Scanner:
         self.min_card = clean_min_card(saved.get("min_card"))
         self.bed_box = view.clean_box(saved["bed_box"]) if saved.get("bed_box") and self.min_card is not None else None
         self.empty_bed = self.empty_look = None
+        self.card_spot = None    # measured in the old picture
         self._auto_straight.reset()
         self._pending_straight = None
         self._last_small = None
@@ -433,7 +443,9 @@ class Scanner:
         """Whole cards only and the bare bed, as save_settings keeps them."""
         return {"min_card": self.min_card, "bed_box": self.bed_box,
                 "empty_bed": self.empty_bed.hex() if self.empty_bed is not None else None,
-                "empty_look": self.empty_look.tobytes().hex() if self.empty_look is not None else None}
+                "empty_look": self.empty_look.tobytes().hex() if self.empty_look is not None else None,
+                "card_spot": None if self.card_spot is None
+                else [[round(float(x), 4), round(float(y), 4)] for x, y in self.card_spot]}
 
     def _bed_rect(self, frame):
         h, w = frame.shape[:2]
@@ -555,6 +567,7 @@ class Scanner:
                 # the card keeps its share of the picture, so min_card stays as it is
                 self.bed_box = view.turn_box(self.bed_box, turns)
             self.empty_bed = self.empty_look = None   # the bare bed looks turned now: measure it again
+            self.card_spot = None    # measured in the old picture
             self.rotate = rotate
         if crop is not False:
             old = self.crop
@@ -567,6 +580,7 @@ class Scanner:
                 # the card on the bed is a different share of the new picture, somewhere else
                 self.min_card = self.bed_box = None
                 self.empty_bed = self.empty_look = None
+                self.card_spot = None    # measured in the old picture
             self.crop = new
             self.slots = clean_slots([view.relative(sl, self.crop) for sl in full]) or []
             self.straight = None  # measured on the old picture: straighten again
@@ -577,6 +591,36 @@ class Scanner:
             self._pending_straight = None
             self._last_small = None
         self.forget_tracks()  # outlines and numbers belong to the old picture
+
+    def _learn_spot(self, corners):
+        """A card read for sure on the bed: move card_spot toward where it lay. Saved now
+        and then, so it's known after a restart."""
+        if not self.frame_size:
+            return
+        w, h = self.frame_size
+        try:
+            pts = _order_corners(np.asarray(corners, np.float32))
+        except Exception:
+            return
+        sides = [float(np.linalg.norm(pts[i] - pts[(i + 1) % 4])) for i in range(4)]
+        short, long_ = min(sides[0], sides[1]), max(sides[0], sides[1])
+        if short <= 0 or not 1.2 <= long_ / short <= 1.65:
+            return      # not a card's shape (88 x 63 mm is 1.4)
+        if cv2.contourArea(pts) < (self.min_card or 0) * w * h:
+            return
+        new = pts / np.array([w, h], np.float32)
+        old = self.card_spot
+        if old is not None and float(np.abs(old - new).max()) < 0.1:
+            new = old * (1 - config.CARD_SPOT_WEIGHT) + new * config.CARD_SPOT_WEIGHT
+        self.card_spot = new.astype(np.float32)
+        now = time.monotonic()
+        if old is None or now - self._spot_saved_at >= 30:
+            self._spot_saved_at = now
+            save_settings(card_spot=[[round(float(x), 4), round(float(y), 4)] for x, y in self.card_spot])
+
+    def _spot_rect(self, frame):
+        h, w = frame.shape[:2]
+        return (self.card_spot * np.array([w, h], np.float32)).astype(np.float32)
 
     def _whole_cards(self, frame):
         """find_cards for "Whole cards only": outlines smaller than min_card (a card's art
@@ -619,14 +663,18 @@ class Scanner:
         frames = [o for g in found if on_bed(g)
                   and config.BED_FRAME_SHARE * least <= cv2.contourArea(np.asarray(g[0], np.float32)) < least
                   for o in g[:1]]
+        spot = [self._spot_rect(frame)] if self.card_spot is not None else []
         if cards:
             # A whole outline on a foil is often a little off (a corner pulled in by glare),
             # and the bed box is exactly where a card lies: try it as well, best match wins.
             # On the Pi's unread cards (2026-11-09) the bed box read 3 of 6 the outline missed.
-            return [[g[0], bed, *g[1:], *frames] if on_bed(g) else g for g in cards]
-        if not any(on_bed(g) for g in found):
+            # Where cards were read for sure before (card_spot) is tried too.
+            return [[g[0], *spot, bed, *g[1:], *frames] if on_bed(g) else g for g in cards]
+        if not any(on_bed(g) for g in found) and not spot:
             return []
-        return [BedBox([*frames, bed])]
+        # Only pieces of the card were found, or nothing (a black border on the black bed),
+        # but the bed isn't bare: the card lies where cards lie.
+        return [BedBox([*spot, *frames, bed])]
 
     def _filled_or(self, cards, frame):
         """The cards found, and a card filling the whole picture (FilledFrame): looked for
@@ -1020,6 +1068,9 @@ class Scanner:
             t.printing_lead = result.printing_lead
             t.lookalikes = tuple(result.lookalikes or ())
         t.corners, t.distance, t.margin = result.corners, result.distance, result.margin
+        if (card is not None and result.confidence == "sure" and self.min_card is not None
+                and result.corners is not None and not isinstance(outlines, BedBox)):
+            self._learn_spot(result.corners)
         t.seen = np.asarray(outlines[0], np.float32)
         t.piece = card is not None and is_piece(t.seen, t.corners)
         if (self.auto_straight and card is not None and result.confidence == "sure"
@@ -2176,6 +2227,17 @@ def decode_picture(data: bytes):
         return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     except cv2.error:
         return None
+
+
+def clean_spot(value):
+    """4 [x, y] corners as shares of the picture (Scanner.card_spot), or None."""
+    try:
+        pts = np.asarray(value, np.float32).reshape(4, 2)
+    except (TypeError, ValueError):
+        return None
+    if not np.all(np.isfinite(pts)) or pts.min() < -0.05 or pts.max() > 1.05:
+        return None
+    return pts
 
 
 def clean_min_card(value) -> float | None:
