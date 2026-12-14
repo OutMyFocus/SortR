@@ -40,7 +40,7 @@ from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa:
 from mtgscanner.captures import CaptureLog, true_card
 from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
-from mtgscanner.vision import _order_corners, fill_outlines, fingerprint, warp_card
+from mtgscanner.vision import _order_corners, bare_look, changed_card, fill_outlines, fingerprint, warp_card
 from mtgscanner.exchange import load_rate
 from mtgscanner import accounts, assets, demo, exchange, logins, machine_account, offers, pi_sync, prefs, region, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
@@ -279,6 +279,8 @@ class Scanner:
         self._spot_saved_at = 0.0
         self.empty_look = None  # the bare bed's middle, small and grey (_bed_look)
         self._seen = None       # the last picture as the scanner sees it (rotated, cropped, straightened)
+        self.bare_bed = None    # the bed with no card on it, small and grey (note_bare_bed): a sort run's
+                                # picture from just before each card, for vision.changed_card
         self._bed_small = None  # the bed box, small and grey, on the last picture (_bed_still)
         self._bed_moved_at = 0.0
         self._fill_tried = 0.0  # when a card filling the whole picture was last looked for (_filled_or)
@@ -701,10 +703,48 @@ class Scanner:
                 or cv2.pointPolygonTest(rect, tuple(map(float, np.asarray(g[0], np.float32).mean(axis=0))), False) < 0]
         return [*keep, FilledFrame(fills)]
 
+    def note_bare_bed(self, on: bool = True) -> bool:
+        """The sorter says no card is under the camera right now (its gate is clear, the
+        next card not fed yet): remember this picture, so the card that comes is found by
+        what it changed (vision.changed_card). `on` False forgets it (the run is over)."""
+        frame = self._seen if on else None
+        self.bare_bed = None if frame is None else bare_look(frame)
+        return self.bare_bed is not None
+
+    def _with_changed(self, cards, frame):
+        """The cards found, with the outline of what changed since the bed was bare added
+        to the card lying there, or standing for it when nothing was found there. Nic,
+        2026-12-14: black-bordered cards on the sorter's black bed got half an outline, one
+        pulled to the side, or none, and were never read."""
+        bare = self.bare_bed
+        if bare is None:
+            return cards
+        try:
+            rect = changed_card(frame, bare)
+        except cv2.error:
+            rect = None
+        if rect is None:
+            return cards
+        inside = [g for g in cards if not isinstance(g, FilledFrame)
+                  and cv2.pointPolygonTest(rect, tuple(map(float, np.asarray(g[0], np.float32).mean(axis=0))), False) >= 0]
+        if not inside:
+            return [*cards, BedBox([rect])]
+        # One card lies there: its biggest outline is the card, the rest are pieces of it
+        main = max(inside, key=lambda g: cv2.contourArea(np.asarray(g[0], np.float32)))
+        out = []
+        for g in cards:
+            if g is main:
+                merged = [g[0], rect, *g[1:]]
+                out.append(BedBox(merged) if isinstance(g, BedBox) else merged)
+            elif not any(g is x for x in inside):
+                out.append(g)
+        return out
+
     def _find(self, frame):
         """Every card in the picture: the outlines of each, and its slot number (None in Auto mode)."""
         if self.mode != "slots" or not self.slots:
             cards = self._filled_or(find_cards(frame), frame) if self.min_card is None else self._whole_cards(frame)
+            cards = self._with_changed(cards, frame)
             return cards, [None] * len(cards)
         found = [
             (find_card_in_slot(frame, slot), n) for n, slot in enumerate(self.slots, 1)
