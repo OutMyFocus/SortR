@@ -338,6 +338,8 @@ class SortRun:
                 pass
             self.scanner.hold_saves = False
             self.scanner.sorting = False
+            if hasattr(self.scanner, "note_bare_bed"):
+                self.scanner.note_bare_bed(False)
             release(self.machine, "sort run")    # free before the page sees "done"
             with self.lock:
                 self.state["running"] = False
@@ -375,6 +377,10 @@ class SortRun:
             fed = {"result": "landed", "pulses": 0, "seconds": 0.0, "already": True}
         else:
             empty = self._module_picture()       # the empty module, to tell later that the card has gone
+            # ...and for the scanner: the card that comes is found by what it changed
+            note = getattr(self.scanner, "note_bare_bed", None)
+            if note is not None:
+                note()
             fed = m.feed_pulsed(speed=speed, should_stop=lambda: self.stop_asked)
         out = fed | {"bin": None, "dropped": None, "drop_tries": 0}
         if fed["result"] != "landed":

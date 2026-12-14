@@ -1833,9 +1833,14 @@ def test_mault_sort_run_sends_a_bin_this_build_lacks_to_one_it_has(mault_one, ma
 def test_mault_sort_run_stops_when_the_hopper_is_empty(mault_one, machine, monkeypatch):
     client = mault_one
     module = FakeModule(machine, monkeypatch, cards=2)
+    noted = []
+    monkeypatch.setattr(Scanner, "note_bare_bed", lambda self, on=True: noted.append(on))
     client.post("/api/machine/sort", json={})
     d = sort_done(client)
     assert "hopper is empty" in d["done"], d
+    # The scanner is shown the bare bed before each card (it finds the card by what changed
+    # since), and told to forget it when the run ends
+    assert noted[:2] == [True, True] and noted[-1] is False and noted.count(False) == 1
     assert len(module.drops) == 2 and machine.feeding is False and machine.run is None
 
 

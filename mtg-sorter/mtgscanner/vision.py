@@ -469,6 +469,50 @@ def grow(corners: np.ndarray, factor) -> np.ndarray:
 FILL_SCALES = (0.97, 0.87)
 
 
+CHANGED_WIDTH = 240      # the pictures are compared this many pixels wide
+
+
+def bare_look(frame_bgr: np.ndarray) -> np.ndarray:
+    """A small grey copy of a picture of the bare bed, for changed_card."""
+    h, w = frame_bgr.shape[:2]
+    small = cv2.resize(frame_bgr, (CHANGED_WIDTH, max(1, round(h * CHANGED_WIDTH / w))), interpolation=cv2.INTER_AREA)
+    return cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+
+
+def changed_card(frame_bgr: np.ndarray, bare: np.ndarray, level: float = 14.0) -> np.ndarray | None:
+    """The card that has come onto the bed since `bare` (bare_look of the same view with
+    nothing on it): the outline of what changed, when that has a card's shape. A card's
+    edge can be lost (a black border on a black bed, glare on a foil), but the card still
+    covers the bed. The 4 corners in the picture's own pixels, or None."""
+    h, w = frame_bgr.shape[:2]
+    now = bare_look(frame_bgr)
+    if now.shape != bare.shape:
+        return None
+    # The light may have changed since (the bars dim for a second look): bring the bare
+    # picture to this one's brightness by what most of the picture did (the card covers
+    # less than half of it).
+    gain = float(np.median((now.astype(np.float32) + 4.0) / (bare.astype(np.float32) + 4.0)))
+    was = np.clip(bare.astype(np.float32) * gain, 0, 255).astype(np.uint8)
+    diff = cv2.absdiff(now, was)
+    mask = (diff >= max(level, level * gain)).astype(np.uint8) * 255
+    k = max(3, CHANGED_WIDTH // 30) | 1
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k * 2 + 1, k * 2 + 1), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    blob = max(contours, key=cv2.contourArea)
+    total = mask.shape[0] * mask.shape[1]
+    (cx, cy), (rw, rh), angle = cv2.minAreaRect(blob)
+    short, long_ = min(rw, rh), max(rw, rh)
+    if short <= 0 or not 0.06 * total <= rw * rh <= 0.9 * total:
+        return None
+    if not 1.2 <= long_ / short <= 1.65 or cv2.contourArea(blob) < 0.75 * rw * rh:
+        return None     # not a card's shape (88 x 63 mm is 1.4), or not a filled rectangle
+    box = cv2.boxPoints(((cx, cy), (rw, rh), angle)).astype(np.float32)
+    return _order_corners(box * np.array([w / mask.shape[1], h / mask.shape[0]], np.float32))
+
+
 def fill_outlines(shape) -> list[np.ndarray]:
     """Card-shaped outlines for a card that fills the picture, likeliest first."""
     h, w = shape[:2]

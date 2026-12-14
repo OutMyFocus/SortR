@@ -646,6 +646,37 @@ def test_the_bed_box_only_stands_in_for_a_card_at_rest(db, monkeypatch):  # noqa
     assert isinstance(outline, app.BedBox)
 
 
+def test_a_card_is_found_by_what_it_changed_on_the_bare_bed(db, tmp_path, monkeypatch):  # noqa: F811
+    """Nic, 2026-12-14: "the cards are never recognized" on the sorter. A card's edge can be
+    lost (a black border on the black bed, glare), but the card still covers the bed: the
+    sort run shows the scanner the bare bed before each card, and the card is found by what
+    changed since, also once the light bars have dimmed for a second look."""
+    import app
+    scanner, client = table_app(db, tmp_path, monkeypatch)
+    monkeypatch.setattr(app, "find_cards", lambda f, **kw: [])      # no edge found at all
+    monkeypatch.setattr(config, "FILL_TRY_SECONDS", 1e9)
+    scanner._fill_tried = time.monotonic()
+    picture = photograph(fake_card(1))
+    scanner.process(picture)
+    assert scanner.state()["cards"] == []                           # as it was: nothing there
+    assert not scanner.note_bare_bed()                              # no picture seen yet
+    scanner._seen = EMPTY
+    assert scanner.note_bare_bed()
+    for frame in (picture, (picture * 0.5).astype(np.uint8)):
+        scanner.forget_tracks()
+        for _ in range(config.STABLE_FRAMES + 1):
+            scanner.process(frame)
+        (card,) = scanner.state()["cards"]
+        assert card["status"] == "locked" and card["card"]["name"] == "Card 1"
+    scanner.forget_tracks()
+    scanner.process(EMPTY)                                          # the bare bed: no card
+    scanner.process((EMPTY * 0.5).astype(np.uint8))
+    assert scanner.state()["cards"] == []
+    scanner.note_bare_bed(False)                                    # the run is over
+    scanner.process(picture)
+    assert scanner.state()["cards"] == []
+
+
 def test_where_cards_lie_on_the_bed_is_learned_and_tried(db, tmp_path, monkeypatch):  # noqa: F811
     """Nic (2026-12-14): a black-bordered card on the Mault's black bed often got half an
     outline, or one pulled to the side, and never read; given its real edges it read "sure".
