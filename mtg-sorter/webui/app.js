@@ -372,13 +372,12 @@
   // connection to the Pi open for nothing.
   // With this device's own camera, the page shows its video straight from the camera
   // (no round trip) and the scanner's outlines are drawn over it.
-  let camShown = null, streamRetry;
+  let camShown = null;
   // This device's camera always shows its own video, which is smooth and has no delay.
   // When its picture is turned, cropped or straightened, the page turns, crops and
   // straightens the video itself the same way (localView), so the outlines and a new crop
   // box still land where they belong. (It used to show the scanner's picture then, which
   // went to the server and back and lagged, most of all over the internet.)
-  const streamSrc = () => "/stream.mjpg?" + Date.now();
   const viewChanged = v => !!(v && (v.rotate || v.crop || v.straight));
   function showCamera(on) {
     const want = !on ? "off" : !device.on ? "stream" : "local";
@@ -387,16 +386,39 @@
     document.querySelector(".camera").classList.toggle("no-cam", !on);
     $("noCamera").hidden = on;
     $("localCam").hidden = want !== "local";
-    if (want === "stream") $("stream").src = streamSrc(); else $("stream").removeAttribute("src");
+    if (want === "stream") pullLive(); else { liveRun++; $("stream").removeAttribute("src"); }
     $("stream").hidden = want === "local";
   }
-  $("stream").onerror = () => {   // the stream dropped (the app restarted, Wi-Fi blinked): try again
-    if (camShown !== "stream") return;
-    $("camStatus").textContent = "Reconnecting to the camera…";
-    clearTimeout(streamRetry);
-    const was = camShown;
-    streamRetry = setTimeout(() => { if (camShown === was) $("stream").src = streamSrc(); }, 3000);
-  };
+  // The scanner's picture, one at a time (/api/live): the next is asked for as soon as one
+  // has shown, so there's only ever one on its way. On the home network it keeps up with the
+  // camera; through the internet it shows fewer pictures, but never old ones. (A
+  // /stream.mjpg <img> piled pictures up along a slow link and fell seconds behind.)
+  let liveRun = 0;
+  const wait = ms => new Promise(ok => setTimeout(ok, ms));
+  async function pullLive() {
+    const run = ++liveRun, img = $("stream");
+    let after = -1, shown = null, fails = 0;
+    while (run === liveRun && camShown === "stream") {
+      if (document.hidden) { await wait(500); continue; }   // nobody's looking at this tab
+      try {
+        const r = await fetch("/api/live?after=" + after, { cache: "no-store" });
+        if (run !== liveRun) break;
+        if (!r.ok) throw new Error("camera " + r.status);
+        after = Number(r.headers.get("X-Picture")) || after;
+        if (r.status === 204) { await wait(300); continue; }   // no picture yet
+        const url = URL.createObjectURL(await r.blob());
+        if (run !== liveRun) { URL.revokeObjectURL(url); break; }
+        await new Promise(ok => { img.onload = img.onerror = ok; img.src = url; });
+        if (shown) URL.revokeObjectURL(shown);
+        shown = url;
+        if (fails) { fails = 0; if ($("camStatus").textContent === "Reconnecting to the camera…") $("camStatus").textContent = ""; }
+      } catch (e) {   // the app restarted, Wi-Fi blinked: try again
+        fails++;
+        $("camStatus").textContent = "Reconnecting to the camera…";
+        await wait(Math.min(3000, 500 * fails));
+      }
+    }
+  }
   $("usePhotosBtn").onclick = () => showTab("photos");
 
   // ---------- this device's camera: the phone or computer scans with its own camera ----------

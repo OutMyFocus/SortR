@@ -190,6 +190,17 @@ class CameraSource:
             self._given = self._seq
             return self._frame
 
+    def newest(self, after: int = 0, timeout: float = 1.0):
+        """(number, picture) of the newest picture once there's one newer than number `after`,
+        without using it up: the scanner still gets it from read(). The live view (Scanner.
+        _live) shows every picture this way, so it never waits for a card to be recognized.
+        (after, None) when none comes in time."""
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._stop or (self._frame is not None and self._seq > after),
+                                       timeout) or self._stop:
+                return after, None
+            return self._seq, self._frame
+
     def fresh(self, after: float, timeout: float = 1.0):
         """The first picture taken after `after` (time.monotonic()), or None when none comes in
         time. Unlike read() it doesn't use the picture up, so the scanner still gets it: the
@@ -264,6 +275,17 @@ class BrowserSource:
                 return None
             self._given = self._seq
             return self._frame
+
+    def newest(self, after: int = 0, timeout: float = 1.0):
+        """(number, picture) of the newest picture once there's one newer than number `after`,
+        without using it up: the scanner still gets it from read(). The live view (Scanner.
+        _live) shows every picture this way, so it never waits for a card to be recognized.
+        (after, None) when none comes in time."""
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._stop or (self._frame is not None and self._seq > after),
+                                       timeout) or self._stop:
+                return after, None
+            return self._seq, self._frame
 
     def quiet_for(self) -> float:
         """Seconds since the browser last sent a picture."""

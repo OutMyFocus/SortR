@@ -106,6 +106,20 @@ SCAN_STILL_LEVEL = 2.0
 # 2026-11-08): the server re-encodes the Pi's full picture, so this is the viewer's size.
 STREAM_PREVIEW_PX = 1440
 STREAM_PREVIEW_QUALITY = 85
+# How fast the live picture moves. The pages get each camera picture as it's taken, on its
+# own thread (Scanner._live), at most LIVE_MAX_FPS a second; the Scanner page asks for one
+# at a time (/api/live), so a slow link gets fewer but never late pictures. A /stream.mjpg
+# preview sends at most STREAM_PREVIEW_FPS, and the full-size stream the server recognizes
+# cards from (the Pi's Wi-Fi to the tower) STREAM_FULL_FPS. Before 2026-12-14 the picture
+# only moved as fast as the scanner recognized cards: a few times a second on the Pi.
+LIVE_MAX_FPS = 30
+STREAM_PREVIEW_FPS = 15
+STREAM_FULL_FPS = 20
+LIVE_IDLE_SECONDS = 3.0    # the live view stops this long after the last page stopped asking
+# A card sliding in at the full frame rate changes each picture only a little: the scanner's
+# "has the picture moved" check (ARRIVAL_MOTION_LEVEL) also compares with the picture this
+# many seconds before.
+LIVE_MOTION_GAP = 0.25
 
 # The smallest card the camera looks for, as a share of the whole picture. 0.05 (5%)
 # suits a camera close to the card, like the scan station. A camera high above a
