@@ -60,6 +60,20 @@
       <dt>Storage</dt><dd>${esc(disk)}</dd><dt>Version</dt><dd>${esc(p.version || "–")}</dd>`;
   }
 
+  // The Scan page settings of the app copy that has the camera, in one line.
+  function viewText(v) {
+    const bits = [v.rotate ? `the picture is turned ${v.rotate}°` : "the picture isn't turned"];
+    if (v.crop) bits.push("cropped");
+    if (v.straight) bits.push("straightened");
+    bits.push(v.mode === "slots" && v.slots
+      ? `it looks in ${v.slots} drawn slot${v.slots === 1 ? "" : "s"} (a sort run looks everywhere)`
+      : "it looks for cards anywhere");
+    if (v.min_card != null) bits.push("whole cards only");
+    bits.push(v.card_spot ? "it knows where cards land" : "it hasn't learned where cards land yet");
+    bits.push(v.auto ? "Auto save on" : "Auto save off");
+    return `How it looks: ${bits.join(", ")}.`;
+  }
+
   function camera(r) {
     const c = r.camera || {};
     dot("camDot", c.state === "off" ? "" : c.state);
@@ -69,6 +83,7 @@
     $("camAgeStat").className = "stat " + (c.frame_age_ms == null ? "" : c.frame_age_ms > 3000 ? "bad" : "ok");
     $("camSize").textContent = Array.isArray(c.size) ? `${c.size[0]}×${c.size[1]}` : "–";
     $("camFix").textContent = c.state !== "ok" && c.fix ? c.fix : "";
+    $("camView").textContent = c.view ? viewText(c.view) : "";
   }
 
   function servos(r) {
@@ -163,7 +178,7 @@
       : run.done ? `Last sort run: ${run.cards} cards, ended: ${run.done}.` : "No sort run since the app started.";
     const mis = s.misreads || [];
     $("misreads").innerHTML = mis.length ? mis.map((m) => `<li><span class="dot ${/stuck|crowded|double/.test(m.status) ? "bad" : "warn"}"></span>
-      <span>Card ${m.n}: ${esc(m.status)}${m.name ? ` (${esc(m.name)})` : ""}</span><span class="r">${m.bin != null ? "bin " + m.bin : "not dropped"}</span></li>`).join("")
+      <span>Card ${m.n}: ${esc(m.status)}${m.name ? ` (${esc(m.name)})` : ""}${m.picture ? ` <a href="/api/machine/sort/picture/${Number(m.n)}" target="_blank" rel="noopener">what the camera saw</a>` : ""}</span><span class="r">${m.bin != null ? "bin " + m.bin : "not dropped"}</span></li>`).join("")
       : `<li><span></span><span class="empty">None in the last run.</span><span></span></li>`;
     const rec = (s.recent || []).slice(0, 8);
     $("recent").innerHTML = rec.length ? rec.map((x) => `<li><span class="t">${esc(x.time || "")}</span>

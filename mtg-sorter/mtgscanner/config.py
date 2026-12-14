@@ -120,6 +120,15 @@ LIVE_IDLE_SECONDS = 3.0    # the live view stops this long after the last page s
 # "has the picture moved" check (ARRIVAL_MOTION_LEVEL) also compares with the picture this
 # many seconds before.
 LIVE_MOTION_GAP = 0.25
+# A picture that shows the same as the last one sent goes out every LIVE_STILL_SECONDS only.
+# "The same": on a 64 x 48 grey copy, fewer than LIVE_MOVED_PIXELS points differ by
+# LIVE_MOVED_LEVEL or more (the camera's noise is under 2 there; a card's corner sliding in
+# is 20 points by 30 or more). The server reads the sorter's camera all day: sending it 20
+# identical pictures a second kept most of one of the Pi's four cores busy for nothing
+# (2026-12-14). A still picture comes 4 times a second, as before that day.
+LIVE_STILL_SECONDS = 0.25
+LIVE_MOVED_LEVEL = 12
+LIVE_MOVED_PIXELS = 15
 
 # The smallest card the camera looks for, as a share of the whole picture. 0.05 (5%)
 # suits a camera close to the card, like the scan station. A camera high above a
@@ -133,6 +142,17 @@ MIN_CARD_FROM_BED = 0.8
 # Where a card lies on the machine's bed (Scanner.card_spot) moves this much toward each card
 # read for sure there, and is tried as one more outline of the card on the bed.
 CARD_SPOT_WEIGHT = 0.3
+# A sort run shows the scanner the bare bed before each card (Scanner.note_bare_bed), and the
+# card that comes is found by what it changed (Scanner._with_changed):
+# * an outline of which less than BARE_SAME_SHARE looks different from the bare bed was there
+#   before the card came (a screw, a slot, a label on the module): no card. Only while the
+#   light is what it was, give or take (the picture's brightness BARE_GAIN_STEADY times the
+#   bare bed's): with the bars dimmed for a second look a dark card changes too little to tell.
+# * when what changed has no card's shape, the place where cards were read before
+#   (card_spot) is tried once BARE_SPOT_SHARE of it looks different.
+BARE_GAIN_STEADY = (0.7, 1.4)
+BARE_SAME_SHARE = 0.12
+BARE_SPOT_SHARE = 0.5
 # On the bed, a card-shaped outline down to this share of min_card is the coloured frame
 # inside a black border lost against the bed (its 3 mm leave 84% of the card), not a
 # card's art box (under 72%). It's tried as an outline of the card, grown to its size.
@@ -328,6 +348,19 @@ MAULT_PULLBACK_SPEED = 0.5
 MAULT_RECENTRE_PAUSE = 0.3     # between two parts
 MAULT_RECENTRE_SETTLE = 0.5    # after the last one, before the feeder turns
 MAULT_READ_SECONDS = 6.0       # the camera gets this long to read a card; then the unread bin (3 s left 6 in 10 unread, Nic 2026-12-14)
+# While a sort run waits for a card's name the scanner works for that card alone (2026-12-14):
+# * a card not read yet is looked at again in the very next picture, for SORT_EAGER_SECONDS
+#   after it landed (it used to wait RECHECK_SECONDS, 2 s, between looks: three looks in the
+#   6 s it gets);
+# * a look that reads nothing gives up after SORT_LOOK_SECONDS and takes a new picture, and
+#   each later look at the same card gets that much longer (0.6, 1.2, 1.8 s...): the first
+#   pictures of a card are often blurred or badly lit, and one look at such a picture used
+#   to take the Pi 2-3 s of the 6;
+# * a card read while the stock pictures that tell its printing from its look-alikes were
+#   still on their way waits up to SORT_PRINTING_WAIT more for them, then is saved as read.
+SORT_EAGER_SECONDS = 12.0
+SORT_LOOK_SECONDS = 0.6
+SORT_PRINTING_WAIT = 1.5
 # A card not read in that time stays in module 1, and the run waits for you on the Machine page
 # (Look again, Unread bin, Stop), so no card goes into a bin without being saved (Nic,
 # 2026-12-14). False: push it into the unread bin at once and carry on.

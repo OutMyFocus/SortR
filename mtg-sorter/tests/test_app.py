@@ -677,6 +677,237 @@ def test_a_card_is_found_by_what_it_changed_on_the_bare_bed(db, tmp_path, monkey
     assert scanner.state()["cards"] == []
 
 
+CARD_IN_PHOTO = np.float32([[220, 90], [560, 120], [530, 590], [190, 560]])   # where photograph() puts the card
+
+
+def test_what_lay_on_the_bare_bed_is_no_card_and_what_changed_is_tried_first(db, tmp_path, monkeypatch):  # noqa: F811
+    """On the sorter (2026-12-14): a label or a screw on the module found as a "card" got a
+    look at every picture that read nothing (a second or more on the Pi) and could be the
+    one the run waited on. What looks as it did on the bare bed is left out; and what
+    changed, being the card's whole shape whatever its border, is its first outline."""
+    import app
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    bare = EMPTY.copy()
+    bare[610:700, 100:300] = 60                                     # a label on the module
+    label = np.float32([[100, 610], [300, 610], [300, 700], [100, 700]])
+    scanner._seen = bare
+    assert scanner.note_bare_bed()
+    picture = photograph(fake_card(1))
+    picture[610:700, 100:300] = 60
+    half = np.float32([[220, 90], [560, 120], [545, 355], [205, 325]])   # only the card's top half got an outline
+    (card,) = scanner._with_changed([[label], [half]], picture)     # the label is no card
+    assert np.allclose(card[1], half)
+    assert cv2.contourArea(card[0]) > 1.7 * cv2.contourArea(half)   # first: what changed, the whole card
+    assert np.abs(card[0] - CARD_IN_PHOTO).max() < 25
+    (alone,) = scanner._with_changed([[label]], picture)            # no outline at all: it stands for the card
+    assert isinstance(alone, app.BedBox) and np.abs(alone[0] - CARD_IN_PHOTO).max() < 25
+    assert scanner._with_changed([[label]], bare) == []             # the bare bed: nothing there
+    # With the bars dimmed for a second look too little changes to tell what was there
+    # before: nothing is left out then.
+    dim = (picture * 0.4).astype(np.uint8)
+    assert len(scanner._with_changed([[label], [half]], dim)) == 2
+
+
+def test_where_cards_were_read_is_tried_when_what_changed_has_no_cards_shape(db, tmp_path, monkeypatch):  # noqa: F811
+    """The next card showing in the hopper's mouth changes the picture too: together with
+    the card it is no card's shape, and the card got no outline from it at all."""
+    import app
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    scanner._seen = EMPTY
+    assert scanner.note_bare_bed()
+    picture = photograph(fake_card(1))
+    picture[0:100, 60:900] = 25                                     # the next card's edge, joined to the card
+    assert scanner._with_changed([], picture) == []                 # no card's shape, and no spot known yet
+    scanner.card_spot = (CARD_IN_PHOTO / np.float32([960, 720])).astype(np.float32)
+    (spot,) = scanner._with_changed([], picture)
+    assert isinstance(spot, app.BedBox) and np.allclose(spot[0], CARD_IN_PHOTO, atol=1)
+    own = [CARD_IN_PHOTO + 4]                                       # the card has an outline of its own there
+    assert scanner._with_changed([own], picture) == [own]
+    assert scanner._with_changed([], EMPTY) == []                   # nothing changed there: not tried
+
+
+class StillCamera:
+    """A camera that shows one picture."""
+
+    def __init__(self, picture):
+        self.picture = picture
+
+    def read(self):
+        return self.picture
+
+
+def test_a_paused_scanner_keeps_the_picture_and_takes_no_looks(db, tmp_path, monkeypatch):  # noqa: F811
+    """A sort run pauses the looks while it feeds a card and pushes one out (pause_looks):
+    a look begun then read nothing and held up the card that had landed."""
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    picture = photograph(fake_card(1))
+    scanner.source = StillCamera(picture)
+    looks = []
+    process = scanner.process
+    monkeypatch.setattr(scanner, "process", lambda frame: (looks.append(1), process(frame)))
+    scanner.sorting = True
+    scanner.pause_looks()
+    for _ in range(3):
+        scanner.turn()
+        time.sleep(0.11)
+    assert looks == [] and scanner.state()["cards"] == []
+    assert scanner._seen is picture and scanner.preview()[1] is not None    # the pages still get it
+    scanner.pause_looks(False)
+    scanner.turn()
+    assert looks == [1]                                             # the very next picture gets its look
+    # A pause only counts during a run: one left behind by anything else never stops the scanner
+    scanner.sorting = False
+    scanner.pause_looks()
+    time.sleep(1.1 / config.SCAN_IDLE_FPS)      # a still picture gets its look this often
+    scanner.turn()
+    assert looks == [1, 1]
+
+
+def test_a_card_a_sort_run_waits_for_is_looked_at_in_every_picture(db, tmp_path, monkeypatch):  # noqa: F811
+    """A card not read yet waited RECHECK_SECONDS (2 s) for its next look: three looks in
+    the 6 s a sort run gives it. While a run waits for its name, the next picture counts."""
+    from mtgscanner.tracking import Track
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    now = time.monotonic()
+    t = Track(1, 1, CARD_IN_PHOTO.copy(), status="unknown")
+    t.checked_at, t.checked_time, t.streak_key = t.center, now, "unknown"
+    assert not scanner._due(t, now + 0.1)                           # as on the Scan page
+    scanner.sorting = True
+    with scanner.lock:
+        scanner.forget_tracks()                                     # the run: its card has landed
+    assert scanner._due(t, now + 0.1)
+    scanner.look_paused = True
+    assert not scanner._due(t, now + 0.1)                           # not while the run feeds or pushes
+    scanner.look_paused = False
+    read = Track(2, 2, CARD_IN_PHOTO.copy(), status="locked", card=db.get_card("id1"))
+    read.checked_at, read.checked_time, read.streak_key = read.center, now, "id1"
+    assert not scanner._due(read, now + 0.1)                        # read: nothing more to ask
+    read.printing_pending = True
+    assert scanner._due(read, now + 0.1)                            # ...but which printing still is
+    scanner._table_at = now - config.SORT_EAGER_SECONDS - 1
+    assert not scanner._due(t, now + 0.1)                           # left waiting for a person: as any card
+
+
+def test_each_look_of_a_sort_run_gets_a_little_longer(db, tmp_path, monkeypatch):  # noqa: F811
+    import app
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    given = []
+
+    def fake_identify(matcher, frame, outlines, refine=True, printing=None, deadline=None, **kw):
+        given.append(None if deadline is None else deadline - time.monotonic())
+        return app.Match(np.asarray(outlines[0], np.float32), None, 99, 0, None, [])
+    monkeypatch.setattr(app, "identify_outlines", fake_identify)
+    monkeypatch.setattr(app, "find_cards", lambda f, **kw: [[CARD_IN_PHOTO]])
+    monkeypatch.setattr(config, "FILL_TRY_SECONDS", 1e9)
+    scanner._fill_tried = time.monotonic()
+    picture = photograph(fake_card(1))
+    scanner.process(picture)
+    assert given == [None]                                          # the Scan page: no hurry
+    scanner.sorting = True
+    with scanner.lock:
+        scanner.forget_tracks()
+    for _ in range(3):
+        scanner.process(picture)
+    step = config.SORT_LOOK_SECONDS
+    assert [round(g / step) for g in given[1:]] == [1, 2, 3]
+    with scanner.lock:
+        scanner.forget_tracks()                                     # the next card starts short again
+    scanner.process(picture)
+    assert round(given[-1] / step) == 1
+
+
+def test_a_sort_run_saves_its_cards_itself_and_keeps_its_table(db, tmp_path, monkeypatch):  # noqa: F811
+    """Two things the scanner did on its own during a run, behind the run's back: Auto saved
+    the card the moment it read, before its printing was settled; and each blink of the
+    gate's sensor under a card lying still wiped the table in the middle of a look."""
+    scanner, client = table_app(db, tmp_path, monkeypatch, auto=True)
+    monkeypatch.setattr(config, "ARRIVAL_WAIT", 0.0)
+    picture = photograph(fake_card(1))
+    count = [0]
+    scanner.card_arrivals = lambda: count[0]
+    scanner.source = StillCamera(picture)
+    scanner.sorting = True
+    for _ in range(config.STABLE_FRAMES + 2):
+        scanner.turn()
+    (card,) = scanner.state()["cards"]
+    assert card["status"] == "locked" and not card["saved"] and scanner.session == []
+    track = card["track"]
+    count[0] += 1                                                   # the gate blinks
+    scanner._moved_since_save = True
+    for _ in range(3):
+        scanner.turn()
+    assert [c["track"] for c in scanner.state()["cards"]] == [track]     # still the same card on the table
+    scanner.sorting = False                                         # the run is over: Auto as before
+    scanner._last_small = None
+    with scanner.lock:
+        scanner.tracks[0].checked_time = 0.0
+    scanner.turn()
+    assert scanner.state()["cards"][0]["saved"] and len(scanner.session) == 1
+
+
+def test_the_sorters_run_finds_its_card_whatever_the_scan_pages_slots(db, tmp_path, monkeypatch):  # noqa: F811
+    """Slots are drawn for cards on a table. Left on (or drawn for another machine), the
+    sorter looked for its card only inside them: in the copy of the sorter not one card of
+    a run was read. Nobody sees the sorter's own Scan page (it sends the browser on to the
+    server), so its run looks at the whole picture."""
+    scanner, client = table_app(db, tmp_path, monkeypatch, mode="slots", slots=[[0.75, 0.02, 0.98, 0.3]])
+    assert scanner.mode == "slots" and scanner.slots
+    picture = photograph(fake_card(1))
+    for _ in range(config.STABLE_FRAMES + 1):
+        scanner.process(picture)
+    assert all(c["card"] is None for c in scanner.state()["cards"])     # the slot is beside the card
+    scanner.forget_tracks()
+    scanner.any_spot = True                                         # the run on the Mault sorter
+    for _ in range(config.STABLE_FRAMES + 1):
+        scanner.process(picture)
+    (card,) = scanner.state()["cards"]
+    assert card["status"] == "locked" and card["card"]["name"] == "Card 1"
+
+
+def test_the_picture_of_an_unread_card_shows_what_the_scanner_made_of_it(db, tmp_path, monkeypatch):  # noqa: F811
+    """What the camera saw at the last look, as a JPEG, with what the scanner made of it
+    drawn on: the cards on its table (green: read, red: not read), the outlines it tried
+    that came to nothing (yellow) and what changed since the bed was bare (blue)."""
+    import app
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    assert scanner.unread_picture() is None                         # no picture seen yet
+    scanner._seen = EMPTY
+    assert scanner.note_bare_bed()
+    monkeypatch.setattr(config, "FILL_TRY_SECONDS", 1e9)
+    scanner._fill_tried = time.monotonic()
+
+    def drawn(picture, lo, hi):
+        """How many points of the kept picture have a colour between lo and hi (BGR) that
+        the camera's picture didn't have there: the lines drawn on it."""
+        seen = cv2.imdecode(np.frombuffer(scanner.unread_picture(), np.uint8), cv2.IMREAD_COLOR)
+        assert seen.shape == picture.shape
+        lines = np.abs(seen.astype(np.int16) - picture).max(axis=2) > 50
+        return int(np.count_nonzero(cv2.inRange(seen, np.array(lo, np.uint8), np.array(hi, np.uint8))[lines]))
+
+    green, red = ((30, 150, 20), (130, 255, 110)), ((0, 0, 180), (110, 110, 255))
+    yellow, blue = ((0, 170, 200), (110, 255, 255)), ((190, 100, 0), (255, 200, 110))
+    beside = CARD_IN_PHOTO + np.float32([260, 40])                  # an outline beside the card: reads nothing
+    monkeypatch.setattr(app, "find_cards", lambda f, **kw: [[beside]])
+    picture = photograph(fake_card(1))
+    for _ in range(config.STABLE_FRAMES + 3):
+        scanner.process(picture)
+    assert sorted(c["status"] for c in scanner.state()["cards"]) == ["locked", "unknown"]
+    assert drawn(picture, *green) > 500                             # the card, read by what changed
+    assert drawn(picture, *red) > 500                               # the outline beside it, not read
+    assert drawn(picture, *blue) > 200                              # what changed: the card's shape
+    # Something card-shaped that is no card: tried, and no card kept for it
+    monkeypatch.setattr(app, "find_cards", lambda f, **kw: [])
+    blank = EMPTY.copy()
+    cv2.fillConvexPoly(blank, CARD_IN_PHOTO.astype(np.int32), (250, 250, 250))
+    scanner.forget_tracks()
+    scanner.process(blank)
+    assert scanner.state()["cards"] == []
+    assert drawn(blank, *yellow) > 500 and drawn(blank, *green) < 100      # (a few where yellow meets blue)
+    # A page gets it small: the whole picture, not a piece of it
+    small = cv2.imdecode(np.frombuffer(scanner.unread_picture(limit=480), np.uint8), cv2.IMREAD_COLOR)
+    assert small.shape[:2] == (360, 480)
+
+
 def test_where_cards_lie_on_the_bed_is_learned_and_tried(db, tmp_path, monkeypatch):  # noqa: F811
     """Nic (2026-12-14): a black-bordered card on the Mault's black bed often got half an
     outline, or one pulled to the side, and never read; given its real edges it read "sure".

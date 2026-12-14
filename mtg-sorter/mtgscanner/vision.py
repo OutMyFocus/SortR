@@ -479,12 +479,10 @@ def bare_look(frame_bgr: np.ndarray) -> np.ndarray:
     return cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
 
 
-def changed_card(frame_bgr: np.ndarray, bare: np.ndarray, level: float = 14.0) -> np.ndarray | None:
-    """The card that has come onto the bed since `bare` (bare_look of the same view with
-    nothing on it): the outline of what changed, when that has a card's shape. A card's
-    edge can be lost (a black border on a black bed, glare on a foil), but the card still
-    covers the bed. The 4 corners in the picture's own pixels, or None."""
-    h, w = frame_bgr.shape[:2]
+def changed_mask(frame_bgr: np.ndarray, bare: np.ndarray, level: float = 14.0) -> tuple[np.ndarray, float] | None:
+    """Where the picture differs from `bare` (bare_look of the same view with nothing on
+    the bed): (mask at bare's size, 255 where it changed; how many times brighter the
+    picture is now). None when the two aren't the same view."""
     now = bare_look(frame_bgr)
     if now.shape != bare.shape:
         return None
@@ -498,6 +496,13 @@ def changed_card(frame_bgr: np.ndarray, bare: np.ndarray, level: float = 14.0) -
     k = max(3, CHANGED_WIDTH // 30) | 1
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k * 2 + 1, k * 2 + 1), np.uint8))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    return mask, gain
+
+
+def card_in_mask(mask: np.ndarray, shape) -> np.ndarray | None:
+    """The card in a changed_mask: the outline of its biggest patch, when that has a
+    card's shape. The 4 corners in the pixels of a picture of `shape`, or None."""
+    h, w = shape[:2]
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
         return None
@@ -511,6 +516,26 @@ def changed_card(frame_bgr: np.ndarray, bare: np.ndarray, level: float = 14.0) -
         return None     # not a card's shape (88 x 63 mm is 1.4), or not a filled rectangle
     box = cv2.boxPoints(((cx, cy), (rw, rh), angle)).astype(np.float32)
     return _order_corners(box * np.array([w / mask.shape[1], h / mask.shape[0]], np.float32))
+
+
+def changed_share(mask: np.ndarray, corners: np.ndarray, shape) -> float:
+    """How much of an outline (4 corners in the pixels of a picture of `shape`) lies on
+    the changed part of a changed_mask, 0 to 1."""
+    h, w = shape[:2]
+    quad = np.asarray(corners, np.float32) * np.array([mask.shape[1] / w, mask.shape[0] / h], np.float32)
+    inside = np.zeros(mask.shape, np.uint8)
+    cv2.fillConvexPoly(inside, np.round(quad).astype(np.int32), 255)
+    area = cv2.countNonZero(inside)
+    return cv2.countNonZero(cv2.bitwise_and(mask, inside)) / area if area else 0.0
+
+
+def changed_card(frame_bgr: np.ndarray, bare: np.ndarray, level: float = 14.0) -> np.ndarray | None:
+    """The card that has come onto the bed since `bare` (bare_look of the same view with
+    nothing on it): the outline of what changed, when that has a card's shape. A card's
+    edge can be lost (a black border on a black bed, glare on a foil), but the card still
+    covers the bed. The 4 corners in the picture's own pixels, or None."""
+    changed = changed_mask(frame_bgr, bare, level)
+    return None if changed is None else card_in_mask(changed[0], frame_bgr.shape)
 
 
 def fill_outlines(shape) -> list[np.ndarray]:

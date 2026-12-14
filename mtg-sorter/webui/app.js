@@ -1062,6 +1062,10 @@
     const w = running && d.waiting;
     $("sortWait").hidden = !w;
     if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;
+    // What the camera saw of a card it couldn't read (kept by the sorter): why is in the picture
+    const pic = $("sortWaitPic"), src = w && w.picture ? `/api/machine/sort/picture/${w.n}?s=${Math.round(w.since || 0)}` : "";
+    pic.hidden = !src;
+    if (src && pic.dataset.src !== src) { pic.dataset.src = src; pic.href = src; pic.querySelector("img").src = src; }
     // a full bin waits for you to empty it: its "look again" button means carry on
     for (const b of document.querySelectorAll('[data-decide="retry"]')) b.textContent = w && w.kind === "full" ? "Bin emptied: carry on" : "Look again";
     if (running && !sortT) sortT = setInterval(pollSortRun, 2000);

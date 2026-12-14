@@ -178,6 +178,22 @@ def pi_part() -> tuple[dict, list]:
     return out, problems
 
 
+def view_part(scanner) -> dict:
+    """How this copy of the app looks at its camera: the Scan page settings. On the sorter
+    nobody sees them any more (its pages open the server's site), and one left over from an
+    earlier setup is the first thing to check when the cards aren't read."""
+    def box(value):
+        return None if value is None else [round(float(v), 4) for v in value]
+    spot = getattr(scanner, "card_spot", None)
+    return {"mode": getattr(scanner, "mode", "auto"), "slots": len(getattr(scanner, "slots", None) or []),
+            "rotate": int(getattr(scanner, "rotate", 0) or 0), "crop": box(getattr(scanner, "crop", None)),
+            "straight": getattr(scanner, "straight", None) is not None,
+            "min_card": getattr(scanner, "min_card", None), "bed_box": box(getattr(scanner, "bed_box", None)),
+            "card_spot": None if spot is None else [[round(float(x), 4), round(float(y), 4)] for x, y in spot],
+            "empty_bed": getattr(scanner, "empty_bed", None) is not None,
+            "auto": bool(getattr(scanner, "collect", False)), "learn": bool(getattr(scanner, "learn", False))}
+
+
 def camera_part(scanner) -> tuple[dict, list]:
     from . import system
     check = _safe(lambda: system.camera_check(scanner)) or {"state": "off", "summary": "Unknown"}
@@ -188,7 +204,8 @@ def camera_part(scanner) -> tuple[dict, list]:
            "name": getattr(src, "name", None), "size": (info or {}).get("size") or getattr(scanner, "frame_size", None),
            "fps": None if perf.get("fps") is None else round(perf["fps"], 1),
            "frame_age_ms": None if perf.get("frame_age_ms") is None else round(perf["frame_age_ms"]),
-           "started": bool(getattr(scanner, "started", False))}
+           "started": bool(getattr(scanner, "started", False)),
+           "view": _safe(lambda: view_part(scanner))}
     problems = [_problem("camera", check["state"], f"Camera: {check['summary']}", check.get("fix"))] \
         if check["state"] in ("warn", "bad") else []
     return out, problems
@@ -291,7 +308,7 @@ def scans_part(scanner, run) -> tuple[dict, list]:
     run_state = _safe(run.status) if run is not None else None
     cards = list((run_state or {}).get("cards") or [])
     misreads = [{"n": c.get("n"), "status": c.get("status"), "name": c.get("name"), "bin": c.get("bin"),
-                 "seconds": c.get("seconds")}
+                 "seconds": c.get("seconds"), "picture": bool(c.get("picture"))}
                 for c in cards if c.get("status") in ("unsure", "unknown", "none", "stuck", "double", "over", "crowded")]
     captures = dict(getattr(getattr(scanner, "captures", None), "counts", {}) or {})
     out = {"saved_this_session": len(session), "recent": saved, "captures": captures,

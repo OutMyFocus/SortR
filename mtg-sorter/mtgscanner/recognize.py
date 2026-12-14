@@ -1,5 +1,6 @@
 """Recognize the card in a camera frame or photo. Used by both scan.py and app.py."""
 
+import time
 from dataclasses import dataclass, field
 
 import cv2
@@ -28,6 +29,7 @@ class Match:
     lookalikes: tuple[str, ...] = ()    # ids of the printings the fingerprint can't tell apart (this card among them)
     printing_lead: float = 0.0          # how clearly their details chose this one (0: the fingerprint chose)
     verified: float = 0.0               # how alike its art is to the stock picture's, when that made it sure (verify)
+    printing_pending: bool = False      # look-alikes not told apart yet: their stock pictures are still on their way
 
 
 def confidence_of(distance: int, margin: int) -> str | None:
@@ -326,35 +328,41 @@ def search_edges(matcher: Matcher, frame, corners: np.ndarray) -> tuple[np.ndarr
 
 
 def identify_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refine: bool = True,
-                      wait: float = printings.LIVE_WAIT, printing: bool | None = None) -> Match:
+                      wait: float = printings.LIVE_WAIT, printing: bool | None = None,
+                      deadline: float | None = None) -> Match:
     """Recognize one card from its outlines.
 
     With refine, an outline that reads as a card but not surely is nudged onto the card's
     real edge (see refine_outline). With printing (same as refine unless given), a card
     with look-alike printings is told from them by the details that differ (see
-    printings.py; `wait` is how long that may wait for stock pictures it hasn't got yet)."""
+    printings.py; `wait` is how long that may wait for stock pictures it hasn't got yet).
+    Past `deadline` (time.monotonic()) no further outline is tried: the best so far gets
+    its second looks and is the answer. A sort run sets one, so a picture that reads as
+    nothing (the card still moving, glare) doesn't keep the camera from the next one."""
     if printing is None:
         printing = refine
     best: tuple[np.ndarray, Hit | None] = (outlines[0], None)
     # The outlines are compared plainly first; the slower second looks (more contrast,
     # glare painted over) are only for the one that came closest. Running them on every
     # outline cost a card the scanner doesn't know about 1.3 s of work per look.
+    late = False
     for found in _distinct(outlines):
         for factor in config.OUTLINE_FACTORS:
             corners = grow(found, factor)
             hit = _rank_both_ways(matcher, warp_card(frame, corners))
             if best[1] is None or hit.distance < best[1].distance:
                 best = (corners, hit)
-            if hit.distance <= GOOD_ENOUGH:
+            late = deadline is not None and time.monotonic() >= deadline
+            if hit.distance <= GOOD_ENOUGH or late:
                 break
-        if best[1].distance <= GOOD_ENOUGH:
+        if best[1].distance <= GOOD_ENOUGH or late:
             break
     corners, hit = best
     if hit.distance > config.SURE_DISTANCE:
         again = _rank(matcher, warp_card(frame, corners), hit)
         if again.distance < hit.distance:
             hit = again
-        if hit.distance > config.MAX_MATCH_DISTANCE and not np.allclose(corners, outlines[0], atol=0.5):
+        if hit.distance > config.MAX_MATCH_DISTANCE and not late and not np.allclose(corners, outlines[0], atol=0.5):
             # Still nothing: the card's main outline, glare repair and all, in case the
             # glare is what put the others ahead of it.
             main = _rank(matcher, warp_card(frame, outlines[0]))
@@ -492,6 +500,10 @@ def _choose_printing(matcher: Matcher, frame, match: Match, wait: float):
         print(f"Printing check skipped after an error: {e!r}")
         return
     if chosen is None:
+        # Nothing to go on yet when their pictures are still being fetched: the next look
+        # has them (a sort run waits a moment for that before it saves the card).
+        coming = getattr(matcher.pictures, "coming", None)
+        match.printing_pending = bool(coming and coming(match.lookalikes))
         return
     card_id, match.printing_lead = chosen
     if card_id != match.card.id:

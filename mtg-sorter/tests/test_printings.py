@@ -129,6 +129,51 @@ def test_the_live_camera_does_not_wait_for_slow_pictures(db, tmp_path):
     assert m.card.id == "reprint" and m.printing_lead > 0
 
 
+def test_a_look_says_when_the_printings_pictures_are_still_on_their_way(db, tmp_path):
+    """A sort run saves the card it reads at once. When the stock pictures that tell its
+    printing from the look-alikes hadn't arrived yet, the look says so, and the run waits a
+    moment for them (sort_run._look): the printing is what the price is."""
+    db.pictures = stock_pictures(tmp_path, delay=0.3)
+    photo = photograph(printing(1))
+    m = identify_outlines(db, photo, [PHOTO_CORNERS], wait=0.02)
+    assert m.card.name == "Twin" and m.printing_pending and m.printing_lead == 0
+    deadline = time.time() + 5
+    while db.pictures.coming(["first", "reprint"]) and time.time() < deadline:
+        time.sleep(0.02)
+    m = identify_outlines(db, photo, [PHOTO_CORNERS], wait=0.02)
+    assert m.card.id == "reprint" and not m.printing_pending
+    # Pictures that can't be had (no internet on the Pi) are nothing to wait for
+    db.pictures = StockPictures(tmp_path / "none", lambda card_id: None)
+    db.pictures.get_all(["first", "reprint"])
+    m = identify_outlines(db, photo, [PHOTO_CORNERS], wait=0.02)
+    assert m.card.name == "Twin" and not m.printing_pending
+
+
+def test_past_its_deadline_a_look_tries_no_further_outline(db, monkeypatch):
+    """A picture that reads as nothing (the card still blurred, glare) took every outline
+    at every size: 2-3 s on the sorter's Pi, of the 6 s a card gets. A sort run gives each
+    look a deadline; past it the best so far is the answer and the next picture gets its
+    turn. A card that reads at the first try is read as before."""
+    tried = []
+    real = recognize._rank_both_ways
+
+    def counted(matcher, crop):
+        tried.append(1)
+        return real(matcher, crop)
+    monkeypatch.setattr(recognize, "_rank_both_ways", counted)
+    nothing = np.random.default_rng(3).integers(0, 255, (720, 960, 3), dtype=np.uint8)
+    outlines = [PHOTO_CORNERS, PHOTO_CORNERS + 60, PHOTO_CORNERS - 50]
+    assert identify_outlines(db, nothing, outlines, refine=False).card is None
+    every = len(tried)
+    assert every >= len(outlines) * len(recognize.config.OUTLINE_FACTORS)     # each outline at each size
+    tried.clear()
+    assert identify_outlines(db, nothing, outlines, refine=False, deadline=time.monotonic() - 1).card is None
+    assert len(tried) <= 4 and len(tried) < every / 3       # one outline, and its second looks
+    tried.clear()
+    m = identify_outlines(db, photograph(STOCK["other"]), [PHOTO_CORNERS], refine=False, deadline=time.monotonic() - 1)
+    assert m.card.id == "other" and m.confidence == "sure" and len(tried) == 1
+
+
 def test_a_picture_that_failed_is_not_asked_for_again_right_away(tmp_path):
     asked = []
 

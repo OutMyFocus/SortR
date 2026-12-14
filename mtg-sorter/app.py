@@ -40,7 +40,8 @@ from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa:
 from mtgscanner.captures import CaptureLog, true_card
 from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
-from mtgscanner.vision import _order_corners, bare_look, changed_card, fill_outlines, fingerprint, warp_card
+from mtgscanner.vision import (_order_corners, bare_look, card_in_mask, changed_mask, changed_share, fill_outlines,
+                               fingerprint, warp_card)
 from mtgscanner.exchange import load_rate
 from mtgscanner import accounts, assets, demo, exchange, logins, machine_account, offers, pi_sync, prefs, region, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
@@ -212,6 +213,13 @@ class FilledFrame(BedBox):
     counts as a card; anything less is dropped, as for the bed box."""
 
 
+def _moved(small, last) -> bool:
+    """Whether two small grey copies of the camera's picture show something else: a patch
+    of it changed clearly (a card, a flap, a hand), or its light did."""
+    diff = cv2.absdiff(small, last)
+    return int(np.count_nonzero(diff >= config.LIVE_MOVED_LEVEL)) >= config.LIVE_MOVED_PIXELS or float(diff.mean()) >= 2.0
+
+
 def _smooth(old: float | None, new: float, weight: float = 0.2) -> float:
     """A running average that follows changes gently (for the speed readout)."""
     return new if old is None else old + weight * (new - old)
@@ -280,7 +288,21 @@ class Scanner:
         self.empty_look = None  # the bare bed's middle, small and grey (_bed_look)
         self._seen = None       # the last picture as the scanner sees it (rotated, cropped, straightened)
         self.bare_bed = None    # the bed with no card on it, small and grey (note_bare_bed): a sort run's
-                                # picture from just before each card, for vision.changed_card
+                                # picture from just before each card, for vision.changed_mask
+        # A sort run on this computer (sort_run.py) sets `sorting` while it goes, and pauses
+        # the looks at the pictures (pause_looks) whenever it isn't reading a card.
+        self.sorting = False
+        self.look_paused = False
+        # The Mault sorter's run: its card is looked for anywhere in the picture, whatever
+        # the Scan page's mode. Slots drawn for a table (or for another machine) aren't where
+        # its card lies, and nobody sees the sorter's own Scan page to notice (its pages send
+        # the browser on to the server): in the copy of the sorter here, not one card of a
+        # run was read with a slot in the wrong place (2026-12-14).
+        self.any_spot = False
+        self._paused_seen = 0.0     # when a picture was last kept while paused
+        self._table_at = 0.0        # when the tracks were last forgotten (time.monotonic)
+        self._table_looks = 0       # the looks taken at cards since then
+        self._found = None          # (picture, the outlines found in it) at the last look, for unread_picture
         self._bed_small = None  # the bed box, small and grey, on the last picture (_bed_still)
         self._bed_moved_at = 0.0
         self._fill_tried = 0.0  # when a card filling the whole picture was last looked for (_filled_or)
@@ -703,46 +725,150 @@ class Scanner:
                 or cv2.pointPolygonTest(rect, tuple(map(float, np.asarray(g[0], np.float32).mean(axis=0))), False) < 0]
         return [*keep, FilledFrame(fills)]
 
+    def pause_looks(self, on: bool = True):
+        """A sort run isn't reading a card right now (it is putting the module back, feeding
+        a card or dropping one): take no looks at the pictures until it says so again. A look
+        that reads nothing takes the Pi a second or more, and one started on the bare bed or
+        on a card still sliding in was still going when the card had landed: the card waited
+        for it, and often ran out of time unread (2026-12-14). The pictures still reach the
+        pages meanwhile."""
+        self.look_paused = bool(on)
+        if not on:
+            self._last_small = None     # look at the very next picture, whatever it looks like
+
+    def _fresh_seen(self, timeout: float = 0.5):
+        """A picture taken from now on, as the scanner sees it (turned, cropped and
+        straightened), without taking it away from the scanner. The last picture the scanner
+        saw when the camera can't hand one out that way."""
+        fresh = getattr(self.source, "fresh", None)
+        if callable(fresh):
+            try:
+                frame = fresh(time.monotonic(), timeout)
+            except Exception:
+                frame = None
+            if frame is not None:
+                if self.rotate or self.crop:
+                    frame = view.apply(frame, self.rotate, self.crop)
+                straight = self.straight
+                return view.straighten(frame, straight) if straight else frame
+        return self._seen
+
     def note_bare_bed(self, on: bool = True) -> bool:
         """The sorter says no card is under the camera right now (its gate is clear, the
-        next card not fed yet): remember this picture, so the card that comes is found by
-        what it changed (vision.changed_card). `on` False forgets it (the run is over)."""
-        frame = self._seen if on else None
+        next card not fed yet): remember a picture taken now, so the card that comes is
+        found by what it changed (_with_changed). `on` False forgets it (the run is over)."""
+        frame = self._fresh_seen() if on else None
         self.bare_bed = None if frame is None else bare_look(frame)
         return self.bare_bed is not None
 
     def _with_changed(self, cards, frame):
-        """The cards found, with the outline of what changed since the bed was bare added
-        to the card lying there, or standing for it when nothing was found there. Nic,
-        2026-12-14: black-bordered cards on the sorter's black bed got half an outline, one
-        pulled to the side, or none, and were never read."""
+        """The cards found, set against what changed since the bed was bare (a sort run's
+        picture from just before the card was fed, note_bare_bed):
+
+        * What looks the same as on the bare bed is no card (a screw, a slot, a label on the
+          module), and no card fills the whole picture there: those are left out. Each cost
+          a look that reads nothing, a second or more on the Pi, and could hide the card.
+        * The outline of what changed, when that has a card's shape, is the card's first
+          outline, or stands for the card when nothing was found there. Nic, 2026-12-14:
+          black-bordered cards on the sorter's black bed got half an outline, one pulled to
+          the side, or none, and were never read.
+        * Something changed, but in no card's shape (the next card showing in the hopper's
+          mouth as well, say): where cards were read before (card_spot) is tried."""
         bare = self.bare_bed
         if bare is None:
             return cards
         try:
-            rect = changed_card(frame, bare)
+            changed = changed_mask(frame, bare)
         except cv2.error:
-            rect = None
-        if rect is None:
+            changed = None
+        if changed is None:
             return cards
-        inside = [g for g in cards if not isinstance(g, FilledFrame)
-                  and cv2.pointPolygonTest(rect, tuple(map(float, np.asarray(g[0], np.float32).mean(axis=0))), False) >= 0]
+        mask, gain = changed
+
+        def center_in(rect, group) -> bool:
+            center = tuple(map(float, np.asarray(group[0], np.float32).mean(axis=0)))
+            return cv2.pointPolygonTest(rect, center, False) >= 0
+
+        # With the bars dimmed for a second look, a dark card changes the picture too little
+        # to tell: nothing is left out for looking the same then.
+        steady = config.BARE_GAIN_STEADY[0] <= gain <= config.BARE_GAIN_STEADY[1]
+        kept = [g for g in cards if not isinstance(g, FilledFrame)
+                and not (steady and changed_share(mask, g[0], frame.shape) < config.BARE_SAME_SHARE)]
+        rect = card_in_mask(mask, frame.shape)
+        if rect is None:
+            spot = self._spot_rect(frame) if self.card_spot is not None else None
+            if (spot is not None and changed_share(mask, spot, frame.shape) >= config.BARE_SPOT_SHARE
+                    and not any(center_in(spot, g) for g in kept)):
+                return [*kept, BedBox([spot])]
+            return kept
+        inside = [g for g in kept if center_in(rect, g)]
         if not inside:
-            return [*cards, BedBox([rect])]
-        # One card lies there: its biggest outline is the card, the rest are pieces of it
+            return [*kept, BedBox([rect])]
+        # One card lies there: its biggest outline is the card, the rest are pieces of it.
+        # What changed comes first: it is the card's whole shape, whatever its border.
         main = max(inside, key=lambda g: cv2.contourArea(np.asarray(g[0], np.float32)))
         out = []
-        for g in cards:
+        for g in kept:
             if g is main:
-                merged = [g[0], rect, *g[1:]]
+                merged = [rect, *g]
                 out.append(BedBox(merged) if isinstance(g, BedBox) else merged)
             elif not any(g is x for x in inside):
                 out.append(g)
         return out
 
+    def unread_picture(self, limit: int = 960) -> bytes | None:
+        """What the camera showed at the scanner's last look, and what the scanner made of
+        it, as a JPEG: the cards it has on its table (green: read, orange: a guess, red:
+        not read), each with its name; every outline it tried that came to nothing (yellow);
+        and what changed since the bed was bare (blue). A sort run keeps one for every card
+        it couldn't read, so the page shows why without anyone logging in to the sorter.
+        None before the first picture."""
+        frame, groups = self._found or (self._seen, [])
+        if frame is None:
+            return None
+        out = frame.copy()
+        h, w = out.shape[:2]
+        thick = max(2, round(max(h, w) / 320))
+
+        def draw(corners, colour, width):
+            cv2.polylines(out, [np.round(np.asarray(corners, np.float32)).astype(np.int32)], True, colour, width, cv2.LINE_AA)
+
+        bare = self.bare_bed
+        if bare is not None:
+            try:
+                changed = changed_mask(frame, bare)
+            except cv2.error:
+                changed = None
+            if changed is not None:
+                mask = cv2.resize(changed[0], (w, h), interpolation=cv2.INTER_NEAREST)
+                contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                cv2.drawContours(out, contours, -1, (255, 150, 30), max(2, thick // 2 + 1), cv2.LINE_AA)
+        for group in groups or []:
+            for i, outline in enumerate(group[:4]):
+                draw(outline, (0, 215, 255), thick if i == 0 else max(1, thick // 2))
+        with self.lock:
+            tracks = [(np.array(t.corners, np.float32), t.status, t.card.name if t.card else None, t.distance)
+                      for t in self.tracks if not t.missing]
+        colours = {"locked": (80, 200, 60), "unsure": (0, 140, 255)}
+        scale = max(0.6, max(h, w) / 1100)
+        for corners, status, name, distance in tracks:
+            colour = colours.get(status, (50, 50, 230))
+            draw(corners, colour, thick + 1)
+            label = (name or "not read") + ("" if status == "locked" else " ?" if name else "")
+            if distance is not None:
+                label += f" ({distance})"
+            x, y = int(corners[:, 0].min()), int(max(corners[:, 1].min() - 12, 30 * scale))
+            cv2.putText(out, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), thick + 3, cv2.LINE_AA)
+            cv2.putText(out, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, colour, max(1, thick - 1), cv2.LINE_AA)
+        if max(h, w) > limit:
+            ratio = limit / max(h, w)
+            out = cv2.resize(out, (round(w * ratio), round(h * ratio)), interpolation=cv2.INTER_AREA)
+        ok, jpeg = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return jpeg.tobytes() if ok else None
+
     def _find(self, frame):
         """Every card in the picture: the outlines of each, and its slot number (None in Auto mode)."""
-        if self.mode != "slots" or not self.slots:
+        if self.mode != "slots" or not self.slots or self.any_spot or self.bare_bed is not None:
             cards = self._filled_or(find_cards(frame), frame) if self.min_card is None else self._whole_cards(frame)
             cards = self._with_changed(cards, frame)
             return cards, [None] * len(cards)
@@ -815,6 +941,19 @@ class Scanner:
             self.tap.put(frame)
             self._publish(frame)
             return
+        if self.look_paused and self.sorting:
+            # A sort run is between cards (pause_looks): the picture is kept for the pages a
+            # few times a second, and nothing is looked for in it. (Only during a run: a
+            # pause left behind by anything else must never stop the scanner.)
+            now = time.monotonic()
+            if now - self._paused_seen >= 0.1:
+                self._paused_seen = now
+                if self.straight:
+                    frame = view.straighten(frame, self.straight)
+                self._seen = frame
+                if not self.live_on():
+                    self._publish(frame)
+            return
         # Checked before straightening, which warps the whole picture (~16 ms on the Pi):
         # most pictures are the same as the last one and are skipped.
         if self._still(frame) and time.monotonic() - self._last_look < 1 / max(0.5, config.SCAN_IDLE_FPS):
@@ -857,6 +996,12 @@ class Scanner:
         if self._arrivals_seen is not None and now != self._arrivals_seen:
             self._arrival_waiting = time.monotonic() + float(config.ARRIVAL_WAIT)
         self._arrivals_seen = now
+        if self.sorting:
+            # A sort run starts the table afresh itself, the moment its card has landed
+            # (sort_run._mault_card). The count doing it as well wiped the table in the
+            # middle of a look whenever the gate's sensor blinked under a card lying still.
+            self._arrival_waiting = None
+            return
         if self._arrival_waiting is None:
             return
         if self._moved_since_save:
@@ -893,7 +1038,18 @@ class Scanner:
             return False
         now = time.monotonic()
         with self.lock:
-            return not any(t.needs_check(now) for t in self.tracks)
+            return not any(self._due(t, now) for t in self.tracks)
+
+    def _due(self, t: Track, now: float) -> bool:
+        """Whether a card on the table gets a look at this picture. While a sort run waits
+        for a card's name every picture counts: a card not read yet (or one whose printing's
+        stock pictures were still on their way) is looked at again at once, not in a couple
+        of seconds. Only for a while after the card landed (config.SORT_EAGER_SECONDS): a
+        card left waiting for a person is looked at as often as any other."""
+        if t.needs_check(now):
+            return True
+        return (self.sorting and not self.look_paused and (t.status != "locked" or t.printing_pending)
+                and now - self._table_at <= config.SORT_EAGER_SECONDS)
 
     def _publish(self, frame, arrivals=-1):
         """Keep the picture for the pages (and for a full-size stream when one is open).
@@ -945,10 +1101,10 @@ class Scanner:
         """Publish each new camera picture (turned, cropped and straightened like the
         scanner's) as soon as the camera takes it, at most LIVE_MAX_FPS a second, while
         anyone watches. The scanner still reads every picture itself and takes its time."""
-        source, seq, sent = None, 0, 0.0
+        source, seq, sent, shown = None, 0, 0.0, None
         while not self.stopped and self._watched():
             if self.source is not source:
-                source, seq = self.source, 0
+                source, seq, shown = self.source, 0, None
             newest = getattr(source, "newest", None)
             if not callable(newest) or (self.tap is not None and self.tap.watching):
                 time.sleep(0.05)    # a feed being watched: turn() shows each picture itself
@@ -963,6 +1119,17 @@ class Scanner:
                     time.sleep(0.02)
                     continue
                 seq = got
+                # A picture that shows the same as the last one sent goes out a few times a
+                # second (LIVE_STILL_SECONDS), not 20 times: turning, straightening and
+                # packing every picture for the server kept most of one of the Pi's four
+                # cores busy day and night, while it was reading cards too (2026-12-14).
+                small = cv2.cvtColor(cv2.resize(frame[::4, ::4], (64, 48), interpolation=cv2.INTER_AREA),
+                                     cv2.COLOR_BGR2GRAY)
+                view_now = (self.rotate, self.crop, self.straight)
+                if (shown is not None and shown[1] == view_now
+                        and time.monotonic() - sent < config.LIVE_STILL_SECONDS and not _moved(small, shown[0])):
+                    continue
+                shown = (small, view_now)
                 arrivals = self._arrivals_now()   # the count that goes with this picture
                 if self.rotate or self.crop:
                     frame = view.apply(frame, self.rotate, self.crop)
@@ -988,6 +1155,7 @@ class Scanner:
             cards, numbers = [], []
         else:
             cards, numbers = self._find(frame)
+        self._found = (frame, cards)
         t1 = time.perf_counter()
         now = time.monotonic()
         with self.lock:
@@ -995,7 +1163,7 @@ class Scanner:
             # A card held only by the bed box is looked at again soon: with no edge of its
             # own, the camera can't tell by its outline that it's been taken away.
             bed_recheck = float(getattr(config, "BED_BOX_RECHECK_SECONDS", 0.5))
-            todo = [(t, outlines, t.needs_check(now) or (
+            todo = [(t, outlines, self._due(t, now) or (
                         isinstance(outlines, BedBox) and now - t.checked_time >= bed_recheck))
                     for t, outlines in matched]
         # Recognizing is the slow part, so it happens without holding the lock, and
@@ -1012,11 +1180,19 @@ class Scanner:
         # the look-alike printing check: measured on 500 bed pictures (2026-11-27) it picked
         # the right printing 72% -> 85% of the time, and the printing is what the price is.
         careful = self.min_card is None
+        # A sort run is waiting for this card: a picture that reads as nothing mustn't keep
+        # the camera from the next one for long (identify_outlines' deadline). Each look at
+        # the card gets longer than the one before, so a card that only reads on a late try
+        # is still read.
+        deadline = None
+        if self.sorting and jobs:
+            self._table_looks += 1
+            deadline = time.monotonic() + float(config.SORT_LOOK_SECONDS) * self._table_looks
         found = (
             list(
                 self._pool.map(
                     lambda o: identify_outlines(self.matcher, frame, whole.get(id(o), o), refine=careful,
-                                                printing=True), jobs
+                                                printing=True, deadline=deadline), jobs
                 )
             )
             if jobs
@@ -1113,8 +1289,12 @@ class Scanner:
         elif card is not None:
             t.printing_lead = result.printing_lead
             t.lookalikes = tuple(result.lookalikes or ())
+        # Its look-alike printings not told apart yet, their stock pictures still coming
+        t.printing_pending = bool(card is not None and getattr(result, "printing_pending", False)
+                                  and not t.printing_lead)
         t.corners, t.distance, t.margin = result.corners, result.distance, result.margin
-        if (card is not None and result.confidence == "sure" and self.min_card is not None
+        if (card is not None and result.confidence == "sure"
+                and (self.min_card is not None or self.bare_bed is not None)   # the machine's bed
                 and result.corners is not None and not isinstance(outlines, BedBox)):
             self._learn_spot(result.corners)
         t.seen = np.asarray(outlines[0], np.float32)
@@ -1166,9 +1346,10 @@ class Scanner:
         else:
             t.status, t.confidence = "locked", t.streak_conf
         if (self.auto and t.status == "locked" and not t.saved and not getattr(self, "hold_saves", False)
-                and not getattr(self.source, "sorting", False)):
-            # (A sort run on the sorter's Pi saves the cards it reads, and the server copies
-            # them: the server's own Auto saved them a second time, Nic 2026-12-14.)
+                and not self.sorting and not getattr(self.source, "sorting", False)):
+            # (A sort run saves the cards it reads itself, once it has their printing; and
+            # the server copies what the sorter's Pi saved: the server's own Auto saved them
+            # a second time, Nic 2026-12-14.)
             self._save(shown, self.foil, t, auto=True)
 
     def collection(self):
@@ -1272,6 +1453,8 @@ class Scanner:
             self.finish_capture(t)
         self.tracks = []
         self._table += 1
+        self._table_at = time.monotonic()
+        self._table_looks = 0
 
     def track(self, track_id) -> Track | None:
         return next((t for t in self.tracks if t.id == track_id), None)

@@ -208,6 +208,16 @@ class RemoteMachine:
     def sort_decide(self, action) -> dict:
         return self._call("/api/machine/sort/decide", {"action": action})
 
+    def sort_picture(self, n) -> bytes | None:
+        """What the Pi's camera saw of card `n` of its run (kept for cards it couldn't read)."""
+        headers = {KEY_HEADER: self.key} if self.key else {}
+        try:
+            r = self.http.get(f"{self.url}/api/machine/sort/picture/{int(n)}", headers=headers, timeout=TIMEOUT)
+        except requests.RequestException:
+            return None
+        data = getattr(r, "content", None)
+        return data if r.status_code == 200 and data and data[:2] == b"\xff\xd8" else None
+
     def feed_zone(self) -> list:
         return self._call("/api/machine/feed_zone")["zone"]
 
