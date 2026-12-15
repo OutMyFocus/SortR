@@ -642,6 +642,18 @@ class Scanner:
             self._spot_saved_at = now
             save_settings(card_spot=[[round(float(x), 4), round(float(y), 4)] for x, y in self.card_spot])
 
+    @staticmethod
+    def _near_spot(spot, shape, mask_shape, grow: float = 1.2):
+        """255 in and around card_spot (grown `grow` times about its middle), 0 elsewhere, at
+        a changed_mask's size."""
+        h, w = shape[:2]
+        quad = np.asarray(spot, np.float32)
+        middle = quad.mean(axis=0)
+        quad = (middle + (quad - middle) * grow) * np.array([mask_shape[1] / w, mask_shape[0] / h], np.float32)
+        zone = np.zeros(mask_shape[:2], np.uint8)
+        cv2.fillConvexPoly(zone, np.round(quad).astype(np.int32), 255)
+        return zone
+
     def _spot_rect(self, frame):
         h, w = frame.shape[:2]
         return (self.card_spot * np.array([w, h], np.float32)).astype(np.float32)
@@ -784,26 +796,45 @@ class Scanner:
         if changed is None:
             return cards
         mask, gain = changed
+        spot = self._spot_rect(frame) if self.card_spot is not None else None
+        if spot is not None:
+            # Only what changed around where cards lie counts: with the bars dimmed for a
+            # second look, the bars themselves and the module's sides changed too, and the
+            # "card" found in that was the whole picture (Duty-Bound Dead, 2026-12-15).
+            mask = cv2.bitwise_and(mask, self._near_spot(spot, frame.shape, mask.shape))
 
         def center_in(rect, group) -> bool:
             center = tuple(map(float, np.asarray(group[0], np.float32).mean(axis=0)))
             return cv2.pointPolygonTest(rect, center, False) >= 0
 
         # With the bars dimmed for a second look, a dark card changes the picture too little
-        # to tell: nothing is left out for looking the same then.
+        # to tell: nothing is left out for looking the same then, and where cards were read
+        # before (card_spot) is the card's first outline.
         steady = config.BARE_GAIN_STEADY[0] <= gain <= config.BARE_GAIN_STEADY[1]
-        kept = [g for g in cards if not isinstance(g, FilledFrame)
-                and not (steady and changed_share(mask, g[0], frame.shape) < config.BARE_SAME_SHARE)]
+        outlines = [g for g in cards if not isinstance(g, FilledFrame)]
+        same = [g for g in outlines if steady and changed_share(mask, g[0], frame.shape) < config.BARE_SAME_SHARE]
+        kept = [g for g in outlines if not any(g is x for x in same)]
+        if spot is not None and not steady:
+            return [BedBox([spot]), *kept]
+        # An outline that looks as on the bare bed is tried last, not left out, while
+        # something lies where cards lie: in dim light a dark card on the black bed changes
+        # the picture little, and its own outline was left out with the screws (2026-12-15).
+        there = spot is not None and changed_share(mask, spot, frame.shape) >= config.BARE_THERE_SHARE
+        last = same if there else []
         rect = card_in_mask(mask, frame.shape)
+        if (rect is not None and spot is not None
+                and cv2.contourArea(rect) > config.BARE_RECT_MAX * cv2.contourArea(spot)):
+            rect = None     # much bigger than a card where cards lie: the card and something else
         if rect is None:
-            spot = self._spot_rect(frame) if self.card_spot is not None else None
             if (spot is not None and changed_share(mask, spot, frame.shape) >= config.BARE_SPOT_SHARE
                     and not any(center_in(spot, g) for g in kept)):
-                return [*kept, BedBox([spot])]
-            return kept
+                return [*kept, BedBox([spot]), *last]
+            if there and not any(center_in(spot, g) for g in kept):
+                return [*kept, *last, BedBox([spot])]
+            return [*kept, *last]
         inside = [g for g in kept if center_in(rect, g)]
         if not inside:
-            return [*kept, BedBox([rect])]
+            return [*kept, BedBox([rect]), *last]
         # One card lies there: its biggest outline is the card, the rest are pieces of it.
         # What changed comes first: it is the card's whole shape, whatever its border.
         main = max(inside, key=lambda g: cv2.contourArea(np.asarray(g[0], np.float32)))
@@ -814,7 +845,7 @@ class Scanner:
                 out.append(BedBox(merged) if isinstance(g, BedBox) else merged)
             elif not any(g is x for x in inside):
                 out.append(g)
-        return out
+        return [*out, *last]
 
     def unread_picture(self, limit: int = 960) -> bytes | None:
         """What the camera showed at the scanner's last look, and what the scanner made of

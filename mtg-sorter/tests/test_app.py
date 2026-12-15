@@ -726,6 +726,52 @@ def test_where_cards_were_read_is_tried_when_what_changed_has_no_cards_shape(db,
     assert scanner._with_changed([], EMPTY) == []                   # nothing changed there: not tried
 
 
+def test_with_the_bars_dimmed_where_cards_lie_is_the_first_outline(db, tmp_path, monkeypatch):  # noqa: F811
+    """The second look with the bars dimmed changed the whole picture, the bars and the
+    module's sides too: the "card" found in that was the whole picture, and a plain card
+    lying in full view wasn't read (Duty-Bound Dead, 2026-12-15)."""
+    import app
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    scanner._seen = EMPTY
+    assert scanner.note_bare_bed()
+    scanner.card_spot = (CARD_IN_PHOTO / np.float32([960, 720])).astype(np.float32)
+    dim = (photograph(fake_card(1)) * 0.4).astype(np.uint8)
+    junk = [np.float32([[0, 0], [959, 0], [959, 719], [0, 719]])]
+    first, *rest = scanner._with_changed([junk], dim)
+    assert isinstance(first, app.BedBox) and np.allclose(first[0], CARD_IN_PHOTO, atol=1)
+    assert rest == [junk]
+
+
+def test_a_dark_cards_own_outline_is_tried_last_not_left_out(db, tmp_path, monkeypatch):  # noqa: F811
+    """In dim light a dark card on the black bed changed the picture little, and its own
+    outline was left out as "looks like the bare bed" with the screws (2026-12-15). While
+    something lies where cards lie it is tried last; on the bare bed it is still left out."""
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    scanner._seen = EMPTY
+    assert scanner.note_bare_bed()
+    scanner.card_spot = (CARD_IN_PHOTO / np.float32([960, 720])).astype(np.float32)
+    picture = photograph(fake_card(1))
+    same_spot = [np.float32([[700, 600], [760, 600], [760, 680], [700, 680]])]   # looks as on the bare bed
+    found = scanner._with_changed([same_spot], picture)
+    assert found[-1] is same_spot and len(found) >= 2
+    assert scanner._with_changed([same_spot], EMPTY) == []
+
+
+def test_what_changes_far_from_where_cards_lie_is_not_the_card(db, tmp_path, monkeypatch):  # noqa: F811
+    """The light bars and the module's sides change with the light: only what changed
+    around where cards lie (card_spot) can be the card."""
+    import app
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    scanner._seen = EMPTY
+    assert scanner.note_bare_bed()
+    scanner.card_spot = (CARD_IN_PHOTO / np.float32([960, 720])).astype(np.float32)
+    picture = photograph(fake_card(1))
+    picture[:, 0:90] = 250                                          # a bar lit up at the side
+    picture[:, 870:] = 250                                          # and the other side
+    (card,) = scanner._with_changed([], picture)
+    assert isinstance(card, app.BedBox) and np.abs(card[0] - CARD_IN_PHOTO).max() < 25
+
+
 class StillCamera:
     """A camera that shows one picture."""
 
