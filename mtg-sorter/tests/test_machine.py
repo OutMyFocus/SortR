@@ -2029,6 +2029,7 @@ def test_mault_sort_run_lets_the_scanner_look_only_while_a_card_lies_in_the_modu
     module = FakeModule(machine, monkeypatch, cards=2)
     monkeypatch.setattr(Scanner, "pause_looks",
                         lambda self, on=True: module.log.append("looks off" if on else "looks on"))
+    monkeypatch.setattr(config, "SORT_READ_NAMES", False)     # (reading an unread card's name pauses the looks too)
     forget = Scanner.forget_tracks
 
     def forget_noted(self):

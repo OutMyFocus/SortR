@@ -814,6 +814,35 @@ class Scanner:
         frame = self._fresh_seen()
         return card_details.details(self.matcher, frame, corners, card)
 
+    def read_by_name(self, since: float = 0.0):
+        """A sort run's card that its art didn't read: read its name off the picture
+        (card_name.py) and make it a read card. The track of it, or None. Takes seconds:
+        not to be called with the lock held."""
+        from mtgscanner import card_name
+        frame = self._fresh_seen()
+        if frame is None:
+            return None
+        with self.lock:
+            seen = [t for t in self.tracks if not t.missing and t.checked_time >= since and t.corners is not None]
+            quads = [np.array(t.corners, np.float32) for t in seen]
+            if self.card_spot is not None:
+                quads.append(self._spot_rect(frame))
+        found = card_name.read(self.matcher, frame, quads, float(getattr(config, "NAME_READ_SECONDS", 6.0)))
+        if found is None:
+            return None
+        now = time.monotonic()
+        with self.lock:
+            track = next((t for t, q in zip(seen, quads) if q is found.corners or np.array_equal(q, found.corners)), None)
+            if track is None or not any(t is track for t in self.tracks):
+                track = Track(next(self._ids), free_number(self.tracks), found.corners)
+                self.tracks.append(track)
+            track.card, track.status, track.saved = found.card, "locked", False
+            track.distance, track.margin, track.confidence = found.distance, 0, "likely"
+            track.candidates, track.lookalikes, track.printing_pending = [], (), False
+            track.streak_key, track.streak, track.streak_conf = found.card.id, 1, "likely"
+            track.checked_at, track.checked_time, track.missing = track.center, now, 0
+        return track
+
     def note_bare_bed(self, on: bool = True) -> bool:
         """The sorter says no card is under the camera right now (its gate is clear, the
         next card not fed yet): remember a picture taken now, so the card that comes is
