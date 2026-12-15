@@ -37,6 +37,8 @@ BANDS = ((0.07, 0.065, 0.80, 0.135), (0.07, 0.05, 0.80, 0.12), (0.07, 0.08, 0.80
 MIN_LETTERS = 5          # shorter names are too easily a misread of something else
 NEAR = 0.88              # how much of the name must be read right
 SHORT_NAME = 8           # names with fewer letters than this: every letter
+PLAIN_LEAD = 8           # a regular printing this close to the closest promo is taken instead
+LINE_SECONDS = 3.0       # for the small print of a card read by its name: it settles the printing
 EXACT = 0.97
 
 
@@ -127,9 +129,10 @@ def _ocr(black) -> str:
     return out.stdout.decode("utf-8", "replace").strip()
 
 
-def read_name(matcher, frame, corners, until: float) -> tuple[str | None, float, str]:
-    """(card name, how alike, text) read off the card with these corners, either way up."""
-    best = (None, 0.0, "")
+def read_name(matcher, frame, corners, until: float) -> tuple[str | None, float, str, bool]:
+    """(card name, how alike, text, head down?) read off the card with these corners,
+    either way up."""
+    best = (None, 0.0, "", False)
     for flip in (False, True):
         try:
             flat = collector_line.flatten(frame, corners, flip)
@@ -142,7 +145,7 @@ def read_name(matcher, frame, corners, until: float) -> tuple[str | None, float,
                 text = _ocr(black)
                 name, alike = lookup(matcher, text)
                 if name is not None and alike > best[1]:
-                    best = (name, alike, text)
+                    best = (name, alike, text, flip)
                 if best[1] >= EXACT:
                     return best
     return best
@@ -162,13 +165,26 @@ def _printing(matcher, frame, corners, name: str) -> tuple[Card | None, int | No
     except Exception:
         log.exception("Couldn't fingerprint a card read by its name")
         return None, None
-    best, far = None, None
+    scored = []
     for card in same:
-        for fp in prints:
-            d = matcher.distance_to(card.id, fp)
-            if d is not None and (far is None or d < far):
-                best, far = card, d
+        near = [d for d in (matcher.distance_to(card.id, fp) for fp in prints) if d is not None]
+        if near:
+            scored.append((min(near), card))
+    if not scored:
+        return None, None
+    far, best = min(scored, key=lambda s: s[0])
+    if not _plain_printing(best):
+        # A promo or a special printing barely ahead of a regular one: the picture can't
+        # tell them apart that finely, and the card out of a pack is the regular one far
+        # more often (an Island was saved as a judge promo, 2026-12-15).
+        plain = [s for s in scored if _plain_printing(s[1]) and s[0] - far <= PLAIN_LEAD]
+        if plain:
+            far, best = min(plain, key=lambda s: s[0])
     return best, far
+
+
+def _plain_printing(card: Card) -> bool:
+    return len(card.set_code) == 3 and str(card.collector_number).isdigit()
 
 
 def read(matcher, frame, quads, seconds: float = 6.0) -> NameRead | None:
@@ -182,7 +198,7 @@ def read(matcher, frame, quads, seconds: float = 6.0) -> NameRead | None:
         if time.monotonic() > until:
             break
         corners = np.asarray(corners, np.float32)
-        name, alike, text = read_name(matcher, frame, corners, until)
+        name, alike, text, flip = read_name(matcher, frame, corners, until)
         if name is None:
             continue
         card, far = _printing(matcher, frame, corners, name)
@@ -190,7 +206,7 @@ def read(matcher, frame, quads, seconds: float = 6.0) -> NameRead | None:
             log.info("Read the name %r (%s) but the picture is %s from it: not taken", name, text, far)
             continue
         try:
-            line = collector_line.read(frame, corners, None, 1.0)
+            line = collector_line.read(frame, corners, flip, LINE_SECONDS)
             if line is not None and line.read:
                 from .card_details import printing_named
                 card = printing_named(matcher, card, line) or card
