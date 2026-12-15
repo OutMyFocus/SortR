@@ -47,6 +47,7 @@ SYNC_SECONDS = 15        # how often the server asks the Pi for new cards
 MAX_ROWS = 2000          # cards in one answer; the next ask carries on from there
 SITE_HEADER = "X-Main-Site"
 FOLLOW_SECONDS = 10 * 60  # the Pi sends pages to the server only if it asked this recently
+RULES_RESEND_SECONDS = 5 * 60   # the server's Bins rules go to the Pi when they change, and this often
 STAY_COOKIE = "mtg_stay_on_pi"
 # What stays on the Pi: the API (the server drives the machine through it), the live
 # stream, files, and the scans the training page shows.
@@ -55,6 +56,25 @@ NOT_PAGES = ("/api/", "/static/", "/captures/", "/stream", "/favicon")
 
 def state_file():
     return config.DATA_DIR / "pi_sync.json"
+
+
+def rules_file():
+    """On the Pi: the server's Bins rules, decks and all, as the server last sent them."""
+    return config.DATA_DIR / "server_rules.json"
+
+
+def server_rules() -> dict | None:
+    """On the Pi: the server's Bins rules, while the server keeps asking (FOLLOW_SECONDS).
+    A run started on the Pi's own page goes by these, so it sorts the way the site's Bins
+    page says, with the decks and wishlist that live on the server (Nic, 2026-12-15: lands
+    and cards for his decks went to bin 1, as the Pi had only its own price rules)."""
+    if remote_url():
+        return None
+    got = _read_json(rules_file())
+    rules = got.get("rules")
+    if not isinstance(rules, dict) or time.time() - float(got.get("at") or 0) > FOLLOW_SECONDS:
+        return None
+    return rules
 
 
 def site_file():
@@ -259,6 +279,27 @@ class PiSync:
             raise RuntimeError(f"The sorter's Pi answered with an error ({r.status_code}).")
         return data
 
+    def _rules_now(self) -> dict:
+        """This server's Bins rules for the machine, with the decks, wishlist and copies of the
+        account the machine scans into written in, as a run started here would send them."""
+        from . import sort_rules
+        owner = accounts.owner() if accounts.enabled() else None
+        who = machine_account.for_machine(owner)
+        with accounts.acting_as(who):
+            return sort_rules.resolve(sort_rules.machine_rules(), accounts.collection_csv(who))
+
+    def _send_rules(self):
+        rules = self._rules_now()
+        text = json.dumps(rules, sort_keys=True)
+        now = time.time()
+        if text == getattr(self, "_rules_sent", None) and now - getattr(self, "_rules_at", 0) < RULES_RESEND_SECONDS:
+            return
+        headers = {KEY_HEADER: self.key} if self.key else {}
+        r = self.http.post(self.url + "/api/machine/server_rules", data=text,
+                           headers=headers | {"Content-Type": "application/json"}, timeout=(2, 20))
+        if r.status_code == 200:
+            self._rules_sent, self._rules_at = text, now
+
     @staticmethod
     def _target(user: str, meant_for: str = ""):
         """Where a Pi account's cards go here: the account the machine was scanning into when
@@ -303,6 +344,10 @@ class PiSync:
             asks += 1
             if not data.get("more") or asks >= 50:
                 break
+        try:
+            self._send_rules()
+        except Exception as e:   # an older Pi, or rules that can't be read: cards still come over
+            log.warning("Couldn't send the Bins rules to the sorter's Pi: %s", e)
         s["copied"] = int(s.get("copied") or 0) + added
         s["checked"] = _now()
         if added:
@@ -402,6 +447,21 @@ def install(app):
             ending = [r["key"] for r in saved_since(now)["rows"] if r["Scanned at"] == now]
             return jsonify({"now": now, "rows": [], "keys": ending, "more": False})
         return jsonify(saved_since(request.args.get("after") or None))
+
+    @app.post("/api/machine/server_rules")
+    def take_server_rules():
+        if remote_url():   # only a Pi keeps the server's rules
+            return jsonify({"error": "Only the sorter's Pi answers this."}), 404
+        from . import sort_rules
+        try:
+            rules = sort_rules.clean(request.get_json(force=True, silent=True))
+        except (ValueError, TypeError) as e:
+            return jsonify({"error": str(e)}), 400
+        try:
+            _write_json(rules_file(), {"rules": rules, "at": time.time()})
+        except OSError as e:
+            return jsonify({"error": f"Couldn't keep the rules: {e}"}), 500
+        return jsonify({"ok": True})
 
     @app.get("/api/pi_sync")
     def pi_sync_state():

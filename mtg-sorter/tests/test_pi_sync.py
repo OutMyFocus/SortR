@@ -71,6 +71,17 @@ class Wire:
         return R()
 
 
+    def post(self, url, data=None, headers=None, timeout=None):
+        self.posts = getattr(self, "posts", 0) + 1
+        path = url.split("5000", 1)[1]
+        res = self.folders.on_pi(lambda: self.pi.post(path, data=data, headers=headers, environ_base=TOWER))
+
+        class R:
+            status_code = res.status_code
+            def json(self): return res.get_json()
+        return R()
+
+
 def rows(path):
     if not path.exists():
         return []
@@ -222,3 +233,26 @@ def test_the_maintenance_page_shows_the_link(folders, link, monkeypatch):
     assert c["state"] == "ok" and "0 so far" in c["summary"]
     sync.error = "Can't reach the sorter's Pi at x."
     assert pi_sync.sync_check()["state"] == "off"
+
+
+def test_a_run_started_on_the_pi_sorts_by_the_sites_bins_and_decks(folders, link, monkeypatch):
+    """Nic, 2026-12-15: lands and cards for his decks should go to bin 5. Those rules and his
+    decks are on the site; a run started on the Pi's own page went by the Pi's price rules."""
+    from mtgscanner import sort_rules
+    sync, _ = link
+    mine = {"rules": [sort_rules.rule(5, [sort_rules.cond("type", types=["Land"])], match="any"),
+                      sort_rules.rule(5, [sort_rules.cond("deck", deck="", how="list")])],
+            "fallback": 1}
+    monkeypatch.setattr(sort_rules, "deck_info",
+                        lambda: {"d1": {"name": "Witherbloom", "names": frozenset({"blood tithe"}), "ci": "BG"}})
+    sort_rules.save(mine)
+    assert folders.on_pi(pi_sync.server_rules) is None        # nothing heard yet: its own rules
+    sync.sync_once()
+    got = folders.on_pi(pi_sync.server_rules)
+    assert got["rules"][0]["bin"] == 5 and got["rules"][1]["conds"][0]["names"] == ["blood tithe"]
+    assert sync.http.posts == 1
+    sync.sync_once()                                            # unchanged: not sent again
+    assert sync.http.posts == 1
+    # The server going quiet: the Pi goes back to its own rules.
+    monkeypatch.setattr(pi_sync.time, "time", lambda: 1e12)
+    assert folders.on_pi(pi_sync.server_rules) is None
