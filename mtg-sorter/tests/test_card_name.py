@@ -72,6 +72,12 @@ def test_a_card_is_read_by_its_name_off_the_picture_either_way_up():
     frame, corners = picture("Rite of Flame")
     assert card_name.read(Names(regular, far=config.NAME_MAX_DISTANCE + 1), frame, [corners], seconds=20) is None
     assert card_name.read(m, None, [corners]) is None
+    # a promo barely closer than a regular printing: the regular one (an Island was saved as a promo)
+    promo, plain, far_plain = card("psal", "E20", "Rite of Flame"), card("m21", "150", "Rite of Flame"), card("m20", "9", "Rite of Flame")
+    lands = Names(promo, plain, far_plain, far={"psal-E20": 90, "m21-150": 95, "m20-9": 97})
+    assert card_name.read(lands, frame, [corners], seconds=20).card is plain
+    lands.far["psal-E20"] = 70
+    assert card_name.read(lands, frame, [corners], seconds=20).card is promo
 
 
 def test_a_sort_run_reads_the_name_of_a_card_its_art_did_not_read(monkeypatch):
