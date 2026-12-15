@@ -503,6 +503,19 @@ class SortRun:
                 return False
             time.sleep(0.05)
 
+    def _double_candidates(self, tracks):
+        """The tracks that can show two cards fed together. The Mault sorter's module is one
+        card wide: a second card lies on top of the first, never beside it. So there two
+        outlines only mean two cards when both are read as different cards; outlines
+        nothing was read from are pieces of the one card (a black-bordered card on the
+        black bed gave two crooked ones and stopped a run as "two cards", 2026-12-15)."""
+        if not self._mault():
+            return tracks
+        read = [t for t in tracks if t.card is not None and t.status in ("locked", "unsure")]
+        if len({t.card.id for t in read}) < 2:
+            return []
+        return read
+
     @staticmethod
     def _apart(tracks) -> bool:
         """Two card-sized tracks whose middles are a fifth of a card apart or more. A card
@@ -638,7 +651,7 @@ class SortRun:
                   and t.streak_key == (t.card.id if t.card else "unknown")   # latest look agrees
                   and not t.missing                                          # ...and it is still there
                   and float(t.center[1]) / height >= low]
-        if len(tracks) >= 2 and self._apart(tracks):
+        if len(tracks) >= 2 and self._apart(self._double_candidates(tracks)):
             # Two cards on the bed at once: the feeder let a pair through. Sorting the pair
             # as one card puts an unsaved card in the wrong bin, so stop with the pins up
             # and let someone take them off (seen 2026-11-06).

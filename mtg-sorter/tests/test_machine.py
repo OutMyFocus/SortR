@@ -934,6 +934,35 @@ def test_a_small_outline_inside_a_card_is_not_a_double_feed():
     assert SortRun._apart([card, other])
 
 
+def test_two_unread_outlines_on_the_mault_module_are_not_two_cards(monkeypatch):
+    """The Mault module is one card wide. A black-bordered card on the black bed gave two
+    crooked outlines nothing was read from, and the run stopped with "two cards came out
+    together" (Zombie Goliath, 2026-12-15). Two different cards read apart still stop it."""
+    from types import SimpleNamespace
+    from mtgscanner.sort_run import SortRun
+    from mtgscanner.tracking import Track
+
+    def quad(cx, cy, s):
+        w, h = s * 63 / 88, s
+        return np.float32([[cx - w / 2, cy - h / 2], [cx + w / 2, cy - h / 2],
+                           [cx + w / 2, cy + h / 2], [cx - w / 2, cy + h / 2]])
+    run = SortRun(None, None, None)
+    monkeypatch.setattr(run, "_mault", lambda: True)
+    a = Track(id=1, number=1, corners=quad(500, 700, 600))
+    b = Track(id=2, number=2, corners=quad(560, 1100, 600))
+    assert SortRun._apart([a, b])                              # apart, as before...
+    assert not run._apart(run._double_candidates([a, b]))     # ...but nothing read: one card
+    a.card, a.status = SimpleNamespace(id="x"), "locked"
+    assert not run._apart(run._double_candidates([a, b]))     # one read, one piece: one card
+    b.card, b.status = SimpleNamespace(id="x"), "unsure"
+    assert not run._apart(run._double_candidates([a, b]))     # the same card read twice
+    b.card = SimpleNamespace(id="y")
+    assert run._apart(run._double_candidates([a, b]))         # two different cards: stop
+    monkeypatch.setattr(run, "_mault", lambda: False)
+    b.card, b.status = None, "unknown"
+    assert run._double_candidates([a, b]) == [a, b]           # other machines: as before
+
+
 def test_dimmed_bars_come_back_when_a_double_feed_stops_the_look(monkeypatch):
     """A double feed found during the foil second look must not leave the bars dimmed
     (the camera crawled at 4 fps and looked frozen, 2026-11-08)."""
@@ -1605,6 +1634,11 @@ def test_a_run_that_stops_on_a_card_left_on_the_module_names_the_part_this_build
     assert "flap wait longer at the top" in left_on_module(True) and "pusher" not in left_on_module(True)
     assert "pusher a wider left and right" in left_on_module(False) and "flap" not in left_on_module(False)
     assert left_on_module(False).startswith("a card is still on the module after the push")
+
+
+def test_a_card_sliding_off_the_flap_gets_time_to_leave_the_gate():
+    # 1 s stopped a run while the card was still sliding off (2026-12-15)
+    assert config.MAULT_CLEAR_SECONDS >= 3.0
 
 
 def test_the_pi_gets_long_enough_to_read_a_card():
