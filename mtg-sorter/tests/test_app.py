@@ -742,6 +742,26 @@ def test_with_the_bars_dimmed_where_cards_lie_is_the_first_outline(db, tmp_path,
     assert rest == [junk]
 
 
+def test_a_bare_bed_with_the_last_card_still_on_it_is_not_kept(db, tmp_path, monkeypatch):  # noqa: F811
+    """Gate 1 reads clear while the card can still lie in view: that picture as the "bare"
+    bed hid the next card from the difference (Vampire's Bite, 2026-12-15)."""
+    from mtgscanner.vision import bare_look
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    scanner.card_spot = (CARD_IN_PHOTO / np.float32([960, 720])).astype(np.float32)
+    scanner._seen = EMPTY
+    assert scanner.note_bare_bed()
+    bare = scanner.bare_bed.copy()
+    scanner._seen = photograph(fake_card(1))                        # the last card still lies there
+    for _ in range(config.BARE_KEEP_MAX):
+        assert scanner.note_bare_bed()
+        assert np.array_equal(scanner.bare_bed, bare)               # the empty bed is kept
+    assert scanner.note_bare_bed()                                  # every time: the camera moved,
+    assert np.array_equal(scanner.bare_bed, bare_look(scanner._seen))   # so the new picture is the bed
+    assert not scanner.note_bare_bed(False) and scanner.bare_bed is None   # the run is over
+    scanner._seen = EMPTY
+    assert scanner.note_bare_bed() and np.array_equal(scanner.bare_bed, bare)  # next run starts afresh
+
+
 def test_a_dark_cards_own_outline_is_tried_last_not_left_out(db, tmp_path, monkeypatch):  # noqa: F811
     """In dim light a dark card on the black bed changed the picture little, and its own
     outline was left out as "looks like the bare bed" with the screws (2026-12-15). While

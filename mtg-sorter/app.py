@@ -293,6 +293,7 @@ class Scanner:
         # the looks at the pictures (pause_looks) whenever it isn't reading a card.
         self.sorting = False
         self.look_paused = False
+        self._bare_refused = 0      # bare-bed pictures refused in a row (note_bare_bed)
         # The Mault sorter's run: its card is looked for anywhere in the picture, whatever
         # the Scan page's mode. Slots drawn for a table (or for another machine) aren't where
         # its card lies, and nobody sees the sorter's own Scan page to notice (its pages send
@@ -770,8 +771,32 @@ class Scanner:
         next card not fed yet): remember a picture taken now, so the card that comes is
         found by what it changed (_with_changed). `on` False forgets it (the run is over)."""
         frame = self._fresh_seen() if on else None
-        self.bare_bed = None if frame is None else bare_look(frame)
-        return self.bare_bed is not None
+        if frame is None:
+            self.bare_bed, self._bare_refused = None, 0
+            return False
+        old = self.bare_bed
+        if old is not None and self._bare_refused < config.BARE_KEEP_MAX:
+            # The gate reads clear as soon as the card has slid off its sensor, while the
+            # card can still lie in view: a "bare" bed with the last card on it hid the next
+            # card from the difference (only its edges changed), and clear cards were never
+            # read (Vampire's Bite, 2026-12-15). The empty module looks the same every time,
+            # so a picture that differs from the last bare one where cards lie is not kept.
+            # A few in a row are: the camera or the light really changed then.
+            try:
+                changed = changed_mask(frame, old)
+            except cv2.error:
+                changed = None
+            if changed is not None:
+                mask = changed[0]
+                if self.card_spot is not None:
+                    share = changed_share(mask, self._spot_rect(frame), frame.shape)
+                else:
+                    share = cv2.countNonZero(mask) / float(mask.size)
+                if share >= config.BARE_NOT_BARE:
+                    self._bare_refused += 1
+                    return True
+        self.bare_bed, self._bare_refused = bare_look(frame), 0
+        return True
 
     def _with_changed(self, cards, frame):
         """The cards found, set against what changed since the bed was bare (a sort run's
@@ -1210,7 +1235,11 @@ class Scanner:
         # reads (a plain rectangle there can be pulled toward a plain card), but it does get
         # the look-alike printing check: measured on 500 bed pictures (2026-11-27) it picked
         # the right printing 72% -> 85% of the time, and the printing is what the price is.
-        careful = self.min_card is None
+        # A sort run's card lies in the module, and where cards lie (card_spot) can be a few
+        # percent off (the camera got bumped, the card stopped a little early): there the
+        # outline's sides are moved until the card reads for sure (search_edges, sure reads
+        # only). Without it clear cards in plain view went unread (2026-12-15).
+        careful = self.min_card is None or self.sorting
         # A sort run is waiting for this card: a picture that reads as nothing mustn't keep
         # the camera from the next one for long (identify_outlines' deadline). Each look at
         # the card gets longer than the one before, so a card that only reads on a late try

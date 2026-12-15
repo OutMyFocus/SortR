@@ -154,6 +154,8 @@ BARE_GAIN_STEADY = (0.7, 1.4)
 BARE_SAME_SHARE = 0.12
 BARE_SPOT_SHARE = 0.5
 BARE_THERE_SHARE = 0.15   # this much of card_spot changed: something lies there (outlines are only reordered)
+BARE_NOT_BARE = 0.25   # a "bare bed" that differs this much from the last one where cards lie still has a card on it
+BARE_KEEP_MAX = 3      # ...but after this many such pictures in a row the new one is kept (the camera moved)
 BARE_RECT_MAX = 1.25   # what changed is no card when it is this many times bigger than card_spot
 # On the bed, a card-shaped outline down to this share of min_card is the coloured frame
 # inside a black border lost against the bed (its 3 mm leave 84% of the card), not a
@@ -385,7 +387,9 @@ MAULT_HOLD_UNREAD = True
 MAULT_CLEAR_SECONDS = 3.0
 MAULT_EMPTY_SHARE = 0.25       # after a push, this much of module 1 looking different from before the card = it's still there
 MAULT_EMPTY_SETTLE = 0.4       # s standing still before that picture
-MAULT_DROP_TRIES = 2           # pushes at one card before the run stops with it still there
+# Tips (or pushes) at one card before the run stops with it still there. 2 stopped a run about
+# every 40 cards on a card that slid off on a third tip (2026-12-15).
+MAULT_DROP_TRIES = 3
 # The pusher's camera check (pusher_check.py; Nic, 2026-11-30). The pusher is a cheap servo on a
 # printed linkage and weak 5 V power: even gliding it can come back a few degrees off centre, and
 # the horn can slip a tooth. There is a green Sharpie dot on each pusher finger where it shows
