@@ -261,6 +261,14 @@
     <figure class="map" style="margin:0"><svg id="map" viewBox="0 0 520 300" role="img" aria-label="Where each bin is"></svg></figure>
     <div class="tests" id="tests"></div>
     <p class="result" id="testResult"></p>
+    <h3 style="margin:1rem 0 .3rem">How long a card gets</h3>
+    <p class="sub">The floor paddle shut on a card that was still sliding through: let it stay open longer. A card
+      stays lying on a lifted flap: let the flap wait longer at the top. Only the times change, never an angle.</p>
+    <div class="row">
+      <label class="inline">Floor paddle stays open <input type="number" id="dropFloor" min="0.3" max="5" step="0.1"> s</label>
+      <label class="inline" id="dropHoldRow">Flap waits at the top <input type="number" id="dropHold" min="0" max="5" step="0.1"> s</label>
+      <button class="btn" id="dropSave">Save times</button>
+    </div>
   </section>
 </div>
 <div id="toast" hidden></div>
@@ -338,6 +346,7 @@ function show(s) {
   for (const b of $("eject").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.e === (s.eject || "pusher")));
   $("narrow").hidden = !mault || !!s.wide_travel;
   if (!mault) return;
+  $("dropHoldRow").hidden = s.eject !== "flaps";
   const names = Object.keys(s.parts).sort((a, b) => s.parts[a].channel - s.parts[b].channel);
   if (!part || !s.parts[part]) part = names[0];
   drawChips(names);
@@ -352,6 +361,8 @@ function show(s) {
     $("feedReverse").checked = !!f.reverse;
     $("feedPulse").value = f.pulse ?? 0.05; $("feedPause").value = f.pause ?? 0.1;
     $("feedPullback").value = f.pullback ?? 0.45; $("feedPullSpeed").value = f.pullback_speed ?? 0.75;
+    const t = s.drop_times || {};
+    $("dropFloor").value = t.floor_seconds ?? 1.5; $("dropHold").value = t.flap_hold ?? 1.5;
   }
 }
 function drawChips(names) {
@@ -719,6 +730,19 @@ $("tests").addEventListener("click", async (e) => {
   else { const s = await api("/api/machine"); if (s.parts) show(s); }   // an error: still show the camera's last check
   for (const x of $("tests").querySelectorAll("button")) x.disabled = false;
 });
+// How long the floor paddle stays open (for each module the card slides through) and how long
+// a tilt flap waits at the top: times only. An empty box leaves that time as it is.
+$("dropSave").onclick = async () => {
+  const seconds = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
+  const d = await call("/api/machine/save", { mault_drop: { floor_seconds: seconds("dropFloor"), flap_hold: seconds("dropHold") } });
+  if (!d) return;
+  const t = d.drop_times || {};
+  if (t.floor_seconds != null) $("dropFloor").value = t.floor_seconds;
+  if (t.flap_hold != null) $("dropHold").value = t.flap_hold;
+  toast(last && last.eject === "flaps"
+    ? `Saved: a flap waits ${t.flap_hold ?? "?"} s at the top, the floor paddle stays open ${t.floor_seconds ?? "?"} s. Try it with the bin buttons above.`
+    : `Saved: the floor paddle stays open ${t.floor_seconds ?? "?"} s for each module the card goes through. Try it with the bin buttons above.`);
+};
 for (const type of ["mouseover", "focusin"]) $("tests").addEventListener(type, (e) => { const b = e.target.closest("[data-bin]"); drawMap(b ? b.dataset.bin : null); });
 $("tests").addEventListener("mouseleave", () => drawMap(null));
 // Where each bin is: the feeder at the top, a module per row with its two bins at the sides,

@@ -297,7 +297,11 @@ MAULT_FLAPS = ("m1_flapA", "m1_flapB", "m2_flapA", "m2_flapB")
 # A flap lifts slowly so the card slides off instead of being flicked (the design's tests: a
 # 1.5 s lift landed every card, a 0.8 s one left some behind), waits, and comes back down.
 MAULT_FLAP_UP_SECONDS = 1.5
-MAULT_FLAP_HOLD = 0.4
+# The flap waits this long at the top before it comes back down. At 0.4 s it came down under
+# cards that were still sliding off: four sort runs in a row ended with "a card is still on
+# the module" (Nic, 2026-12-14: "the floor flap should stay open longer"). The Calibrate
+# page saves another time ("mault_drop" in machine_settings.json).
+MAULT_FLAP_HOLD = 1.5
 MAULT_FLAP_DOWN_SECONDS = 0.8
 MAULT_FLAP_SPEED = 60          # degrees a second for any other flap move (Calibrate page, Home)
 SERVO_HOME_MAULT = {"m1_flapA": "down", "m1_flapB": "down", "m2_flapA": "down", "m2_flapB": "down",
@@ -313,7 +317,11 @@ SORT_BINS_MAULT = {1: (1, "left"), 2: (1, "right"), 3: (2, "left"), 4: (2, "righ
 # Timings from the Mault firmware (seconds): trapdoors open one after the other, the paddle
 # opens before the pusher moves, the pusher waits at the side, the card gets time to pass.
 MAULT_STAGGER = 0.025         # between two servos starting
-MAULT_SLIDE_SECONDS = 0.6     # a card through one open trapdoor to the next module (or the end bin)
+# The floor paddle stays open this long for each module the card slides through (to the next
+# module, or out the end into bin 5). The Mault firmware's 0.6 s shut the floor on a card
+# that was still on its way (Nic, 2026-12-14: "the floor flap should stay open longer").
+# The Calibrate page saves another time ("mault_drop" in machine_settings.json).
+MAULT_SLIDE_SECONDS = 1.5
 MAULT_PADDLE_SECONDS = 0.3    # paddle open this long before the pusher moves, and to shut after
 MAULT_PUSH_HOLD = 0.15        # the pusher waits at the side this long before coming back
 MAULT_PUSH_SECONDS = 0.3      # time the pusher gets to reach the side, and to come back
@@ -347,7 +355,11 @@ MAULT_PULLBACK_SPEED = 0.5
 # One at a time because the 5 V supply sags when two servos start together.
 MAULT_RECENTRE_PAUSE = 0.3     # between two parts
 MAULT_RECENTRE_SETTLE = 0.5    # after the last one, before the feeder turns
-MAULT_READ_SECONDS = 6.0       # the camera gets this long to read a card; then the unread bin (3 s left 6 in 10 unread, Nic 2026-12-14)
+# The camera gets this long to read a card; then it waits for a decision (or goes to the
+# unread bin). 3 s left 6 in 10 unread (Nic, 2026-12-14). 6 s still lost cards on the Pi:
+# one look takes it about a second, and a card that needs the bars dimmed (SORT_FOIL_AFTER)
+# was read 5 s in or not at all (2 of 5 read at 4.7 and 5.2 s, 3 of 16 unread, same evening).
+MAULT_READ_SECONDS = 10.0
 # While a sort run waits for a card's name the scanner works for that card alone (2026-12-14):
 # * a card not read yet is looked at again in the very next picture, for SORT_EAGER_SECONDS
 #   after it landed (it used to wait RECHECK_SECONDS, 2 s, between looks: three looks in the

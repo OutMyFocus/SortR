@@ -488,6 +488,13 @@ def _save_sort(remote, m):
     assert remote.sort_defaults()["pins_seconds"] == 0.3
 
 
+def _save_drop_times(remote, m):
+    remote.save_drop_times(floor_seconds=2.2)
+    assert m.drop_times()["floor_seconds"] == 2.2
+    remote.save_drop_times(flap_hold=0.9)          # the one not named stays as it was saved
+    assert m.drop_times() == {"floor_seconds": 2.2, "flap_hold": 0.9}
+
+
 def _save_feeder(remote, m):
     remote.save_feeder(0.8, 0.6, backoff=0.2, push=0.1)
     d = m.state()["feeder_defaults"]
@@ -544,7 +551,7 @@ def _relax_and_angle(remote, m):
     assert remote.servos()["pins"] == m.servos()["pins"]
 
 
-@pytest.mark.parametrize("case", [_drop, _save_sort, _save_feeder, _switches, _feed_zone, _reset, _self_test,
+@pytest.mark.parametrize("case", [_drop, _save_sort, _save_drop_times, _save_feeder, _switches, _feed_zone, _reset, _self_test,
                                   _statuses, _sort_decide, _relax_and_angle], ids=lambda f: f.__name__.strip("_"))
 def test_each_remote_machine_call_works_on_the_pi(db, pi, monkeypatch, case):  # noqa: F811
     """feed_one and sort_one are left out: they wait for the Pi's camera to see a card."""
@@ -553,3 +560,11 @@ def test_each_remote_machine_call_works_on_the_pi(db, pi, monkeypatch, case):  #
     remote = RemoteMachine("http://10.0.0.247:5000", key="")
     remote.http = Wire(pi_client)
     case(remote, m)
+
+
+def test_the_server_reads_the_sorters_drop_times_from_its_state(monkeypatch):
+    remote = RemoteMachine("http://10.0.0.247:5000", key="")
+    monkeypatch.setattr(remote, "state", lambda: {"drop_times": {"floor_seconds": 2.2, "flap_hold": 0.4}})
+    assert remote.drop_times() == {"floor_seconds": 2.2, "flap_hold": 0.4}
+    monkeypatch.setattr(remote, "state", lambda: {"drop_times": None})      # the first machine, or the Pi is off
+    assert remote.drop_times() == {}

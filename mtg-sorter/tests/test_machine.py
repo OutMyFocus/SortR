@@ -1592,6 +1592,94 @@ def test_mault_end_bin_opens_every_trapdoor_and_moves_no_pusher(client, logged, 
     assert not [x for x in m if x[1] == "open" and x[0].endswith("_paddle")]
 
 
+def test_the_floor_paddle_and_the_flaps_give_a_card_time_to_slide_off():
+    # At 0.4 s a flap came down under cards that were still sliding off: four sort runs in a
+    # row ended with a card still on the module, and the Mault firmware's 0.6 s shut the
+    # floor on a card on its way (Nic, 2026-12-14: "the floor flap should stay open longer").
+    assert config.MAULT_FLAP_HOLD >= 1.5
+    assert config.MAULT_SLIDE_SECONDS >= 1.5
+
+
+def test_a_run_that_stops_on_a_card_left_on_the_module_names_the_part_this_build_has():
+    from mtgscanner.sort_run import left_on_module
+    assert "flap wait longer at the top" in left_on_module(True) and "pusher" not in left_on_module(True)
+    assert "pusher a wider left and right" in left_on_module(False) and "flap" not in left_on_module(False)
+    assert left_on_module(False).startswith("a card is still on the module after the push")
+
+
+def test_the_pi_gets_long_enough_to_read_a_card():
+    # One look takes the Pi about a second, and a card that needs the bars dimmed after
+    # SORT_FOIL_AFTER was read 5 s in or not at all with 6 s (2026-12-14).
+    assert config.MAULT_READ_SECONDS >= config.SORT_FOIL_AFTER + 6
+
+
+def _sleeps(monkeypatch):
+    """Every wait the machine asks for, in seconds, without waiting that long."""
+    asked = []
+    real = time.sleep
+    monkeypatch.setattr(time, "sleep", lambda s: (asked.append(round(float(s), 3)), real(min(float(s), 0.001)))[1])
+    return asked
+
+
+def test_mault_drop_times_come_from_config_until_the_calibrate_page_saves_others(client, mault_one, monkeypatch):
+    monkeypatch.setattr(config, "MAULT_SLIDE_SECONDS", 1.5)
+    monkeypatch.setattr(config, "MAULT_FLAP_HOLD", 0.4)
+    before = client.get("/api/machine").get_json()
+    assert before["drop_times"] == {"floor_seconds": 1.5, "flap_hold": 0.4}
+    after = client.post("/api/machine/save", json={"mault_drop": {"floor_seconds": 2.5}}).get_json()
+    assert after["drop_times"] == {"floor_seconds": 2.5, "flap_hold": 0.4}     # the other one stays
+    assert after["parts"] == before["parts"]                                    # times only: no angle moved or changed
+    after = client.post("/api/machine/save", json={"mault_drop": {"flap_hold": 1.2}}).get_json()
+    assert after["drop_times"] == {"floor_seconds": 2.5, "flap_hold": 1.2}
+    # kept in range: never so short the floor snaps shut at once, never minutes
+    assert client.post("/api/machine/save", json={"mault_drop": {"floor_seconds": 99, "flap_hold": 99}}
+                       ).get_json()["drop_times"] == {"floor_seconds": 5.0, "flap_hold": 5.0}
+    assert client.post("/api/machine/save", json={"mault_drop": {"floor_seconds": 0, "flap_hold": -1}}
+                       ).get_json()["drop_times"] == {"floor_seconds": 0.3, "flap_hold": 0.0}
+    assert client.post("/api/machine/save", json={"mault_drop": {"floor_seconds": "long"}}).status_code == 400
+    assert client.post("/api/machine/save", json={"mault_drop": {"floor_seconds": True}}).status_code == 400
+    assert client.get("/api/machine").get_json()["drop_times"] == {"floor_seconds": 0.3, "flap_hold": 0.0}
+
+
+def test_other_machines_have_no_mault_drop_times(client, machine):
+    assert client.get("/api/machine").get_json()["drop_times"] is None
+
+
+def test_mault_floor_paddle_stays_open_for_the_saved_time(client, logged, mault_one, monkeypatch):
+    client.post("/api/machine/save", json={"mault_drop": {"floor_seconds": 2.0}})
+    asked = _sleeps(monkeypatch)
+    logged._moves.clear()
+    assert client.post("/api/machine/drop", json={"bin": 5, "wait": False}).status_code == 200
+    m = moves(logged)
+    assert m.index(("m1_door", "open")) < m.index(("m1_door", "closed"))
+    assert 2.0 in asked                      # one module to slide through: the saved time, once
+
+
+def test_mault_floors_stay_open_the_saved_time_for_each_module_on_the_way(client, logged, mault, monkeypatch):
+    client.post("/api/machine/save", json={"mault_drop": {"floor_seconds": 2.0}})
+    asked = _sleeps(monkeypatch)
+    assert client.post("/api/machine/drop", json={"bin": 5, "wait": False}).status_code == 200
+    assert 4.0 in asked and 2.0 not in asked     # two floors to slide through
+
+
+def test_mault_tilt_flap_waits_at_the_top_for_the_saved_time(client, machine, flaps, monkeypatch):
+    client.post("/api/machine/save", json={"mault_drop": {"flap_hold": 1.3}})
+    asked = _sleeps(monkeypatch)
+    assert client.post("/api/machine/drop", json={"bin": 2, "wait": False}).status_code == 200
+    assert 1.3 in asked
+    assert 2.0 not in asked and 1.5 not in asked      # no floor opens for a bin on module 1
+
+
+def test_a_saved_drop_time_that_is_not_a_number_is_not_used(client, machine, mault_one, monkeypatch):
+    from mtgscanner.machine import load_saved
+    monkeypatch.setattr(config, "MAULT_SLIDE_SECONDS", 1.5)
+    saved = load_saved() | {"mault_drop": {"floor_seconds": "soon", "flap_hold": None}}
+    machine._write(saved)
+    assert machine.drop_times() == {"floor_seconds": 1.5, "flap_hold": config.MAULT_FLAP_HOLD}
+    machine._write(load_saved() | {"mault_drop": "broken"})
+    assert machine.drop_times()["floor_seconds"] == 1.5
+
+
 def test_mault_pushers_glide_instead_of_jumping(client, machine, mault, monkeypatch):
     # A jump threw the arm past its angle and it settled 5-10 degrees off (Nic, 2026-11-30).
     push = mault["parts"]["m1_push"]["channel"]

@@ -59,6 +59,12 @@ def eject_of(saved: dict) -> str:
     return "flaps" if eject == "flaps" else "pusher"
 
 
+# The two waits a card gets on its way to a Mault bin, as the Calibrate page saves them
+# ("mault_drop" in the settings file): key -> (config.py's name, shortest, longest), seconds.
+MAULT_DROP_TIMES = {"floor_seconds": ("MAULT_SLIDE_SECONDS", 0.3, 5.0),
+                    "flap_hold": ("MAULT_FLAP_HOLD", 0.0, 5.0)}
+
+
 def is_mault_parts(parts) -> bool:
     return parts is config.SERVOS_MAULT or parts is getattr(config, "SERVOS_MAULT_FLAPS", None)
 
@@ -298,6 +304,40 @@ class Machine:
                     self.set_angle(channel, None)
                 except (RuntimeError, OSError):
                     pass     # no servo board here: nothing is holding anyway
+
+    def drop_times(self) -> dict:
+        """The waits a card gets on its way to a Mault bin, in seconds. floor_seconds: the
+        floor paddle stays open this long for each module the card slides through.
+        flap_hold: a tilt flap waits this long at the top before it comes back down. As the
+        Calibrate page saved them, else config.MAULT_SLIDE_SECONDS and MAULT_FLAP_HOLD."""
+        saved = load_saved().get("mault_drop")
+        saved = saved if isinstance(saved, dict) else {}
+        out = {}
+        for key, (name, low, high) in MAULT_DROP_TIMES.items():
+            v = saved.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[key] = min(high, max(low, float(v)))
+            else:
+                out[key] = float(getattr(config, name))
+        return out
+
+    @saves
+    def save_drop_times(self, floor_seconds=None, flap_hold=None):
+        """Keep how long the floor paddle stays open and how long a flap waits at the top
+        (drop_times). Only times are kept here: no angle changes."""
+        given = {"floor_seconds": floor_seconds, "flap_hold": flap_hold}
+        saved = load_saved()
+        kept = saved.get("mault_drop")
+        kept = dict(kept) if isinstance(kept, dict) else {}
+        for key, (_, low, high) in MAULT_DROP_TIMES.items():
+            v = given[key]
+            if v is None:
+                continue
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+                raise ValueError("A time in seconds, please")
+            kept[key] = round(min(high, max(low, float(v))), 2)
+        saved["mault_drop"] = kept
+        self._write(saved)
 
     def bins(self) -> dict:
         """The bins this machine can drop into: {number: how}."""
@@ -920,6 +960,7 @@ class Machine:
         modules = sorted({int(p[1]) for p in servos if p.startswith("m") and p.endswith("_door")})
         through = [m for m in modules if module is None or m < module]
         stagger = float(config.MAULT_STAGGER)
+        times = self.drop_times()
         self.last_gone_at = None
         self.last_pins_seconds = 0.0
         try:
@@ -927,11 +968,13 @@ class Machine:
                 self.move(f"m{m}_door", "open")
                 time.sleep(stagger)
             if through:
-                time.sleep(float(config.MAULT_SLIDE_SECONDS) * len(through))
+                # every floor on the way stays open until the card has had its time to slide
+                # through each of them: shut sooner, a floor closed on a card still on its way
+                time.sleep(times["floor_seconds"] * len(through))
             if module is not None and f"m{module}_flapA" in servos:
                 if wait_for_card:
                     self._wait_for_gate(module)
-                self._tip_flap(servos[f"m{module}_{config.MAULT_FLAP_FOR_SIDE[side]}"])
+                self._tip_flap(servos[f"m{module}_{config.MAULT_FLAP_FOR_SIDE[side]}"], times["flap_hold"])
             elif module is not None:
                 if f"m{module}_push" not in servos:
                     raise ValueError(f"The Mault sorter has no module {module}")
@@ -962,10 +1005,10 @@ class Machine:
                         self.move(part, position)
                         time.sleep(stagger)
 
-    def _tip_flap(self, flap):
+    def _tip_flap(self, flap, hold=None):
         """Lift a tilt flap slowly (config.MAULT_FLAP_UP_SECONDS) so the card slides off over
-        its hinge into the bin, wait (MAULT_FLAP_HOLD), and bring it back down
-        (MAULT_FLAP_DOWN_SECONDS). Both moves glide (_sweep): a jump flicks the card."""
+        its hinge into the bin, wait at the top (`hold` seconds: drop_times), and bring it
+        back down (MAULT_FLAP_DOWN_SECONDS). Both moves glide (_sweep): a jump flicks the card."""
         channel, positions = flap
         down, up = float(positions["down"]), float(positions["up"])
         span = abs(up - down)
@@ -974,7 +1017,7 @@ class Machine:
             self.set_angle(channel, down)
         if span > 0:
             self._sweep(channel, down, up, span / max(0.1, float(config.MAULT_FLAP_UP_SECONDS)))
-        time.sleep(float(config.MAULT_FLAP_HOLD))
+        time.sleep(float(self.drop_times()["flap_hold"] if hold is None else hold))
         if span > 0:
             self._sweep(channel, up, down, span / max(0.1, float(config.MAULT_FLAP_DOWN_SECONDS)))
 
@@ -1573,6 +1616,7 @@ class Machine:
                 "gates": {str(k): v for k, v in self.gates().items()} if model == "mault" else None,
                 "modules": self.mault_modules() if model == "mault" else None,
                 "eject": self.mault_eject() if model == "mault" else None,
+                "drop_times": self.drop_times() if model == "mault" else None,
                 "camera_check": cam,
                 "pulse": list(self.pulse_range()),
                 "percent_ticks": list(getattr(config, "MAULT_PERCENT_TICKS", (120, 490))),
@@ -1735,6 +1779,9 @@ def add_machine_routes(app, machine: Machine, web_dir):
             return answer(lambda: machine.set_mault_modules(body["mault_modules"]), SAVING, guard="check")
         if "mault_eject" in body:
             return answer(lambda: machine.set_mault_eject(str(body["mault_eject"])), SAVING, guard="check")
+        if "mault_drop" in body:
+            times = body["mault_drop"] if isinstance(body["mault_drop"], dict) else {}
+            return answer(lambda: machine.save_drop_times(times.get("floor_seconds"), times.get("flap_hold")), SAVING)
         if "home_at_startup" in body:
             return answer(lambda: machine.set_home_at_startup(bool(body["home_at_startup"])), SAVING)
         if "wide_travel" in body:

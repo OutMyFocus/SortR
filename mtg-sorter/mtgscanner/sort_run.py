@@ -55,6 +55,18 @@ from .machine import SENSORS_OFF, PusherOff, claim, release
 log = logging.getLogger(__name__)
 
 DIMMED = "dimmed"           # _dim_lights: the bars were dimmed with Lights.dim
+
+
+def left_on_module(flaps: bool) -> str:
+    """Why a Mault run stopped with a card still on module 1, and what to try: the words
+    for the tilt flaps, or for the pusher."""
+    if flaps:
+        return ("a card is still on the module after the flap tipped twice: take it off. If it only slid part "
+                "way, let the flap wait longer at the top (Calibrate page, Test moves); if two cards "
+                "came out together, turn the hopper's spring screw 1/8 turn")
+    return ("a card is still on the module after the push: take it off. If it only moved part "
+            "way, give the pusher a wider left and right on the Calibrate page; if two cards "
+            "came out together, turn the hopper's spring screw 1/8 turn")
 LANDED_FROM = 0.45          # a landed card's middle is below this share of the picture's height
 MAX_CARDS = 1000
 KEEP_PICTURES = 12          # what the camera saw is kept for this many unread cards of a run
@@ -320,9 +332,7 @@ class SortRun:
                     return
                 nothing_in_a_row = nothing_in_a_row + 1 if out["result"] == "none" else 0
                 if out.get("dropped") is False and self._mault():
-                    reason = ("a card is still on the module after the push: take it off. If it only moved part "
-                              "way, give the pusher a wider left and right on the Calibrate page; if two cards "
-                              "came out together, turn the hopper's spring screw 1/8 turn")
+                    reason = left_on_module(getattr(self.machine, "mault_eject", lambda: "pusher")() == "flaps")
                     return
                 if out.get("dropped") is False:
                     reason = "a card is still on the bed after the retries: take it out and look at what it caught on"
