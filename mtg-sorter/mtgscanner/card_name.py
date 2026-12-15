@@ -1,0 +1,201 @@
+"""Reading a card by its name, the way a person does, when its art can't be matched.
+
+The fingerprint reads a card by its whole face. Seen on the sorter (2026-12-15): a foil
+whose shine covers the art, an extended-art or showcase printing and a card under a streak
+of glare all lay clear in the picture with their name easy to read, and went into the
+unread bin. The name line is black letters on a pale bar on nearly every card, and it is
+read here by Tesseract (collector_line.py: without the `tesseract` program nothing here
+reads anything).
+
+A name alone is not taken: a misread name would save the wrong card, which is worse than
+an unread one. What was read has to be (nearly) the whole name of a card, and the card in
+a short name has to be read letter for letter (SHORT_NAME). The picture must also not be
+far from every printing of that name (NAME_MAX_DISTANCE: a loose check, a shiny foil is far
+from its own stock picture too). The printing is the one of that name the picture is
+closest to, or the one its small print names; the save is marked for the Check scans page.
+"""
+
+import difflib
+import logging
+import re
+import subprocess
+import time
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from . import collector_line, config
+from .database import Card
+from .vision import fingerprint, warp_card
+
+log = logging.getLogger(__name__)
+
+# Where the name stands on the flattened card (collector_line.flatten, with its margin):
+# tried a little higher and lower too, the outline is often a few percent off.
+BANDS = ((0.07, 0.065, 0.80, 0.135), (0.07, 0.05, 0.80, 0.12), (0.07, 0.08, 0.80, 0.15))
+MIN_LETTERS = 5          # shorter names are too easily a misread of something else
+NEAR = 0.88              # how much of the name must be read right
+SHORT_NAME = 8           # names with fewer letters than this: every letter
+EXACT = 0.97
+
+
+@dataclass
+class NameRead:
+    card: Card
+    corners: np.ndarray
+    text: str            # what was read
+    likeness: float      # 1.0: letter for letter
+    distance: int | None # how far the picture is from the printing taken
+
+
+def _key(text: str) -> str:
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
+def name_keys(matcher) -> dict:
+    """{letters of a name: the name} for every card (each face of a two-faced card), kept
+    on the matcher."""
+    keys = getattr(matcher, "_name_keys", None)
+    if keys is not None:
+        return keys
+    keys = {}
+    try:
+        with matcher._lock:
+            rows = matcher.conn.execute("SELECT DISTINCT name FROM cards").fetchall()
+    except Exception:
+        log.exception("Couldn't list the card names")
+        rows = []
+    for (name,) in rows:
+        for face in str(name).split(" // "):
+            k = _key(face)
+            if len(k) >= MIN_LETTERS:
+                keys.setdefault(k, name)
+    by_length = {}
+    for k in keys:
+        by_length.setdefault(len(k), []).append(k)
+    matcher._name_keys, matcher._name_lengths = keys, by_length
+    return keys
+
+
+def lookup(matcher, text: str) -> tuple[str | None, float]:
+    """(the card name this text is, how alike) or (None, 0)."""
+    keys = name_keys(matcher)
+    k = _key(text)
+    if len(k) < MIN_LETTERS:
+        return None, 0.0
+    if k in keys:
+        return keys[k], 1.0
+    lengths = getattr(matcher, "_name_lengths", {})
+    pool = [c for n in range(len(k) - 2, len(k) + 3) for c in lengths.get(n, ())]
+    close = difflib.get_close_matches(k, pool, n=2, cutoff=NEAR)
+    if not close:
+        return None, 0.0
+    first = difflib.SequenceMatcher(None, k, close[0]).ratio()
+    if len(close) > 1 and keys[close[1]] != keys[close[0]]:
+        # two different cards nearly as close: the text doesn't say which
+        if first - difflib.SequenceMatcher(None, k, close[1]).ratio() < 0.04:
+            return None, 0.0
+    if len(close[0]) < SHORT_NAME:
+        return None, 0.0
+    return keys[close[0]], first
+
+
+def _inks(flat, band):
+    """The name bar as black on white, both for dark letters and for light ones."""
+    x0, y0, x1, y1 = band
+    h, w = flat.shape[:2]
+    box = flat[int(h * y0):int(h * y1), int(w * x0):int(w * x1)]
+    grey = cv2.cvtColor(box, cv2.COLOR_BGR2GRAY) if box.ndim == 3 else box
+    grey = cv2.resize(grey, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    even = grey.astype(np.float32) - cv2.GaussianBlur(grey, (0, 0), 40).astype(np.float32)
+    even = cv2.normalize(even, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    for picture in (even, 255 - even):
+        yield cv2.threshold(picture, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+
+
+def _ocr(black) -> str:
+    padded = cv2.copyMakeBorder(black, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+    ok, png = cv2.imencode(".png", padded)
+    if not ok:
+        return ""
+    try:
+        out = subprocess.run([collector_line._program[0], "stdin", "stdout", "--psm", "7"],
+                             input=png.tobytes(), capture_output=True, timeout=collector_line.OCR_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.decode("utf-8", "replace").strip()
+
+
+def read_name(matcher, frame, corners, until: float) -> tuple[str | None, float, str]:
+    """(card name, how alike, text) read off the card with these corners, either way up."""
+    best = (None, 0.0, "")
+    for flip in (False, True):
+        try:
+            flat = collector_line.flatten(frame, corners, flip)
+        except cv2.error:
+            return best
+        for band in BANDS:
+            for black in _inks(flat, band):
+                if time.monotonic() > until:
+                    return best
+                text = _ocr(black)
+                name, alike = lookup(matcher, text)
+                if name is not None and alike > best[1]:
+                    best = (name, alike, text)
+                if best[1] >= EXACT:
+                    return best
+    return best
+
+
+def _printing(matcher, frame, corners, name: str) -> tuple[Card | None, int | None]:
+    """The printing of this name the picture is closest to, and how far it is."""
+    try:
+        same = matcher.printings(name)
+    except Exception:
+        return None, None
+    if not same:
+        return None, None
+    try:
+        flat = warp_card(frame, np.asarray(corners, np.float32))
+        prints = [fingerprint(flat), fingerprint(cv2.rotate(flat, cv2.ROTATE_180))]
+    except Exception:
+        log.exception("Couldn't fingerprint a card read by its name")
+        return None, None
+    best, far = None, None
+    for card in same:
+        for fp in prints:
+            d = matcher.distance_to(card.id, fp)
+            if d is not None and (far is None or d < far):
+                best, far = card, d
+    return best, far
+
+
+def read(matcher, frame, quads, seconds: float = 6.0) -> NameRead | None:
+    """The card lying in one of these outlines, by its name. None: no name could be read
+    for sure, or the picture doesn't look like a card of that name."""
+    if frame is None or not collector_line.available():
+        return None
+    until = time.monotonic() + seconds
+    limit = int(getattr(config, "NAME_MAX_DISTANCE", 125))
+    for corners in quads:
+        if time.monotonic() > until:
+            break
+        corners = np.asarray(corners, np.float32)
+        name, alike, text = read_name(matcher, frame, corners, until)
+        if name is None:
+            continue
+        card, far = _printing(matcher, frame, corners, name)
+        if card is None or far is None or far > limit:
+            log.info("Read the name %r (%s) but the picture is %s from it: not taken", name, text, far)
+            continue
+        try:
+            line = collector_line.read(frame, corners, None, 1.0)
+            if line is not None and line.read:
+                from .card_details import printing_named
+                card = printing_named(matcher, card, line) or card
+        except Exception:
+            log.exception("Reading the small print of a card read by its name failed")
+        log.info("Read by its name: %s (%s %s), read %r", card.name, card.set_code, card.collector_number, text)
+        return NameRead(card, corners, text, alike, far)
+    return None

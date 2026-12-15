@@ -714,6 +714,10 @@ class SortRun:
             track = self._look(card)
             if track is not None and track.status == "locked":
                 break
+            named = self._by_name(card)
+            if named is not None:
+                track = named
+                break
             with self.scanner.lock:
                 shown = track.card if track is not None else None
             card.update({"status": "unsure" if shown is not None else "unknown",
@@ -817,6 +821,28 @@ class SortRun:
                 # drop check compares the bed with the bright picture from before the feed,
                 # and a still-dark picture read as "card still on the bed" (2026-11-08).
                 time.sleep(float(getattr(config, "SORT_LIGHTS_SETTLE", 1.0)))
+        card["seconds_reading"] = round(card.get("seconds_reading", 0) + time.monotonic() - started, 1)
+        return track
+
+    def _by_name(self, card: dict):
+        """The card wasn't read by its art in time: read its name (Scanner.read_by_name).
+        The scanner takes no looks meanwhile, so nothing un-reads it before it is saved.
+        Seen 2026-12-15: foils and extended-art cards lay clear in the picture, name and
+        all, and went to the unread bin."""
+        ask = getattr(self.scanner, "read_by_name", None)
+        if ask is None or self.stop_asked or not getattr(config, "SORT_READ_NAMES", True):
+            return None
+        started = time.monotonic()
+        self._pause_looks(True)
+        track = None
+        try:
+            track = ask(card.get("fed_at", 0.0))
+        except Exception:
+            log.exception("Reading a card by its name failed")
+        if track is None:
+            self._pause_looks(False)
+        else:
+            card["by_name"] = True
         card["seconds_reading"] = round(card.get("seconds_reading", 0) + time.monotonic() - started, 1)
         return track
 
