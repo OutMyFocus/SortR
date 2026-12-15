@@ -766,6 +766,16 @@ class Scanner:
                 return view.straighten(frame, straight) if straight else frame
         return self._seen
 
+    def card_details(self, track):
+        """Foil or not, and the exact printing by the card's small print (card_details.py),
+        for a card the scanner has read. Takes a second or so: not to be called with the
+        lock held."""
+        from mtgscanner import card_details
+        with self.lock:
+            card, corners = track.card, None if track.corners is None else np.array(track.corners, np.float32)
+        frame = self._fresh_seen()
+        return card_details.details(self.matcher, frame, corners, card)
+
     def note_bare_bed(self, on: bool = True) -> bool:
         """The sorter says no card is under the camera right now (its gate is clear, the
         next card not fed yet): remember a picture taken now, so the card that comes is

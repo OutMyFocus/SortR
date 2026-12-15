@@ -378,6 +378,10 @@ SORT_EAGER_SECONDS = 12.0
 SORT_LOOK_SECONDS = 0.6
 # A sort run's first looks at a card skip the slow edge search (seconds on the Pi).
 SORT_QUICK_LOOKS = 1
+# A sort run reads each card's small print and looks at its shine before saving it: foil or
+# not, and the exact printing (card_details.py).
+SORT_CARD_DETAILS = True
+SMALL_PRINT_SECONDS = 1.5     # how long reading one card's small print may take
 SORT_PRINTING_WAIT = 1.5
 # A card not read in that time stays in module 1, and the run waits for you on the Machine page
 # (Look again, Unread bin, Stop), so no card goes into a bin without being saved (Nic,

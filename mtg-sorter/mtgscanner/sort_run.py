@@ -737,6 +737,7 @@ class SortRun:
             if track is None:
                 card["by_hand"] = "unread bin"
             break
+        self._details(card, track)
         tray = self._finish(card, track, rules, fallback)
         if self._mault():
             # No bin-full sensors on this machine: its sensor pins are the hopper and the gates.
@@ -800,6 +801,26 @@ class SortRun:
         card["seconds_reading"] = round(card.get("seconds_reading", 0) + time.monotonic() - started, 1)
         return track
 
+    def _details(self, card: dict, track):
+        """Before a read card is saved: is it foil, and which printing does its small print
+        name (Scanner.card_details)? Nic, 2026-12-15: foils were saved and priced as regular
+        cards, and a card was saved as its prerelease promo."""
+        self._extra = {}
+        ask = getattr(self.scanner, "card_details", None)
+        if ask is None or track is None or track.status != "locked" or not getattr(config, "SORT_CARD_DETAILS", True):
+            return
+        try:
+            found = ask(track)
+        except Exception:
+            log.exception("Looking at a card's small print and shine failed")
+            return
+        if found.foil is not None:
+            self._extra["foil"] = card["foil"] = bool(found.foil)
+        if found.card is not None:
+            self._extra["printing"] = found.card
+        if found.line:
+            card["small_print"] = found.line
+
     def _finish(self, card: dict, track, rules, fallback) -> int:
         """Save a recognized card and pick its bin; anything else goes to the fallback bin."""
         if track is None:
@@ -809,7 +830,12 @@ class SortRun:
         with self.scanner.lock:
             shown = track.card
             if track.status == "locked" and shown is not None:
-                foil = self.scanner.foil
+                # the printing its small print names, and whether it is foil (_details);
+                # the Scan page's Foil switch says so for every card when it is on
+                extra = getattr(self, "_extra", None) or {}
+                if extra.get("printing") is not None and not track.saved:
+                    shown = track.card = extra["printing"]
+                foil = bool(self.scanner.foil or extra.get("foil"))
                 if not getattr(self, "save", True):
                     # sorted again, not saved again: only its price is needed, for the rules
                     saved = {"price": card_price(shown, foil, getattr(self.scanner, "vault", None),

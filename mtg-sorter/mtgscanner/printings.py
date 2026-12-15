@@ -130,6 +130,12 @@ class StockPictures:
                 self._ready.popitem(last=False)
         return ready
 
+    def colour(self, card_id: str) -> np.ndarray | None:
+        """The stock picture of one printing in colour, as it was fetched (None: there's none)."""
+        if self.get(card_id) is None:
+            return None
+        return _read_whole(self.folder / f"{card_id}.jpg")
+
     def get_all(self, card_ids: list[str], wait: float = FETCH_SECONDS) -> dict[str, np.ndarray]:
         """Several printings at once (fetched side by side), without the ones that failed
         or that didn't arrive within `wait` seconds. Those keep coming in the background

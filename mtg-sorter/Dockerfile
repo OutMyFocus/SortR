@@ -58,6 +58,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Tesseract reads the small print at the bottom of a card (mtgscanner/collector_line.py).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
+
 # The headless OpenCV build has no window code, so the image needs no X11 or OpenGL libraries.
 COPY requirements.txt .
 RUN sed -i 's/^opencv-python>/opencv-python-headless>/' requirements.txt \
