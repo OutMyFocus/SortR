@@ -753,12 +753,24 @@ class SortRun:
         foil_after = float(getattr(config, "SORT_FOIL_AFTER", 3.0))
         track = None
         dimmed = None
+        two_light = False
+        two_after = float(getattr(config, "SORT_TWO_LIGHT_AFTER", 2.0))
         fed_at = card.get("fed_at", 0.0)
         printing_wait = float(getattr(config, "SORT_PRINTING_WAIT", 1.5))
         held, locked_at = None, None     # the track once it was read, and when
         try:
             while time.monotonic() < deadline and not self.stop_asked:
-                if dimmed is None and time.monotonic() - started >= foil_after:
+                waited = time.monotonic() - started
+                if not two_light and waited >= two_after and waited < foil_after + 60:
+                    # looks under one light bar at a time: a foil's shine cancels out
+                    switch = getattr(self.scanner, "set_two_light", None)
+                    two_light = bool(switch(True)) if callable(switch) else False
+                    if two_light:
+                        card["two_light"] = True
+                        foil_after = max(foil_after, float(getattr(config, "SORT_TWO_LIGHT_DIM_AFTER", 6.5)))
+                    else:
+                        two_after = float("inf")
+                if dimmed is None and waited >= foil_after:
                     dimmed = self._dim_lights()     # a second look with less glare (foils)
                     card["dimmed"] = dimmed is not None
                 with self.scanner.lock:
@@ -790,6 +802,13 @@ class SortRun:
                         track, held, locked_at = None, None, None
                 time.sleep(0.05)
         finally:
+            if two_light:
+                try:
+                    self.scanner.set_two_light(False)
+                except Exception:
+                    log.exception("Couldn't put both light bars back on")
+                if dimmed is None:
+                    time.sleep(float(getattr(config, "SORT_LIGHTS_SETTLE", 1.0)) / 2)
             # Always put the bars back, also when a double feed stops the run mid-look:
             # left at 8 % the camera crawled at 4 fps and looked frozen (2026-11-08).
             if dimmed is not None:

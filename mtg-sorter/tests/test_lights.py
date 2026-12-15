@@ -214,3 +214,44 @@ def test_unchanged_colors_are_sent_again(spi, monkeypatch):
     time.sleep(1.3)
     sent = [w for w in spi.writes]
     assert len(sent) >= 2 and sent[-1] == sent[0]       # the same frame, more than once
+
+
+def test_one_bar_at_a_time_and_both_again(lights):
+    """A foil's shine lies somewhere else under each light bar: the sorter lights one half
+    of the LEDs at a time for its looks at a glaring card (Scanner._two_light_picture)."""
+    lights.update({"count": 16, "brightness": 25, "effect": "solid", "on": True, "card": {"count": 0}})
+    full, _ = lights.render(0.0)
+    assert len(full) == 16 and full.any(axis=1).all()
+    lights.only("a")
+    px, _ = lights.render(0.0)
+    assert px[:8].any(axis=1).all() and not px[8:].any()
+    lights.only("b")
+    px, _ = lights.render(0.0)
+    assert not px[:8].any() and px[8:].any(axis=1).all()
+    lights.only(None)
+    assert (lights.render(0.0)[0] == full).all()
+    assert lights.settings["count"] == 16 and L.load_settings()["brightness"] == 25      # nothing saved
+
+
+def test_two_pictures_under_one_bar_each_lose_the_shine(db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(config, "TWO_LIGHT_SETTLE", 0.0)
+    scanner = Scanner(db, None, source=None)
+    art = np.full((120, 80, 3), 90, np.uint8)
+    lit = {"a": art.copy(), "b": art.copy()}
+    lit["a"][10:40, 10:40] = 250           # the shine under the first bar...
+    lit["b"][70:100, 40:70] = 250          # ...lies elsewhere under the second
+
+    class Bars:
+        now, calls = None, []
+        def only(self, half):
+            self.now = half
+            self.calls.append(half)
+    bars = Bars()
+    scanner.lights = bars
+    monkeypatch.setattr(scanner, "_fresh_seen", lambda timeout=0.5: lit[bars.now])
+    assert scanner.set_two_light(True) is True
+    assert (scanner._two_light_picture() == art).all()
+    scanner.set_two_light(False)
+    assert bars.calls == ["a", "b", None] and scanner.two_light is False
+    scanner.lights = None                   # no bars: nothing to do, and no harm
+    assert scanner.set_two_light(True) is False and scanner._two_light_picture() is None

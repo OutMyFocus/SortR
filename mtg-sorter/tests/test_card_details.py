@@ -164,3 +164,37 @@ def test_a_sort_run_saves_a_foil_as_foil_and_the_printing_its_small_print_names(
     other = {"n": 2}
     run._details(other, SimpleNamespace(id=8, card=None, status="unknown", saved=False))
     assert "foil" not in other and run._extra == {}
+
+
+def test_a_card_not_read_at_once_gets_looks_under_one_light_bar_at_a_time(monkeypatch):
+    """Foils whose shine covered the art went unread at every brightness (2026-12-15): the
+    run asks the scanner for two-light looks first, and dims the bars only later."""
+    import threading
+    from types import SimpleNamespace
+    from mtgscanner import config
+    from mtgscanner.sort_run import SortRun
+    monkeypatch.setattr(config, "SORT_TWO_LIGHT_AFTER", 0.0)
+    monkeypatch.setattr(config, "SORT_TWO_LIGHT_DIM_AFTER", 60.0)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 0.0)
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 0.2)
+    monkeypatch.setattr(config, "SORT_RECOGNIZE_SECONDS", 0.2)
+    monkeypatch.setattr(config, "SORT_LIGHTS_SETTLE", 0.0)
+    calls = []
+
+    class Lights:
+        settings = {"brightness": 25}
+        def update(self, raw): calls.append(("brightness", raw))
+    scanner = SimpleNamespace(lock=threading.Lock(), lights=Lights(), tracks=[],
+                              set_two_light=lambda on: calls.append(("two", on)) or True)
+    run = SortRun(None, scanner, None)
+    monkeypatch.setattr(run, "_read", lambda card, fed_at: None)
+    row = {"fed_at": 0.0}
+    assert run._look(row) is None
+    assert calls == [("two", True), ("two", False)]        # both bars back on, and never dimmed
+    assert row["two_light"] is True and not row.get("dimmed")
+    # a scanner that can't (no bars): dimmed as before
+    calls.clear()
+    scanner.set_two_light = lambda on: calls.append(("two", on)) or False
+    row = {"fed_at": 0.0}
+    run._look(row)
+    assert ("two", True) in calls and any(c[0] == "brightness" for c in calls) and row["dimmed"] is True
