@@ -293,6 +293,7 @@ class Scanner:
         # the looks at the pictures (pause_looks) whenever it isn't reading a card.
         self.sorting = False
         self.look_paused = False
+        self.two_light = False        # a sort run's look at a glaring card: see _two_light_picture
         self._bare_refused = 0      # bare-bed pictures refused in a row (note_bare_bed)
         # The Mault sorter's run: its card is looked for anywhere in the picture, whatever
         # the Scan page's mode. Slots drawn for a table (or for another machine) aren't where
@@ -766,6 +767,43 @@ class Scanner:
                 return view.straighten(frame, straight) if straight else frame
         return self._seen
 
+    def _two_light_picture(self):
+        """One picture of the bed without a foil's shine: a picture under each of the two
+        light bars alone (Lights.only), and at every spot the darker of the two. A shine is
+        a reflection of a lamp, so it lies somewhere else under each bar, while the card's
+        print is the same under both. Seen 2026-12-15: foils whose shine covered the art
+        went unread at every brightness. None when the lights can't do it or a picture
+        doesn't come; the lights stay on their last half until two_light is switched off
+        (set_two_light), so the camera's exposure settles."""
+        lights = self.lights
+        if lights is None or not callable(getattr(lights, "only", None)):
+            return None
+        shots = []
+        try:
+            for half in ("a", "b"):
+                lights.only(half)
+                time.sleep(float(config.TWO_LIGHT_SETTLE))
+                shot = self._fresh_seen(1.0)
+                if shot is None:
+                    return None
+                shots.append(shot)
+        except Exception:
+            return None
+        if shots[0].shape != shots[1].shape:
+            return None
+        return np.minimum(shots[0], shots[1])
+
+    def set_two_light(self, on: bool):
+        """Start or end the looks under one light bar at a time (a sort run's glaring card)."""
+        self.two_light = bool(on) and self.lights is not None and callable(getattr(self.lights, "only", None))
+        if not self.two_light and self.lights is not None and callable(getattr(self.lights, "only", None)):
+            try:
+                self.lights.only(None)
+            except Exception:
+                pass
+        self._last_small = None
+        return self.two_light
+
     def card_details(self, track):
         """Foil or not, and the exact printing by the card's small print (card_details.py),
         for a card the scanner has read. Takes a second or so: not to be called with the
@@ -1025,7 +1063,10 @@ class Scanner:
         if self._still(frame) and time.monotonic() - self._last_look < 1 / max(0.5, config.SCAN_IDLE_FPS):
             return      # nothing has changed: no need to look again so soon
         self._last_look = time.monotonic()
-        if self.straight:
+        merged = self._two_light_picture() if self.two_light and self.sorting else None
+        if merged is not None:
+            frame = merged
+        elif self.straight:
             frame = view.straighten(frame, self.straight)
         self._seen = frame
         self.process(frame)

@@ -381,6 +381,12 @@ SORT_QUICK_LOOKS = 1
 # A sort run reads each card's small print and looks at its shine before saving it: foil or
 # not, and the exact printing (card_details.py).
 SORT_CARD_DETAILS = True
+# A card not read after this long is looked at under one light bar at a time, the two
+# pictures put together without the shine (Scanner._two_light_picture); the bars are only
+# dimmed (SORT_FOIL_AFTER) if that doesn't read it either.
+SORT_TWO_LIGHT_AFTER = 2.0
+SORT_TWO_LIGHT_DIM_AFTER = 6.5
+TWO_LIGHT_SETTLE = 0.3        # from switching bars to a picture lit by the new one
 SMALL_PRINT_SECONDS = 1.5     # how long reading one card's small print may take
 SORT_PRINTING_WAIT = 1.5
 # A card not read in that time stays in module 1, and the run waits for you on the Machine page

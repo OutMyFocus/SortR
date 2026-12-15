@@ -229,6 +229,7 @@ class Lights:
         self._held = 0            # > 0 while a feed watches the camera: the picture must not change
         self._held_at = 0.0
         self._dim = None          # percent: every LED at most this bright for now (see dim)
+        self._only = None         # "a" or "b": only that half of the LEDs is lit for now (see only)
         self._wake = threading.Event()
         self._thread = None
         self.started = time.monotonic()
@@ -302,6 +303,12 @@ class Lights:
             level = card["brightness"] if self._dim is None else min(card["brightness"], self._dim)
             px[:] = to_rgb(card["color"]) * level / 100
         px = limit_power(np.vstack([status, px]), config.LIGHTS_MAX_AMPS)
+        if self._only is not None and len(px) >= 2:
+            half = len(px) // 2
+            if self._only == "a":
+                px[half:] = 0
+            else:
+                px[:half] = 0
         return np.clip(np.rint(px), 0, 255).astype(np.uint8), moving
 
     def hold(self):
@@ -327,6 +334,16 @@ class Lights:
         Only for now: nothing is saved, so a restart comes back at the saved brightness."""
         with self.lock:
             self._dim = None if level is None else _number(level, 0, 100, "Brightness")
+        self._wake.set()
+
+    def only(self, half=None):
+        """Light only the first ("a") or the second ("b") half of the LEDs for now; only(None)
+        lights them all again. The two halves are the two light bars over the sorter's bed,
+        and a foil's shine lies somewhere else under each: the scanner takes a picture under
+        each and keeps the darker of the two at every spot (Scanner.two_light). Nothing is
+        saved."""
+        with self.lock:
+            self._only = half if half in ("a", "b") else None
         self._wake.set()
 
     def _render_status(self, now: float) -> tuple[np.ndarray, bool]:
