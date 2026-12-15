@@ -1699,7 +1699,7 @@ def test_a_card_that_stays_on_the_module_stops_the_run(camera_on, mault_one, mac
     client.post("/api/machine/sort", json={"rules": to_bin_1()})
     d = tm.sort_done(client)
     assert d["done"].startswith("a card is still on the module after the push"), d
-    assert module.drops == [1, 1] and module.on                     # no second card fed on top of it
+    assert module.drops == [1] * config.MAULT_DROP_TRIES and module.on                    # no second card fed on top of it
     assert machine.run is None and machine.feeding is False
 
 
