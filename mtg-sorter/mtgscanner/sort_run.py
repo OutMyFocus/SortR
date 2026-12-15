@@ -101,7 +101,14 @@ class SortRun:
         """`rules`: Bins page rules sent with the start (from the server); else the saved ones.
         `save` False: the cards are in the collection already (they're being sorted again,
         or it's a later pass of sorting in passes), so they're read and dropped, not saved."""
-        rules = sort_rules.clean(rules) if isinstance(rules, dict) else sort_rules.machine_rules()
+        if isinstance(rules, dict):
+            rules = sort_rules.clean(rules)
+        else:
+            # Started on the Pi's own page: the site's Bins rules while the server is around
+            # (they carry its decks and wishlist), else this sorter's own.
+            from .pi_sync import server_rules
+            got = server_rules()
+            rules = sort_rules.clean(got) if got else sort_rules.machine_rules()
         # Decks, wishlist and copies owned, from here unless the server sent them along.
         try:
             collection = self.scanner.collection()

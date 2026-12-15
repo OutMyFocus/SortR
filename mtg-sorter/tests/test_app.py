@@ -882,6 +882,30 @@ def test_each_look_of_a_sort_run_gets_a_little_longer(db, tmp_path, monkeypatch)
     assert round(given[-1] / step) == 1
 
 
+def test_a_sort_runs_first_look_skips_the_slow_edge_search(db, tmp_path, monkeypatch):  # noqa: F811
+    """Live run 2026-12-15: with the edge search on every look, cards that read in under a
+    second took 9-16 s on the Pi. The first look at a card is quick; later ones are careful."""
+    import app
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    scanner.min_card = 0.15
+    given = []
+
+    def fake_identify(matcher, frame, outlines, refine=True, printing=None, deadline=None, **kw):
+        given.append(refine)
+        return app.Match(np.asarray(outlines[0], np.float32), None, 99, 0, None, [])
+    monkeypatch.setattr(app, "identify_outlines", fake_identify)
+    monkeypatch.setattr(app, "find_cards", lambda f, **kw: [[CARD_IN_PHOTO]])
+    monkeypatch.setattr(config, "FILL_TRY_SECONDS", 1e9)
+    scanner._fill_tried = time.monotonic()
+    picture = photograph(fake_card(1))
+    scanner.sorting = True
+    with scanner.lock:
+        scanner.forget_tracks()
+    for _ in range(3):
+        scanner.process(picture)
+    assert given == [False, True, True]
+
+
 def test_a_sort_run_saves_its_cards_itself_and_keeps_its_table(db, tmp_path, monkeypatch):  # noqa: F811
     """Two things the scanner did on its own during a run, behind the run's back: Auto saved
     the card the moment it read, before its printing was settled; and each blink of the

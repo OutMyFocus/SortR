@@ -1238,8 +1238,9 @@ class Scanner:
         # A sort run's card lies in the module, and where cards lie (card_spot) can be a few
         # percent off (the camera got bumped, the card stopped a little early): there the
         # outline's sides are moved until the card reads for sure (search_edges, sure reads
-        # only). Without it clear cards in plain view went unread (2026-12-15).
-        careful = self.min_card is None or self.sorting
+        # only). Without it clear cards in plain view went unread (2026-12-15). It takes
+        # seconds on the Pi, so the first look at each card goes without it: most cards
+        # read there in under a second, and only a card that didn't gets the careful looks.
         # A sort run is waiting for this card: a picture that reads as nothing mustn't keep
         # the camera from the next one for long (identify_outlines' deadline). Each look at
         # the card gets longer than the one before, so a card that only reads on a late try
@@ -1248,6 +1249,7 @@ class Scanner:
         if self.sorting and jobs:
             self._table_looks += 1
             deadline = time.monotonic() + float(config.SORT_LOOK_SECONDS) * self._table_looks
+        careful = self.min_card is None or (self.sorting and self._table_looks > config.SORT_QUICK_LOOKS)
         found = (
             list(
                 self._pool.map(
