@@ -82,3 +82,18 @@ def test_how_crooked_a_card_lies_is_measured_from_its_outline():
     assert run._tilt(lying(12)) == 12.0 and run._tilt(lying(-12)) == 12.0
     assert run._tilt(lying(90)) == 0.0 and run._tilt(lying(80)) == 10.0
     assert run._tilt(None) is None and run._tilt(SimpleNamespace(corners=None)) is None
+
+
+def test_how_far_to_one_side_a_card_lies_is_measured_against_where_cards_lie():
+    import threading
+    from types import SimpleNamespace
+    from mtgscanner.sort_run import SortRun
+    spot = [[0.2, 0.3], [0.8, 0.3], [0.8, 0.7], [0.2, 0.7]]       # middle x 0.5 of 1000 px = 500
+    scanner = SimpleNamespace(lock=threading.Lock(), card_spot=spot, frame_size=(1000, 2000))
+    run = SortRun(None, scanner, None)
+    card = lambda x0: SimpleNamespace(corners=np.array([[x0, 600], [x0 + 400, 600], [x0 + 400, 1160], [x0, 1160]], float))
+    assert run._aside(card(300)) == 0.0                 # middle 500: where cards lie
+    assert run._aside(card(380)) == 0.2                 # 80 px of a 400 px wide card to the right
+    assert run._aside(card(260)) == -0.1
+    scanner.card_spot = None
+    assert run._aside(card(300)) is None

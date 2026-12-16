@@ -774,6 +774,9 @@ class SortRun:
         tilt = self._tilt(track)
         if tilt is not None:
             card["tilt"] = tilt
+        aside = self._aside(track)
+        if aside is not None:
+            card["aside"] = aside
         self._details(card, track)
         tray = self._finish(card, track, rules, fallback)
         if self._mault():
@@ -874,6 +877,27 @@ class SortRun:
         dx, dy = max(edges, key=lambda e: float(np.hypot(*e)))      # the card's long side
         off = math.degrees(math.atan2(float(dy), float(dx))) % 90.0
         return round(min(off, 90.0 - off), 1)
+
+    def _aside(self, track) -> float | None:
+        """How far the card lies to the right (+) or left (-) of where cards usually lie
+        (Scanner.card_spot), as a share of its width; None without an outline or a spot.
+        Nic, 2026-12-16: the feeder roller sends cards in a little crooked, off to one side."""
+        spot = getattr(self.scanner, "card_spot", None)
+        size = getattr(self.scanner, "frame_size", None)
+        if track is None or spot is None or not size:
+            return None
+        with self.scanner.lock:
+            corners = getattr(track, "corners", None)
+            if corners is None:
+                return None
+            quad = np.asarray(corners, np.float32).reshape(-1, 2)
+        spot = np.asarray(spot, np.float32).reshape(-1, 2) * np.array(size[:2], np.float32)
+        if quad.shape != (4, 2) or spot.shape != (4, 2):
+            return None
+        width = min(float(np.linalg.norm(quad[1] - quad[0])), float(np.linalg.norm(quad[3] - quad[0])))
+        if width <= 0:
+            return None
+        return round((float(quad[:, 0].mean()) - float(spot[:, 0].mean())) / width, 2)
 
     def _by_name(self, card: dict):
         """The card wasn't read by its art in time: read its name (Scanner.read_by_name).
