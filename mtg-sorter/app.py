@@ -94,6 +94,12 @@ SETTINGS_FILE = (
 )  # camera and "collect" picked on the page, for next time
 
 
+def pinned_bare_files():
+    """Where Bed is empty keeps the bare bed (Scanner.pin_bare_bed): the small grey picture
+    and the view it was taken in."""
+    return config.DATA_DIR / "bare_bed.png", config.DATA_DIR / "bare_bed.json"
+
+
 class DemoSource:
     """Pretends to be a camera: shows each photo for a few seconds, with a blank gap
     in between (like taking one card away and putting the next one down)."""
@@ -295,6 +301,13 @@ class Scanner:
         self.look_paused = False
         self.two_light = False        # a sort run's look at a glaring card: see _two_light_picture
         self._bare_refused = 0      # bare-bed pictures refused in a row (note_bare_bed)
+        # The bare bed as it was when Bed is empty was pressed (pin_bare_bed): kept on disk, so
+        # it outlasts a restart and every run, and a run's own "bare" picture is only taken
+        # when it looks like this one (Nic, 2026-12-16: "when I check the box that says the
+        # bed is empty I want it to remember that's the bed and it doesn't have any cards").
+        self.pinned_bare = None
+        self._pinned_view = None    # the view (rotate, crop, straight) it was taken in
+        self._load_pinned_bare()
         # The Mault sorter's run: its card is looked for anywhere in the picture, whatever
         # the Scan page's mode. Slots drawn for a table (or for another machine) aren't where
         # its card lies, and nobody sees the sorter's own Scan page to notice (its pages send
@@ -857,6 +870,54 @@ class Scanner:
             track.checked_at, track.checked_time, track.missing = track.center, now, 0
         return track
 
+    def _view_key(self):
+        return {"rotate": self.rotate, "crop": self.crop, "straight": self.straight}
+
+    def _load_pinned_bare(self):
+        try:
+            meta = json.loads(pinned_bare_files()[1].read_text())
+            look = cv2.imread(str(pinned_bare_files()[0]), cv2.IMREAD_GRAYSCALE)
+        except (OSError, ValueError):
+            return
+        if look is not None and isinstance(meta, dict):
+            self.pinned_bare, self._pinned_view = look, meta
+
+    def pinned(self):
+        """The bare bed pressed with Bed is empty, while the picture is still turned, cropped
+        and straightened as it was then (else it shows another view: press again)."""
+        if self.pinned_bare is None or self._pinned_view != json.loads(json.dumps(self._view_key())):
+            return None
+        return self.pinned_bare
+
+    def pin_bare_bed(self, frame=None, save: bool = True) -> bool:
+        """Bed is empty: remember the picture now as the bare bed for good (on disk with
+        `save`). False with no picture."""
+        if frame is None:
+            frame = self._fresh_seen()
+            frame = self._seen if frame is None else frame
+        if frame is None:
+            return False
+        self.pinned_bare = bare_look(frame)
+        self._pinned_view = json.loads(json.dumps(self._view_key()))
+        self.bare_bed, self._bare_refused = self.pinned_bare, 0
+        if save:
+            try:
+                config.DATA_DIR.mkdir(exist_ok=True)
+                cv2.imwrite(str(pinned_bare_files()[0]), self.pinned_bare)
+                pinned_bare_files()[1].write_text(json.dumps(self._pinned_view))
+            except OSError:
+                pass
+        return True
+
+    def forget_pinned_bare(self, save: bool = True):
+        self.pinned_bare = self._pinned_view = None
+        if save:
+            for f in (pinned_bare_files()[0], pinned_bare_files()[1]):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+
     def note_bare_bed(self, on: bool = True) -> bool:
         """The sorter says no card is under the camera right now (its gate is clear, the
         next card not fed yet): remember a picture taken now, so the card that comes is
@@ -865,6 +926,25 @@ class Scanner:
         if frame is None:
             self.bare_bed, self._bare_refused = None, 0
             return False
+        pinned = self.pinned()
+        if pinned is not None:
+            # Bed is empty was pressed: a new picture is the bare bed only when it looks like
+            # that one where cards lie (the light drifts a little); else the pressed one is,
+            # however many come in a row (a card lying there is never taken for the bed).
+            try:
+                changed = changed_mask(frame, pinned)
+            except cv2.error:
+                changed = None
+            share = 1.0
+            if changed is not None:
+                mask = changed[0]
+                share = (changed_share(mask, self._spot_rect(frame), frame.shape) if self.card_spot is not None
+                         else cv2.countNonZero(mask) / float(mask.size))
+            if share < config.BARE_NOT_BARE:
+                self.bare_bed, self._bare_refused = bare_look(frame), 0
+            else:
+                self.bare_bed, self._bare_refused = pinned, self._bare_refused + 1
+            return True
         old = self.bare_bed
         if old is not None and self._bare_refused < config.BARE_KEEP_MAX:
             # The gate reads clear as soon as the card has slid off its sensor, while the
@@ -1733,6 +1813,7 @@ class Scanner:
                          "auto_straight": self.auto_straight,
                          "min_card": self.min_card, "bed_box": self.bed_box,
                          "empty_bed": self.empty_bed is not None,
+                         "bare_pinned": self.pinned() is not None,
                          "straight_samples": len(self._auto_straight.samples),
                          "straight_refused": self._auto_straight.last_refused},
                 "camera": camera_info(self._next_source or self.source),
@@ -2152,11 +2233,16 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                 # "now": the bed is bare, remember it; null: forget it
                 if body["empty_bed"] is None:
                     sc.empty_bed = sc.empty_look = None
+                    sc.forget_pinned_bare(save=remember)
                     if remember:   # a phone or desk scanner only forgets its own
                         save_settings(empty_bed=None, empty_look=None)
                 elif body["empty_bed"] == "now":
-                    if not sc.remember_empty_bed(save=remember):
-                        return jsonify({"error": "Turn on Whole cards only first (it marks where the bed is)"}), 400
+                    # the bare bed for good (pin_bare_bed), and its fingerprint in the bed box
+                    # when Whole cards only marks one (remember_empty_bed)
+                    pinned = sc.pin_bare_bed(save=remember)
+                    boxed = sc.remember_empty_bed(save=remember)
+                    if not pinned and not boxed:
+                        return jsonify({"error": "No picture from the camera yet: try again in a moment"}), 400
                     sc.forget_tracks()
                 else:
                     return jsonify({"error": "empty_bed must be \"now\" or null"}), 400

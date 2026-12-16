@@ -931,8 +931,8 @@
     $("wholeCardsBtn").hidden = !anyCam || cropping;
     $("wholeCardsBtn").setAttribute("aria-pressed", v.min_card != null);
     $("wholeCardsBtn").textContent = v.min_card != null ? "Whole cards only: on" : "Whole cards only: off";
-    $("emptyBedBtn").hidden = !machineCam || cropping || v.min_card == null;
-    $("emptyBedBtn").textContent = v.empty_bed ? "Bed is empty ✓" : "Bed is empty";
+    $("emptyBedBtn").hidden = !machineCam || cropping;
+    $("emptyBedBtn").textContent = (v.bare_pinned || v.empty_bed) ? "Bed is empty ✓" : "Bed is empty";
   }
   $("wholeCardsBtn").onclick = async () => {
     const on = state?.view?.min_card == null;
@@ -952,7 +952,7 @@
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return toast(d.error || "Couldn't look at the bed");
     render(d);
-    toast("Got it: the bare bed won't be read as a card");
+    toast("Got it: this is the bare bed. It's remembered, also after a restart, until the picture is turned or cropped");
   };
   $("autoStraightBtn").onclick = async () => {
     const on = !(state?.view?.auto_straight);
@@ -978,7 +978,7 @@
   function viewNote(before) {
     const v = state?.view || {};
     if (before?.min_card != null && v.min_card == null) return " Turn on Whole cards only again.";
-    if (before?.empty_bed && !v.empty_bed) return " Press Bed is empty again, with the bed bare.";
+    if ((before?.empty_bed && !v.empty_bed) || (before?.bare_pinned && !v.bare_pinned)) return " Press Bed is empty again, with the bed bare.";
     return "";
   }
   $("cropBtn").onclick = () => setCropping(!cropping);
