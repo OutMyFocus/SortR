@@ -129,7 +129,7 @@ def _ocr(black) -> str:
     return out.stdout.decode("utf-8", "replace").strip()
 
 
-def read_name(matcher, frame, corners, until: float) -> tuple[str | None, float, str, bool]:
+def read_name(matcher, frame, corners, until: float, tried: list | None = None) -> tuple[str | None, float, str, bool]:
     """(card name, how alike, text, head down?) read off the card with these corners,
     either way up."""
     best = (None, 0.0, "", False)
@@ -143,6 +143,8 @@ def read_name(matcher, frame, corners, until: float) -> tuple[str | None, float,
                 if time.monotonic() > until:
                     return best
                 text = _ocr(black)
+                if tried is not None and len(_key(text)) >= 3 and len(tried) < 12:
+                    tried.append(text[:40])
                 name, alike = lookup(matcher, text)
                 if name is not None and alike > best[1]:
                     best = (name, alike, text, flip)
@@ -187,9 +189,10 @@ def _plain_printing(card: Card) -> bool:
     return len(card.set_code) == 3 and str(card.collector_number).isdigit()
 
 
-def read(matcher, frame, quads, seconds: float = 6.0) -> NameRead | None:
+def read(matcher, frame, quads, seconds: float = 6.0, tried: list | None = None) -> NameRead | None:
     """The card lying in one of these outlines, by its name. None: no name could be read
-    for sure, or the picture doesn't look like a card of that name."""
+    for sure, or the picture doesn't look like a card of that name. `tried`: a list that
+    gets what was read on the way, for the run's record."""
     if frame is None or not collector_line.available():
         return None
     until = time.monotonic() + seconds
@@ -198,12 +201,14 @@ def read(matcher, frame, quads, seconds: float = 6.0) -> NameRead | None:
         if time.monotonic() > until:
             break
         corners = np.asarray(corners, np.float32)
-        name, alike, text, flip = read_name(matcher, frame, corners, until)
+        name, alike, text, flip = read_name(matcher, frame, corners, until, tried)
         if name is None:
             continue
         card, far = _printing(matcher, frame, corners, name)
         if card is None or far is None or far > limit:
             log.info("Read the name %r (%s) but the picture is %s from it: not taken", name, text, far)
+            if tried is not None:
+                tried.append(f"{name}: picture too far ({far})")
             continue
         try:
             line = collector_line.read(frame, corners, flip, LINE_SECONDS)

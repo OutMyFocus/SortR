@@ -90,8 +90,9 @@ def test_a_sort_run_reads_the_name_of_a_card_its_art_did_not_read(monkeypatch):
     class Scanner:
         lock = threading.Lock()
 
-        def read_by_name(self, since):
+        def read_by_name(self, since, tried=None):
             asked.append(since)
+            tried.append("Rite of Flarne")
             return found if len(asked) == 1 else None
 
         def pause_looks(self, on):
@@ -100,6 +101,7 @@ def test_a_sort_run_reads_the_name_of_a_card_its_art_did_not_read(monkeypatch):
     row = {"n": 1, "fed_at": 12.5}
     assert run._by_name(row) is found and asked == [12.5]
     assert row["by_name"] is True and paused == [True]            # no look un-reads it before it is saved
+    assert row["name_tried"] == ["Rite of Flarne"]                # what was read on the way, for the record
     other = {"n": 2}
     assert run._by_name(other) is None and "by_name" not in other and paused[-1] is False
     monkeypatch.setattr(config, "SORT_READ_NAMES", False)
@@ -112,16 +114,23 @@ def test_the_scanner_makes_a_card_read_by_its_name_a_read_card(monkeypatch):
     rite = card("dom", "312", "Rite of Flame")
     corners = np.array([[10, 10], [110, 10], [110, 150], [10, 150]], np.float32)
     unread = Track(1, 1, corners.copy(), status="unknown", checked_time=5.0)
-    scanner = SimpleNamespace(lock=threading.RLock(), tracks=[unread], card_spot=None, matcher=object(),
-                              _ids=iter(range(2, 9)), _fresh_seen=lambda: np.zeros((200, 200, 3), np.uint8))
+    halves = []
+    lights = SimpleNamespace(only=halves.append)
+    merged = np.full((200, 200, 3), 9, np.uint8)
+    scanner = SimpleNamespace(lock=threading.RLock(), tracks=[unread], card_spot=None, matcher=object(), lights=lights,
+                              _ids=iter(range(2, 9)), _fresh_seen=lambda: np.zeros((200, 200, 3), np.uint8),
+                              _two_light_picture=lambda: merged)
     seen = []
 
-    def read(matcher, frame, quads, seconds):
-        seen.append(len(quads))
+    def read(matcher, frame, quads, seconds, tried=None):
+        seen.append(int(frame[0, 0, 0]))
+        if frame is not merged:
+            return None                 # the lamps' glow lies on the name in the plain picture
         return card_name.NameRead(rite, quads[0], "Rite of Flame", 1.0, 88)
     monkeypatch.setattr(card_name, "read", read)
     track = app.Scanner.read_by_name(scanner, 1.0)
-    assert track is unread and seen == [1]
+    assert track is unread and seen == [0, 9]       # the plain picture, then the one without the shine
+    assert halves == [None]                         # both bars back on afterwards
     assert (track.card, track.status, track.confidence, track.saved) == (rite, "locked", "likely", False)
     assert track.streak_key == rite.id and not track.printing_pending
     monkeypatch.setattr(card_name, "read", lambda *a: None)
