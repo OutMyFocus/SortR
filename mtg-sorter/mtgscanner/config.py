@@ -381,7 +381,7 @@ SORT_QUICK_LOOKS = 1
 # A sort run reads each card's small print and looks at its shine before saving it: foil or
 # not, and the exact printing (card_details.py).
 SORT_CARD_DETAILS = True
-SORT_CHECK_CARD_GONE = True   # after a drop the scanner looks whether the card has left the module (Scanner.card_gone)
+SORT_CHECK_CARD_GONE = False  # act on the scanner's look whether the card has left the module (it is always measured: left_share)
 CARD_GONE_SHARE = 0.2      # ...this much of where cards lie still looking different from the bare module = it's still there
 CARD_GONE_SETTLE = 0.6     # ...seconds before that look, for the flaps and doors to be back
 SORT_RUNS_KEPT = 40        # a record of this many sort runs is kept on the sorter (run_log.py); 0: none

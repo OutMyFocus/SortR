@@ -445,7 +445,7 @@ class SortRun:
             tries += 1
             m.drop(bin_no)
             where = "in module 1's gate" if not self._mault_clear() else None
-            if where is None and self._module_empty(empty) is False:
+            if where is None and self._module_empty(empty, card) is False:
                 where = "on module 1 (the camera still sees it)"
             if where is None:
                 dropped = True
@@ -519,7 +519,7 @@ class SortRun:
         except Exception:
             return None
 
-    def _module_empty(self, before):
+    def _module_empty(self, before, card: dict | None = None):
         """The camera's word on whether the card has left module 1 (Machine.module_empty), or
         None when it can't say."""
         check = getattr(self.machine, "module_empty", None)
@@ -531,15 +531,25 @@ class SortRun:
             return seen
         # Without Camera calibrate the machine can't say: the scanner compares the picture
         # with the bare module it saw before the feed (Scanner.card_gone).
-        gone = getattr(self.scanner, "card_gone", None)
-        if gone is None or not getattr(config, "SORT_CHECK_CARD_GONE", True):
+        # It is measured and kept with the card for now (the run's record), and only acted
+        # on with config.SORT_CHECK_CARD_GONE: on its first run it took a bare module for
+        # a card still lying there and stopped the run on card 1 (2026-12-16).
+        measure = getattr(self.scanner, "card_left_share", None)
+        if measure is None:
             return None
         time.sleep(float(getattr(config, "CARD_GONE_SETTLE", 0.6)))    # the flaps and doors are back
         try:
-            return gone()
+            share = measure()
         except Exception:
             log.exception("Looking whether the card has left the module failed")
             return None
+        if share is None:
+            return None
+        if card is not None:
+            card["left_share"] = share
+        if not getattr(config, "SORT_CHECK_CARD_GONE", False):
+            return None
+        return share < float(getattr(config, "CARD_GONE_SHARE", 0.2))
 
     def _mault_clear(self) -> bool:
         """Has the card left module 1? Gate 1 gets config.MAULT_CLEAR_SECONDS to read empty."""
