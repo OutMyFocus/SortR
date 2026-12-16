@@ -862,10 +862,16 @@ class SortRun:
         started = time.monotonic()
         self._pause_looks(True)
         track = None
+        tried = []
         try:
-            track = ask(card.get("fed_at", 0.0))
+            try:
+                track = ask(card.get("fed_at", 0.0), tried)
+            except TypeError:
+                track = ask(card.get("fed_at", 0.0))
         except Exception:
             log.exception("Reading a card by its name failed")
+        if tried:
+            card["name_tried"] = tried[:12]     # what was read on the way, for the run's record
         if track is None:
             self._pause_looks(False)
         else:

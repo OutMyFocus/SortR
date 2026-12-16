@@ -814,10 +814,13 @@ class Scanner:
         frame = self._fresh_seen()
         return card_details.details(self.matcher, frame, corners, card)
 
-    def read_by_name(self, since: float = 0.0):
+    def read_by_name(self, since: float = 0.0, tried: list | None = None):
         """A sort run's card that its art didn't read: read its name off the picture
         (card_name.py) and make it a read card. The track of it, or None. Takes seconds:
-        not to be called with the lock held."""
+        not to be called with the lock held. The picture as it is, and when the name isn't
+        read off that, the one without a foil's shine (_two_light_picture): the lamps'
+        glows lay right on the name of the foils that stayed unread (2026-12-16).
+        `tried`: a list that gets what was read on the way."""
         from mtgscanner import card_name
         frame = self._fresh_seen()
         if frame is None:
@@ -827,7 +830,18 @@ class Scanner:
             quads = [np.array(t.corners, np.float32) for t in seen]
             if self.card_spot is not None:
                 quads.append(self._spot_rect(frame))
-        found = card_name.read(self.matcher, frame, quads, float(getattr(config, "NAME_READ_SECONDS", 6.0)))
+        seconds = float(getattr(config, "NAME_READ_SECONDS", 6.0))
+        found = card_name.read(self.matcher, frame, quads, seconds, tried)
+        if found is None and quads:
+            merged = None
+            try:
+                merged = self._two_light_picture()
+            finally:
+                only = getattr(self.lights, "only", None)
+                if callable(only):
+                    only(None)
+            if merged is not None and merged.shape == frame.shape:
+                found = card_name.read(self.matcher, merged, quads, seconds, tried)
         if found is None:
             return None
         now = time.monotonic()
