@@ -202,6 +202,10 @@ class RemoteMachine:
         return self._call("/api/machine/tune/save", {}, timeout=(2, 15))
 
     # the sort run (sort_run.py) happens on the Pi too, with the Pi's scanner
+    def bed_is_empty(self) -> dict:
+        """The Pi's scanner remembers its picture now as the bare bed (its "Bed is empty")."""
+        return self._call("/api/settings", {"empty_bed": "now"})
+
     def sort_start(self, body: dict) -> dict:
         return self._call("/api/machine/sort", body)
 
