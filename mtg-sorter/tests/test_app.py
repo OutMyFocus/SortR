@@ -1632,6 +1632,36 @@ def test_a_copy_put_down_soon_after_on_a_phone_counts_too(db, tmp_path, monkeypa
     assert rows() == 2                       # taken away, and another copy put down
 
 
+def test_bed_is_empty_on_the_server_reaches_the_sorters_own_scanner(db, tmp_path, monkeypatch):  # noqa: F811
+    """The sorting runs on the sorter's Pi, with the Pi's scanner: pressed on the server's
+    Scan page while it shows the Pi's camera, Bed is empty is remembered there too. Outside
+    a run nothing is looked for by what changed, as before."""
+    import app
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(app, "SETTINGS_FILE", tmp_path / "settings.json")
+
+    class PiCamera(FakeCamera):
+        pass
+
+    class Pi:
+        told = 0
+
+        def bed_is_empty(self):
+            self.told += 1
+
+    monkeypatch.setattr(app, "RemoteCameraSource", PiCamera)
+    pi = Pi()
+    scanner = Scanner(db, None, source=PiCamera(0))
+    client = create_app(scanner, machine=pi).test_client()
+    scanner._seen = EMPTY
+    view = client.post("/api/settings", json={"empty_bed": "now"}).get_json()["view"]
+    assert view["bare_pinned"] is True and pi.told == 1
+    assert scanner.bare_bed is None
+    scanner.source = FakeCamera(0)                                  # the server's own camera: its own business
+    client.post("/api/settings", json={"empty_bed": "now"})
+    assert pi.told == 1
+
+
 def test_bed_is_empty_is_remembered_and_a_card_is_never_taken_for_the_bed(db, tmp_path, monkeypatch):  # noqa: F811
     """Nic, 2026-12-16: "when I check the box that says the bed is empty I want it to
     remember that's the bed and it doesn't have any cards". The pressed picture outlasts a

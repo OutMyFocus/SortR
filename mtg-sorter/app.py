@@ -899,7 +899,9 @@ class Scanner:
             return False
         self.pinned_bare = bare_look(frame)
         self._pinned_view = json.loads(json.dumps(self._view_key()))
-        self.bare_bed, self._bare_refused = self.pinned_bare, 0
+        # (a run under way starts again from it at its next card; outside a run nothing is
+        # looked for by what changed, as before)
+        self.bare_bed, self._bare_refused = None, 0
         if save:
             try:
                 config.DATA_DIR.mkdir(exist_ok=True)
@@ -2164,6 +2166,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         body = request.get_json(force=True)
         sc = acting()
         remember = sc is scanner   # a phone's choices last as long as its page does
+        tell_pi = False
         with sc.lock:
             for key in ("foil", "proxy", "auto", "collect", "learn"):
                 if key in body:
@@ -2243,6 +2246,9 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                     boxed = sc.remember_empty_bed(save=remember)
                     if not pinned and not boxed:
                         return jsonify({"error": "No picture from the camera yet: try again in a moment"}), 400
+                    # The sorter's own picture, watched from the server: the Pi's scanner runs
+                    # the sorting, so it is the one that has to remember (after the lock).
+                    tell_pi = remember and isinstance(sc._next_source or sc.source, RemoteCameraSource)
                     sc.forget_tracks()
                 else:
                     return jsonify({"error": "empty_bed must be \"now\" or null"}), 400
@@ -2272,6 +2278,12 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                     sc.outline = (b, g, r)
                 except ValueError:
                     pass
+        told = getattr(machine, "bed_is_empty", None)
+        if tell_pi and told is not None:
+            try:
+                told()
+            except Exception as e:
+                return jsonify({"error": f"Remembered here, but the sorter's Pi didn't take it: {e}"}), 502
         return state_for(sc)
 
     @app.get("/api/cameras")
