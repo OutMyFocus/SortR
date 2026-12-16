@@ -47,7 +47,7 @@ import time
 
 from flask import Response, jsonify, request
 
-from . import accounts, config, health, machine_account, passes, push, sort_rules
+from . import accounts, config, health, machine_account, passes, push, run_log, sort_rules
 from .collection import set_bin
 from .sorting import card_price
 from .machine import SENSORS_OFF, PusherOff, claim, release
@@ -92,6 +92,7 @@ class SortRun:
         self.taken = {}             # wanted cards pulled this run: {name key: copies}
         self.owned, self.seen = {}, {}   # {name key: copies} before the run, and saved in it
         self.pictures = {}          # {card number: JPEG} what the camera saw of the cards it couldn't read
+        self.record = None          # this run's record on disk (run_log.py)
         self.state = {"running": False, "cards": [], "done": None, "speed": None, "max_cards": 0,
                       "waiting": None}
 
@@ -139,6 +140,8 @@ class SortRun:
             self.state = {"running": True, "cards": [], "done": None, "speed": speed,
                           "max_cards": max_cards, "started_at": time.time(), "waiting": None,
                           "save": self.save}
+            self.record = self._new_record(self.state["started_at"])
+            self.state["id"] = getattr(self.record, "id", None)
             self.thread = threading.Thread(target=self._run, args=(speed, max_cards), daemon=True)
             health.event("run", f"Sort run started (speed {speed}" + (f", {max_cards} cards" if max_cards else "") + ")")
             try:
@@ -328,6 +331,7 @@ class SortRun:
                     card["status"], card["bin"] = out["result"], None
                 with self.lock:
                     self.state["cards"].append(card)
+                self._record()
                 if out["result"] == "stuck":
                     reason = "a card is held in the slot: open the gate a little and take the card off the bed"
                     return
@@ -367,6 +371,7 @@ class SortRun:
                 self.state["running"] = False
                 self.state["waiting"] = None
                 self.state["done"] = reason
+            self._record(final=True)
             health.run_ended(reason)
 
     # --- the Mault sorter's card (2026-11-30) -------------------------------------
@@ -459,6 +464,8 @@ class SortRun:
             jpeg = take() if take is not None else None
         except Exception:
             jpeg = None
+        if self.record is not None and getattr(config, "SORT_RUNS_KEPT", 40):
+            self.record.picture(card["n"], jpeg, getattr(self.scanner, "_seen", None))
         if not jpeg:
             return
         with self.lock:
@@ -471,6 +478,26 @@ class SortRun:
                     if old.get("n") == gone:
                         old["picture"] = False     # the page offers no link to a picture that's gone
         card["picture"] = True
+
+    @staticmethod
+    def _new_record(started_at):
+        """This run's record on disk (run_log.py), or None when none are kept."""
+        if not getattr(config, "SORT_RUNS_KEPT", 40):
+            return None
+        try:
+            from . import system
+            return run_log.RunLog(started_at, (system.version() or {}).get("commit"))
+        except Exception:
+            log.exception("Couldn't start this run's record")
+            return None
+
+    def _record(self, final: bool = False):
+        if self.record is None:
+            return
+        try:
+            self.record.write(self.status(), final)
+        except Exception:
+            log.exception("Couldn't write this run's record")
 
     def picture(self, n) -> bytes | None:
         """The picture kept for card `n` of this run (or the last one), or None."""
@@ -994,6 +1021,23 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
         if not jpeg:
             return jsonify(error="No picture was kept for that card"), 404
         return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/machine/sort/runs")
+    def sort_runs():
+        """The sort runs kept on the sorter (run_log.py), newest first."""
+        return answer(lambda: {"runs": machine.sort_runs() if run is None else run_log.runs()})
+
+    @app.get("/api/machine/sort/runs/<run_id>")
+    def sort_run_record(run_id):
+        found = machine.sort_run_record(run_id) if run is None else run_log.read(run_id)
+        return jsonify(found) if found else (jsonify(error="No such run is kept"), 404)
+
+    @app.get("/api/machine/sort/runs/<run_id>/<name>")
+    def sort_run_picture(run_id, name):
+        jpeg = machine.sort_run_picture(run_id, name) if run is None else run_log.picture(run_id, name)
+        if not jpeg:
+            return jsonify(error="No such picture is kept"), 404
+        return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
     @app.post("/api/machine/sort/decide")
     def sort_decide():

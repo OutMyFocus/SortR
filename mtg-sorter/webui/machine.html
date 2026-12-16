@@ -227,6 +227,12 @@
     </div>
     <p class="sub" id="sortTally"></p>
     <table id="sortTable" hidden><thead><tr><th>#</th><th>Card</th><th>Price</th><th>Bin</th><th>Result</th><th>Time</th></tr></thead><tbody></tbody></table>
+    <details id="pastRuns">
+      <summary>Past runs</summary>
+      <p class="sub">The sorter keeps a record of its last runs: how many cards, how many it saved, how long it took, and a picture of every card it couldn't read.</p>
+      <table hidden><thead><tr><th>When</th><th>Cards</th><th>Saved</th><th>Time</th><th>How it ended</th><th>Unread cards</th></tr></thead><tbody></tbody></table>
+      <p class="sub" id="pastRunsNone" hidden>No runs are kept yet.</p>
+    </details>
   </section>
   <section class="panel" id="testPanel">
     <h2>Test run</h2>
@@ -627,6 +633,40 @@ $("testStop").onclick = async () => {
   if (!t.error) showTest(t);
 };
 pollTest();
+
+// Past runs: the sorter's own record of each run (GET /api/machine/sort/runs)
+(() => {
+  const box = document.getElementById("pastRuns");
+  if (!box) return;
+  const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+  const span = (sec) => sec == null ? "-" : sec < 90 ? `${sec} s` : `${Math.round(sec / 60)} min`;
+  async function load() {
+    let runs = [];
+    try { runs = (await (await fetch("/api/machine/sort/runs")).json()).runs || []; } catch (e) { runs = []; }
+    const table = box.querySelector("table");
+    table.hidden = runs.length === 0;
+    document.getElementById("pastRunsNone").hidden = runs.length !== 0;
+    table.querySelector("tbody").innerHTML = runs.map((r) => {
+      const when = r.started_at ? new Date(r.started_at * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : r.id;
+      const share = r.cards ? ` (${Math.round(100 * r.saved / r.cards)} %)` : "";
+      const pace = r.cards && r.seconds ? ` <small>(${Math.round(r.seconds / r.cards)} s a card)</small>` : "";
+      return `<tr><td>${esc(when)}</td><td>${r.cards}</td><td>${r.saved}${share}</td><td>${span(r.seconds)}${pace}</td><td>${esc(r.running ? "still going" : r.done || "-")}</td><td>${r.unread ? `<a href="#" data-run="${esc(r.id)}">${r.unread} unread</a>` : "none"}<div class="past-pics" hidden></div></td></tr>`;
+    }).join("");
+  }
+  box.addEventListener("toggle", () => { if (box.open) load(); });
+  box.addEventListener("click", async (e) => {
+    const a = e.target.closest("a[data-run]");
+    if (!a) return;
+    e.preventDefault();
+    const pics = a.parentElement.querySelector(".past-pics");
+    if (!pics.hidden) { pics.hidden = true; return; }
+    let run = null;
+    try { run = await (await fetch(`/api/machine/sort/runs/${a.dataset.run}`)).json(); } catch (err) { run = null; }
+    const names = ((run && run.pictures) || []).filter((n) => !n.includes("-raw"));
+    pics.innerHTML = names.length ? names.map((n) => `<a href="/api/machine/sort/runs/${esc(a.dataset.run)}/${esc(n)}" target="_blank" rel="noopener">card ${esc(n.replace(".jpg", ""))}</a>`).join(" · ") : "no pictures kept";
+    pics.hidden = false;
+  });
+})();
 </script>
 </body>
 </html>

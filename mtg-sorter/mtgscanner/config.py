@@ -381,6 +381,7 @@ SORT_QUICK_LOOKS = 1
 # A sort run reads each card's small print and looks at its shine before saving it: foil or
 # not, and the exact printing (card_details.py).
 SORT_CARD_DETAILS = True
+SORT_RUNS_KEPT = 40        # a record of this many sort runs is kept on the sorter (run_log.py); 0: none
 SORT_READ_NAMES = True     # a card its art didn't read is read by its name before it counts as unread (card_name.py)
 NAME_READ_SECONDS = 6.0    # ...for at most this long
 NAME_MAX_DISTANCE = 125    # ...and only when the picture isn't further than this from a printing of that name

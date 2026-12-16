@@ -1,0 +1,65 @@
+"""The sorter keeps a record of every sort run (run_log.py)."""
+
+import json
+
+import numpy as np
+
+from mtgscanner import config, run_log
+
+
+def test_a_run_is_kept_with_its_cards_and_the_pictures_of_unread_cards(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    rec = run_log.RunLog(1_800_000_000.0, "abc1234")
+    cards = [{"n": 1, "status": "saved", "name": "Island", "seconds": 12.0, "_private": object()},
+             {"n": 2, "status": "unknown", "seconds": 17.0}]
+    rec.picture(2, b"\xff\xd8marked", np.zeros((40, 30, 3), np.uint8))
+    rec.picture(3, None, None)                                   # nothing to keep: nothing written
+    state = {"running": True, "started_at": 1_800_000_000.0, "cards": cards, "done": None, "waiting": {"n": 2}}
+    rec.write(state)                                             # too few cards since the last write
+    assert not (rec.path / "run.json").exists()
+    rec.write(state | {"running": False, "done": "stopped"}, final=True)
+    kept = run_log.read(rec.id)
+    assert kept["version"] == "abc1234" and kept["done"] == "stopped" and "waiting" not in kept
+    assert [c["n"] for c in kept["cards"]] == [1, 2] and "_private" not in kept["cards"][0]
+    assert kept["pictures"] == ["2-raw.jpg", "2.jpg"]
+    assert run_log.picture(rec.id, "2.jpg") == b"\xff\xd8marked"
+    assert run_log.picture(rec.id, "2-raw.jpg")[:2] == b"\xff\xd8"
+    listed = run_log.runs()
+    assert len(listed) == 1 and (listed[0]["cards"], listed[0]["saved"], listed[0]["unread"]) == (2, 1, 1)
+    # only names of this shape are ever read from the folder
+    assert run_log.picture(rec.id, "../run.json") is None and run_log.picture("../x", "2.jpg") is None
+    assert run_log.read("../../etc") is None and run_log.read("20990101-000000") is None
+
+
+def test_run_json_is_written_every_few_cards_and_old_runs_are_dropped(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "SORT_RUNS_KEPT", 2)
+    rec = run_log.RunLog(1_800_000_000.0)
+    cards = [{"n": i, "status": "saved"} for i in range(1, run_log.WRITE_EVERY + 1)]
+    rec.write({"running": True, "cards": cards})
+    assert len(json.loads((rec.path / "run.json").read_text())["cards"]) == run_log.WRITE_EVERY
+    for hour in (1, 2, 3):
+        run_log.RunLog(1_800_000_000.0 + 3600 * hour).write({"cards": []}, final=True)
+    assert len(list(run_log.folder().iterdir())) == 2 and not rec.path.exists()
+
+
+def test_a_sort_run_records_itself(tmp_path, monkeypatch):
+    from mtgscanner.sort_run import SortRun
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+
+    class Scanner:
+        _seen = np.zeros((40, 30, 3), np.uint8)
+
+        def unread_picture(self):
+            return b"\xff\xd8marked"
+    run = SortRun(None, Scanner(), None)
+    run.record = run._new_record(1_800_000_000.0)
+    card = {"n": 4, "status": "unknown"}
+    run.state["cards"].append(card)
+    run._keep_picture(card)
+    monkeypatch.setattr(run, "status", lambda: dict(run.state))
+    run._record(final=True)
+    kept = run_log.read(run.record.id)
+    assert kept["pictures"] == ["4-raw.jpg", "4.jpg"] and kept["cards"][0]["picture"] is True
+    monkeypatch.setattr(config, "SORT_RUNS_KEPT", 0)
+    assert run._new_record(1_800_000_000.0) is None
