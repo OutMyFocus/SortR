@@ -114,6 +114,7 @@ def test_the_scanner_says_whether_the_card_has_left_the_module(monkeypatch):
     now = {"frame": bare}
     scanner = SimpleNamespace(bare_bed=bare_look(bare), card_spot=spot, _fresh_seen=lambda: now["frame"])
     scanner._spot_rect = lambda frame: app.Scanner._spot_rect(scanner, frame)
+    scanner.card_left_share = lambda: app.Scanner.card_left_share(scanner)
     assert app.Scanner.card_gone(scanner) is True
     now["frame"] = with_card
     assert app.Scanner.card_gone(scanner) is False
@@ -122,11 +123,13 @@ def test_the_scanner_says_whether_the_card_has_left_the_module(monkeypatch):
     # the run asks the scanner when the machine can't say, and takes the machine's word when it can
     monkeypatch.setattr(config, "CARD_GONE_SETTLE", 0.0)
     asked = []
-    looker = SimpleNamespace(lock=threading.Lock(), card_gone=lambda: asked.append(1) or False)
+    looker = SimpleNamespace(lock=threading.Lock(), card_left_share=lambda: asked.append(1) or 0.6)
+    # measured and kept with the card, but not acted on unless switched on (it stopped a run
+    # on a card that had dropped, 2026-12-16)
     run = SortRun(None, looker, SimpleNamespace(module_empty=lambda before: None))
-    assert run._module_empty(None) is False and asked == [1]
+    row = {"n": 1}
+    assert run._module_empty(None, row) is None and row["left_share"] == 0.6 and asked == [1]
+    monkeypatch.setattr(config, "SORT_CHECK_CARD_GONE", True)
+    assert run._module_empty(None, row) is False and asked == [1, 1]
     run = SortRun(None, looker, SimpleNamespace(module_empty=lambda before: True))
-    assert run._module_empty(object()) is True and asked == [1]
-    monkeypatch.setattr(config, "SORT_CHECK_CARD_GONE", False)
-    run = SortRun(None, looker, SimpleNamespace())
-    assert run._module_empty(None) is None and asked == [1]
+    assert run._module_empty(object()) is True and asked == [1, 1]      # the machine's own word stands

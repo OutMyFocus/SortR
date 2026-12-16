@@ -890,6 +890,10 @@ class Scanner:
         return True
 
     def card_gone(self) -> bool | None:
+        share = self.card_left_share()
+        return None if share is None else share < float(getattr(config, "CARD_GONE_SHARE", 0.2))
+
+    def card_left_share(self) -> float | None:
         """After a sort run dropped its card: does the module look as it did before the
         card came (the picture kept by note_bare_bed), where cards lie? False: a card is
         still there. None: can't say (no bare picture, no picture now). The Mault sorter's
@@ -910,7 +914,7 @@ class Scanner:
             share = changed_share(mask, self._spot_rect(frame), frame.shape)
         else:
             share = cv2.countNonZero(mask) / float(mask.size)
-        return share < float(getattr(config, "CARD_GONE_SHARE", 0.2))
+        return round(float(share), 3)
 
     def _with_changed(self, cards, frame):
         """The cards found, set against what changed since the bed was bare (a sort run's
