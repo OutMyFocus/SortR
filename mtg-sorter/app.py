@@ -889,6 +889,29 @@ class Scanner:
         self.bare_bed, self._bare_refused = bare_look(frame), 0
         return True
 
+    def card_gone(self) -> bool | None:
+        """After a sort run dropped its card: does the module look as it did before the
+        card came (the picture kept by note_bare_bed), where cards lie? False: a card is
+        still there. None: can't say (no bare picture, no picture now). The Mault sorter's
+        gate sensor sees one spot only, and a crooked card caught in the floor door was
+        counted as sorted (Nic, 2026-12-16)."""
+        bare = self.bare_bed
+        frame = self._fresh_seen() if bare is not None else None
+        if frame is None:
+            return None
+        try:
+            changed = changed_mask(frame, bare)
+        except cv2.error:
+            return None
+        if changed is None:
+            return None
+        mask = changed[0]
+        if self.card_spot is not None:
+            share = changed_share(mask, self._spot_rect(frame), frame.shape)
+        else:
+            share = cv2.countNonZero(mask) / float(mask.size)
+        return share < float(getattr(config, "CARD_GONE_SHARE", 0.2))
+
     def _with_changed(self, cards, frame):
         """The cards found, set against what changed since the bed was bare (a sort run's
         picture from just before the card was fed, note_bare_bed):
