@@ -63,3 +63,22 @@ def test_a_sort_run_records_itself(tmp_path, monkeypatch):
     assert kept["pictures"] == ["4-raw.jpg", "4.jpg"] and kept["cards"][0]["picture"] is True
     monkeypatch.setattr(config, "SORT_RUNS_KEPT", 0)
     assert run._new_record(1_800_000_000.0) is None
+
+
+def test_how_crooked_a_card_lies_is_measured_from_its_outline():
+    """Nic, 2026-12-16: crooked cards don't fall through the floor door."""
+    import math
+    import threading
+    from types import SimpleNamespace
+    from mtgscanner.sort_run import SortRun
+    run = SortRun(None, SimpleNamespace(lock=threading.Lock()), None)
+
+    def lying(degrees):
+        a = math.radians(degrees)
+        rot = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+        box = np.array([[0, 0], [63, 0], [63, 88], [0, 88]], float) - (31.5, 44)
+        return SimpleNamespace(corners=box @ rot.T + (300, 400))
+    assert run._tilt(lying(0)) == 0.0
+    assert run._tilt(lying(12)) == 12.0 and run._tilt(lying(-12)) == 12.0
+    assert run._tilt(lying(90)) == 0.0 and run._tilt(lying(80)) == 10.0
+    assert run._tilt(None) is None and run._tilt(SimpleNamespace(corners=None)) is None

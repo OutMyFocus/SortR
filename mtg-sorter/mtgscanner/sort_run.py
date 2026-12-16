@@ -42,8 +42,11 @@ the one the Pi uses; started on the Pi's own page, the Pi's saved rules are used
 """
 
 import logging
+import math
 import threading
 import time
+
+import numpy as np
 
 from flask import Response, jsonify, request
 
@@ -768,6 +771,9 @@ class SortRun:
             if track is None:
                 card["by_hand"] = "unread bin"
             break
+        tilt = self._tilt(track)
+        if tilt is not None:
+            card["tilt"] = tilt
         self._details(card, track)
         tray = self._finish(card, track, rules, fallback)
         if self._mault():
@@ -850,6 +856,24 @@ class SortRun:
                 time.sleep(float(getattr(config, "SORT_LIGHTS_SETTLE", 1.0)))
         card["seconds_reading"] = round(card.get("seconds_reading", 0) + time.monotonic() - started, 1)
         return track
+
+    def _tilt(self, track) -> float | None:
+        """How crooked the card lies in the module, in degrees off straight (0: square with
+        the picture), from its outline; None without one. Kept with each card in the run's
+        record: Nic, 2026-12-16, crooked cards don't fall through the floor door."""
+        if track is None:
+            return None
+        with self.scanner.lock:
+            corners = getattr(track, "corners", None)
+            if corners is None:
+                return None
+            quad = np.asarray(corners, np.float32).reshape(-1, 2)
+        if quad.shape != (4, 2):
+            return None
+        edges = [quad[1] - quad[0], quad[3] - quad[0]]
+        dx, dy = max(edges, key=lambda e: float(np.hypot(*e)))      # the card's long side
+        off = math.degrees(math.atan2(float(dy), float(dx))) % 90.0
+        return round(min(off, 90.0 - off), 1)
 
     def _by_name(self, card: dict):
         """The card wasn't read by its art in time: read its name (Scanner.read_by_name).
