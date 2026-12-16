@@ -138,12 +138,12 @@ def test_rotate_and_crop_the_picture(db, tmp_path, monkeypatch):  # noqa: F811
     client.post("/api/settings", json={"slots": [[0.5, 0.5, 1, 1]]})
 
     state = client.post("/api/settings", json={"crop": [0.5, 0.5, 1, 1]}).get_json()
-    assert state["view"] == {"rotate": 0, "crop": [0.5, 0.5, 1, 1], "straight": False, "warp": None, "keep": None, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
+    assert state["view"] == {"rotate": 0, "crop": [0.5, 0.5, 1, 1], "straight": False, "warp": None, "keep": None, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "bare_pinned": False, "straight_samples": 0, "straight_refused": None}
     assert state["slots"] == [[0, 0, 1, 1]]                      # same spot, now the whole picture
     state = client.post("/api/settings", json={"crop": [0, 0, 0.5, 0.5]}).get_json()
     assert state["view"]["crop"] == [0.5, 0.5, 0.75, 0.75]       # a crop of the crop
     state = client.post("/api/settings", json={"rotate": 90}).get_json()
-    assert state["view"] == {"rotate": 90, "crop": [0.25, 0.5, 0.5, 0.75], "straight": False, "warp": None, "keep": None, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "straight_samples": 0, "straight_refused": None}
+    assert state["view"] == {"rotate": 90, "crop": [0.25, 0.5, 0.5, 0.75], "straight": False, "warp": None, "keep": None, "auto_straight": True, "min_card": None, "bed_box": None, "empty_bed": False, "bare_pinned": False, "straight_samples": 0, "straight_refused": None}
     saved = json.loads((tmp_path / "settings.json").read_text())
     assert saved["rotate"] == 90 and saved["crop"] == [0.25, 0.5, 0.5, 0.75]
 
@@ -1630,3 +1630,32 @@ def test_a_copy_put_down_soon_after_on_a_phone_counts_too(db, tmp_path, monkeypa
     show(scanner, EMPTY, 3)
     show(scanner, card, config.STABLE_FRAMES + 2)
     assert rows() == 2                       # taken away, and another copy put down
+
+
+def test_bed_is_empty_is_remembered_and_a_card_is_never_taken_for_the_bed(db, tmp_path, monkeypatch):  # noqa: F811
+    """Nic, 2026-12-16: "when I check the box that says the bed is empty I want it to
+    remember that's the bed and it doesn't have any cards". The pressed picture outlasts a
+    restart, and a run's own bare picture with a card on it is never kept, however many come."""
+    import app
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    scanner.card_spot = (CARD_IN_PHOTO / np.float32([960, 720])).astype(np.float32)
+    assert scanner.pin_bare_bed(EMPTY)
+    pinned = scanner.pinned_bare.copy()
+    assert (tmp_path / "bare_bed.png").exists()
+    scanner._seen = photograph(fake_card(1))                        # a card left lying there
+    for _ in range(config.BARE_KEEP_MAX + 3):
+        assert scanner.note_bare_bed()
+        assert np.array_equal(scanner.bare_bed, pinned)             # the pressed bed, every time
+    scanner._seen = (EMPTY * 0.9).astype(np.uint8)                  # the bare bed, a little dimmer
+    assert scanner.note_bare_bed()
+    assert not np.array_equal(scanner.bare_bed, pinned)             # taken: it is the bed
+    again = app.Scanner.__new__(app.Scanner)                        # after a restart
+    again.pinned_bare = again._pinned_view = None
+    again._load_pinned_bare()
+    again.rotate, again.crop, again.straight = scanner.rotate, scanner.crop, scanner.straight
+    assert np.array_equal(again.pinned(), pinned)
+    again.rotate = (scanner.rotate + 90) % 360                      # the picture turned: press again
+    assert again.pinned() is None
+    scanner.forget_pinned_bare()
+    assert scanner.pinned() is None and not (tmp_path / "bare_bed.png").exists()
