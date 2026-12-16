@@ -97,3 +97,36 @@ def test_how_far_to_one_side_a_card_lies_is_measured_against_where_cards_lie():
     assert run._aside(card(260)) == -0.1
     scanner.card_spot = None
     assert run._aside(card(300)) is None
+
+
+def test_the_scanner_says_whether_the_card_has_left_the_module(monkeypatch):
+    """Nic, 2026-12-16: a crooked card caught in the floor door was counted as sorted (the
+    gate sensor sees one spot only, and the machine's own camera check needs Camera calibrate)."""
+    import threading
+    from types import SimpleNamespace
+    import app
+    from mtgscanner.sort_run import SortRun
+    from mtgscanner.vision import bare_look
+    bare = np.full((960, 540, 3), 20, np.uint8)
+    with_card = bare.copy()
+    with_card[300:700, 150:400] = 200
+    spot = np.array([[0.25, 0.3], [0.75, 0.3], [0.75, 0.75], [0.25, 0.75]], np.float32)
+    now = {"frame": bare}
+    scanner = SimpleNamespace(bare_bed=bare_look(bare), card_spot=spot, _fresh_seen=lambda: now["frame"])
+    scanner._spot_rect = lambda frame: app.Scanner._spot_rect(scanner, frame)
+    assert app.Scanner.card_gone(scanner) is True
+    now["frame"] = with_card
+    assert app.Scanner.card_gone(scanner) is False
+    scanner.bare_bed = None
+    assert app.Scanner.card_gone(scanner) is None            # no bare picture: can't say
+    # the run asks the scanner when the machine can't say, and takes the machine's word when it can
+    monkeypatch.setattr(config, "CARD_GONE_SETTLE", 0.0)
+    asked = []
+    looker = SimpleNamespace(lock=threading.Lock(), card_gone=lambda: asked.append(1) or False)
+    run = SortRun(None, looker, SimpleNamespace(module_empty=lambda before: None))
+    assert run._module_empty(None) is False and asked == [1]
+    run = SortRun(None, looker, SimpleNamespace(module_empty=lambda before: True))
+    assert run._module_empty(object()) is True and asked == [1]
+    monkeypatch.setattr(config, "SORT_CHECK_CARD_GONE", False)
+    run = SortRun(None, looker, SimpleNamespace())
+    assert run._module_empty(None) is None and asked == [1]

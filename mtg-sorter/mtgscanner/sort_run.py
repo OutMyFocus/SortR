@@ -523,11 +523,22 @@ class SortRun:
         """The camera's word on whether the card has left module 1 (Machine.module_empty), or
         None when it can't say."""
         check = getattr(self.machine, "module_empty", None)
-        if check is None or before is None:
-            return None
         try:
-            return check(before)
+            seen = None if check is None or before is None else check(before)
         except Exception:
+            seen = None
+        if seen is not None:
+            return seen
+        # Without Camera calibrate the machine can't say: the scanner compares the picture
+        # with the bare module it saw before the feed (Scanner.card_gone).
+        gone = getattr(self.scanner, "card_gone", None)
+        if gone is None or not getattr(config, "SORT_CHECK_CARD_GONE", True):
+            return None
+        time.sleep(float(getattr(config, "CARD_GONE_SETTLE", 0.6)))    # the flaps and doors are back
+        try:
+            return gone()
+        except Exception:
+            log.exception("Looking whether the card has left the module failed")
             return None
 
     def _mault_clear(self) -> bool:
