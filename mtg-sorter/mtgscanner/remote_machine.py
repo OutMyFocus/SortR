@@ -224,6 +224,32 @@ class RemoteMachine:
         data = getattr(r, "content", None)
         return data if r.status_code == 200 and data and data[:2] == b"\xff\xd8" else None
 
+    def sort_runs(self) -> list:
+        """The sort runs the Pi keeps a record of (run_log.py)."""
+        try:
+            return self._call("/api/machine/sort/runs").get("runs") or []
+        except RuntimeError:
+            return []
+
+    def sort_run_record(self, run_id) -> dict | None:
+        if not re.fullmatch(r"\d{8}-\d{6}", str(run_id)):
+            return None
+        try:
+            return self._call(f"/api/machine/sort/runs/{run_id}")
+        except RuntimeError:
+            return None
+
+    def sort_run_picture(self, run_id, name) -> bytes | None:
+        if not re.fullmatch(r"\d{8}-\d{6}", str(run_id)) or not re.fullmatch(r"\d{1,4}(-raw)?\.jpg", str(name)):
+            return None
+        headers = {KEY_HEADER: self.key} if self.key else {}
+        try:
+            r = self.http.get(f"{self.url}/api/machine/sort/runs/{run_id}/{name}", headers=headers, timeout=TIMEOUT)
+        except requests.RequestException:
+            return None
+        data = getattr(r, "content", None)
+        return data if r.status_code == 200 and data and data[:2] == b"\xff\xd8" else None
+
     def feed_zone(self) -> list:
         return self._call("/api/machine/feed_zone")["zone"]
 
