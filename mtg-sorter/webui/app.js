@@ -304,6 +304,7 @@
     showSorter(s);
     $("foilBtn").setAttribute("aria-pressed", s.foil);
     $("proxyBtn").setAttribute("aria-pressed", !!s.proxy);
+    if (window.showSaving) window.showSaving();
     $("autoBtn").setAttribute("aria-pressed", s.auto);
     $("collectBtn").setAttribute("aria-pressed", s.collect);
     $("collectSwitch").checked = s.collect;
@@ -1040,8 +1041,23 @@
   // ---------- Start sorting: the machine on its own (sort_run.py) ----------
   let sortRun = null, sortT = null;
   const cash = v => v == null ? "" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
+  // What a run does with the cards it reads, always in view beside Start sorting, so a
+  // run never sorts without saving (or saves as proxies) by surprise (Nic, 2026-12-17).
+  function showSaving() {
+    const el = $("sortSaving"); if (!el) return;
+    const running = !!sortRun?.running;
+    const proxy = running && typeof sortRun.proxy === "boolean" ? sortRun.proxy : !!state?.proxy;
+    const save = running && typeof sortRun.save === "boolean" ? sortRun.save : (proxy || !$("sortOnly").checked);
+    const mode = !save ? "off" : proxy ? "proxy" : "on";
+    el.dataset.mode = mode;
+    el.textContent = mode === "off" ? "Saving: OFF. Cards are sorted, not added to your collection."
+      : mode === "proxy" ? "Saving: ON, as proxies (Proxy is on)."
+      : "Saving: ON. Cards are added to your collection.";
+  }
+  window.showSaving = showSaving;
   function showSortRun(d) {
     sortRun = d;
+    showSaving();
     const btn = $("sortBtn"), running = !!d?.running;
     btn.classList.toggle("running", running);
     // While the machine sorts, the cards it reads show in the line under the button; the
@@ -1100,12 +1116,13 @@
     try { showSortRun(await sortApi("/api/machine/sort")); } catch (e) { /* no machine here */ }
   }
   // Sort only stays as it was left, here and on the Machine page, until it is unticked
-  sortApi("/api/machine/sort/only").then(d => { if (typeof d.sort_only === "boolean") { $("sortOnly").checked = d.sort_only; if (!sortRun?.running) showSortRun(sortRun || {}); } }).catch(() => {});
+  sortApi("/api/machine/sort/only").then(d => { if (typeof d.sort_only === "boolean") { $("sortOnly").checked = d.sort_only; showSaving(); if (!sortRun?.running) showSortRun(sortRun || {}); } }).catch(() => {});
   $("sortOnly").onchange = async e => {
     try {
       const d = await sortApi("/api/machine/sort/only", { on: e.target.checked });
       if (d.error) { e.target.checked = !e.target.checked; return toast(d.error); }
       toast(d.sort_only ? "Sort only: cards are sorted, not saved again. Stays on until you untick it." : "Cards are saved again as they are sorted.");
+      showSaving();
       if (!sortRun?.running) showSortRun(sortRun || {});
     } catch (err) { e.target.checked = !e.target.checked; toast("Couldn't reach the sorter."); }
   };
