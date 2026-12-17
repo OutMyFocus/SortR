@@ -449,7 +449,7 @@ def machine_checks(machine) -> list[dict]:
         out.append(check("feeder", "Feeder motor", "ok", "Feeder driver ready (GPIO 17 and 27)."))
     else:
         out.append(check("feeder", "Feeder motor", "warn" if ON_PI else "off",
-                         s["feeder"]["error"] or "Not available.",
+                         (s["feeder"]["error"] or "Not available.") if ON_PI else "Only on the Pi.",
                          "Check the motor driver's IN1 and IN2 wires go to GPIO 17 and 27." if ON_PI else None))
     return out
 

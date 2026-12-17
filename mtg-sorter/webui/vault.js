@@ -28,7 +28,7 @@ window.VAULT = (() => {
     cardLoad = (async () => {
       const st = await api("/api/vault");
       S.status = st;
-      if (!st.carddb || !st.carddb.cards) { onStatus(st.job === "carddb" ? "The Pi is building the card database. Try again in a minute." : "The card database isn't on the Pi yet. Settings, Prices and card data, Update now."); return null; }
+      if (!st.carddb || !st.carddb.cards) { onStatus(st.job === "carddb" ? "The card database is downloading. Try again in a minute." : "The card database isn't downloaded yet. In Settings, under Prices and card data, press Update now."); return null; }
       const saved = await IDB.get(CARDDB_KEY);
       let data = null;
       if (saved && saved.built === st.carddb.built && typeof saved.text === "string") { try { data = JSON.parse(saved.text); } catch (e) { data = null; } }
