@@ -346,6 +346,8 @@ a.bin { text-decoration: none; }
 .sorter .btn.start { font-size: 1.1em; padding: 16px; }
 .sorter .btn.start.running { background: #c8342b; }
 .sorter small { color: var(--muted); line-height: 1.35; }
+.sort-name { display: flex; gap: 6px; flex: 1 1 100%; }
+.sort-name input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; }
 .sorter .sort-only { display: flex; align-items: center; gap: 8px; font-size: .9em; cursor: pointer; }
 .sorter small b { color: var(--text); }
 .btn, .toggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); background: var(--raised);

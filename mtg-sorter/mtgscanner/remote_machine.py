@@ -218,8 +218,8 @@ class RemoteMachine:
     def sort_stop(self) -> dict:
         return self._call("/api/machine/sort/stop", {})
 
-    def sort_decide(self, action) -> dict:
-        return self._call("/api/machine/sort/decide", {"action": action})
+    def sort_decide(self, action, name=None) -> dict:
+        return self._call("/api/machine/sort/decide", {"action": action} | ({"name": name} if name else {}))
 
     def sort_picture(self, n) -> bytes | None:
         """What the Pi's camera saw of card `n` of its run (kept for cards it couldn't read)."""

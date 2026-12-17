@@ -220,6 +220,10 @@
       <button class="btn" data-decide="retry">Look again</button>
       <button class="btn" data-decide="fallback">Unread bin</button>
       <button class="btn ghost" data-decide="stop">Stop</button>
+      <form class="sort-name" id="sortNameForm" title="You know what card it is: type its name and it is sorted (and saved) as that card">
+        <input type="text" id="sortName" placeholder="Or type the card's name" autocomplete="off" autocapitalize="words" spellcheck="false" aria-label="The card's name">
+        <button class="btn" type="submit">Use this name</button>
+      </form>
       <a class="sort-pic" id="sortWaitPic" target="_blank" rel="noopener" hidden>
         <img alt="What the sorter's camera saw of this card">
         <small class="sub">What the camera saw. A box is what it took for a card: red not read, orange a guess, green read, yellow tried. The thin blue line is what changed when the card came.</small>
@@ -583,6 +587,17 @@ $("sortStart").onclick = async () => showSort(await tuneApi("/api/machine/sort",
 $("sortStop").onclick = async () => showSort(await tuneApi("/api/machine/sort/stop", {}));
 for (const b of document.querySelectorAll("[data-decide]"))
   b.onclick = async () => showSort(await tuneApi("/api/machine/sort/decide", { action: b.dataset.decide }));
+// An unread card whose name you know: type it, and it is sorted and saved as that card
+$("sortNameForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $("sortName").value.trim();
+  if (!name) return;
+  const d = await tuneApi("/api/machine/sort/decide", { action: "name", name });
+  if (d.error) return toast(d.error);
+  $("sortName").value = "";
+  toast(`Taken as ${d.named || name}`);
+  showSort(d);
+};
 tuneApi("/api/machine/sort").then(showSort).catch(() => {});
 // Sort only stays as it was left, on this page and the Scan page, until it is unticked
 tuneApi("/api/machine/sort/only").then((d) => { if (typeof d.sort_only === "boolean") $("sortNoSave").checked = d.sort_only; }).catch(() => {});
