@@ -649,6 +649,19 @@ def test_sort_only_switched_on_during_a_run_stops_the_saving(watched, quick_sort
     assert len(scanner.session) < 3          # the cards after the switch weren't saved
 
 
+def test_a_run_started_with_proxy_on_saves_its_cards_as_proxies(watched, quick_sort, db):
+    """Nic, 2026-12-17: Proxy on, Start sorting, and the cards weren't saved as proxies:
+    the switch was the server's, the run is the sorter's."""
+    client, scanner, machine, cams = watched
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))
+    assert scanner.proxy is False
+    assert client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "proxy": True}).status_code == 200
+    d = wait_sort(client)
+    assert d["proxy"] is True and len(scanner.session) == 1 and scanner.session[0]["proxy"] is True
+    assert scanner.proxy is False       # the sorter's own switch is back as it was
+
+
 def test_sort_run_recognizes_saves_and_bins_each_card(watched, quick_sort, db):
     client, scanner, machine, cams = watched
     cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))

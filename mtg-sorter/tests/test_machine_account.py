@@ -105,6 +105,14 @@ def test_a_sort_run_started_on_the_server_names_the_account(server, monkeypatch,
         machine_account.pick("sam")
     assert c.post("/api/machine/sort", json={}).status_code == 200
     assert sent[-1]["account"] == "sam"
+    # the Scan page's Proxy and Foil switches go along too (Nic, 2026-12-17: with Proxy on,
+    # the sorter's cards weren't saved as proxies)
+    assert sent[-1]["proxy"] is False and sent[-1]["foil"] is False
+    c.post("/api/settings", json={"proxy": True})
+    assert c.post("/api/machine/sort", json={}).status_code == 200
+    assert sent[-1]["proxy"] is True and sent[-1]["foil"] is False
+    assert c.post("/api/machine/sort", json={"proxy": False, "foil": True}).status_code == 200
+    assert sent[-1]["proxy"] is False and sent[-1]["foil"] is True
 
 
 def test_the_pi_notes_each_change_by_its_own_clock(folders, monkeypatch):  # noqa: F811

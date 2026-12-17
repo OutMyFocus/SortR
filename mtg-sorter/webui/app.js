@@ -1114,7 +1114,8 @@
     try {
       if (sortRun?.running) showSortRun(await sortApi("/api/machine/sort/stop", {}));
       else {
-        const d = await sortApi("/api/machine/sort", {});
+        // the Proxy and Foil switches of this page count for the run's cards
+        const d = await sortApi("/api/machine/sort", { proxy: !!state.proxy, foil: !!state.foil });
         if (d.error) toast(d.error); else { showSortRun(d); toast("Sorting. Keep your hands out of the machine."); }
       }
     } catch (e) { toast("Couldn't reach the sorter."); }
