@@ -625,10 +625,28 @@ def test_sort_only_stays_on_until_it_is_switched_off(watched, quick_sort, db):
     d = wait_sort(client)
     assert d["save"] is False and [c["bin"] for c in d["cards"]] == [2]     # sorted...
     assert len(scanner.session) == 0                                        # ...and not saved again
+    # a server that doesn't know the choice asks to save: the sorter's own choice wins
+    assert client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "save": True}).status_code == 200
+    d = wait_sort(client)
+    assert d["save"] is False and len(scanner.session) == 0
     client.post("/api/machine/sort/only", json={"on": False})
     assert client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8}).status_code == 200
     d = wait_sort(client)
     assert d["save"] is True and len(scanner.session) == 1
+
+
+def test_sort_only_switched_on_during_a_run_stops_the_saving(watched, quick_sort, db):
+    client, scanner, machine, cams = watched
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))
+    assert client.post("/api/machine/sort", json={"max_cards": 3, "speed": 0.8}).status_code == 200
+    end = time.monotonic() + 20
+    while time.monotonic() < end and not client.get("/api/machine/sort").get_json()["cards"]:
+        time.sleep(0.02)
+    client.post("/api/machine/sort/only", json={"on": True})
+    d = wait_sort(client)
+    assert d["save"] is False and len(d["cards"]) == 3
+    assert len(scanner.session) < 3          # the cards after the switch weren't saved
 
 
 def test_sort_run_recognizes_saves_and_bins_each_card(watched, quick_sort, db):
