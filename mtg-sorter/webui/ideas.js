@@ -198,5 +198,5 @@
   let folded = false;
   try { folded = localStorage.getItem(FOLD_KEY) === "1"; } catch (e) { }
   setFold(folded);
-  V.loadCards().then(() => { $("iCmd").placeholder = "Or start from any commander: type a name"; if (document.activeElement === $("iCmd")) suggest(); });
+  V.loadCards().then(() => { $("iCmd").placeholder = "Or type any commander's name"; if (document.activeElement === $("iCmd")) suggest(); });
 })();

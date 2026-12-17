@@ -410,10 +410,10 @@
     $("resetBtn").hidden = !info.custom;
     $("saveNote").className = "sub";
     $("resetBtn").textContent = piles() ? "Follow the sorter's bins again" : "Back to the original price bins";
-    $("resetBtn").title = piles() ? "Drop your own piles: your hand scans go by the sorter's bins again" : "Go back to the price bins in config.py";
+    $("resetBtn").title = piles() ? "Drop your own piles: your hand scans go by the sorter's bins again" : "Go back to the starting price bins";
     $("saveNote").textContent = d ? "Not saved yet. The counts above show what would happen."
       : piles() ? (info.custom ? "These are your saved piles." : "You're following the sorter's bins. Change anything and save to make piles of your own.")
-        : info.custom ? "These are your saved rules." : "Using the original price bins from config.py.";
+        : info.custom ? "These are your saved rules." : "Using the starting price bins.";
   }
   // ---------- where each bin is (the Mault sorter, seen from above) ----------
   // Nic (2026-12-14): "a visual representation of what number is the bins". The machine

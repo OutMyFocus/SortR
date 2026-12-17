@@ -367,7 +367,7 @@ def ideas(counts: dict[str, int], style: str = "", colors: str = "", owned_only:
     """The best commander decks your cards make, best first."""
     coll = Collection(counts, used)
     if not coll.db:
-        return {"ideas": [], "error": "The card list isn't on this computer yet. Settings, Prices and card data, Update now."}
+        return {"ideas": [], "error": "The card database isn't downloaded yet. In Settings, under Prices and card data, press Update now."}
     leaders = {r["n"]: r for r in coll.leaders()}
     if not owned_only:
         popular = sorted((r for r in coll.db.values() if can_lead(r) and r.get("e")), key=lambda r: r["e"])
