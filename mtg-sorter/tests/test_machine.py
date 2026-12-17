@@ -660,6 +660,14 @@ def test_a_run_started_with_proxy_on_saves_its_cards_as_proxies(watched, quick_s
     d = wait_sort(client)
     assert d["proxy"] is True and len(scanner.session) == 1 and scanner.session[0]["proxy"] is True
     assert scanner.proxy is False       # the sorter's own switch is back as it was
+    # sort only is for cards that are in the collection already: proxies are still saved
+    client.post("/api/machine/sort/only", json={"on": True})
+    assert client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "proxy": True}).status_code == 200
+    d = wait_sort(client)
+    assert d["save"] is True and len(scanner.session) == 2 and scanner.session[0]["proxy"] is True
+    assert client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8, "proxy": False}).status_code == 200
+    d = wait_sort(client)
+    assert d["save"] is False and len(scanner.session) == 2
 
 
 def test_sort_run_recognizes_saves_and_bins_each_card(watched, quick_sort, db):
