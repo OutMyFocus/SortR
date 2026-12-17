@@ -39,7 +39,9 @@
     return js;
   }
 
+  let loadedAt = 0;
   async function load() {
+    loadedAt = Date.now();
     try { setData(await api("/api/collection")); }
     catch (e) { $("metaText").textContent = "Can't reach the scanner. Is the app running?"; document.querySelector(".meta").classList.add("down"); }
   }
@@ -917,4 +919,20 @@
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
     syncUrl();   // drops any filter that didn't match (a set no longer in the collection)
   });
+  // The server updates prices by itself (store prices every day for valuable and new
+  // cards, Scryfall twice a day): a page left open shows them without a reload. Never
+  // while a window (card details, an edit) is open, a price refresh is running, or someone
+  // used the page in the last few minutes (the list would jump under them).
+  const PRICES_EVERY = 30 * 60 * 1000;
+  let touchedAt = 0;
+  for (const ev of ["pointerdown", "keydown", "scroll", "input"])
+    addEventListener(ev, () => { touchedAt = Date.now(); }, { passive: true, capture: true });
+  function freshPrices(e) {
+    if (document.hidden || refreshing || Date.now() - loadedAt < PRICES_EVERY) return;
+    if (!e && Date.now() - touchedAt < 5 * 60 * 1000) return;   // (coming back to the tab is fine)
+    if ([...document.querySelectorAll(".modal")].some(m => !m.hidden)) return;
+    load();
+  }
+  setInterval(() => freshPrices(), 60 * 1000);
+  document.addEventListener("visibilitychange", freshPrices);
 })();
