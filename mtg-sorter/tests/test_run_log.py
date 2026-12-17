@@ -95,6 +95,7 @@ def test_how_far_to_one_side_a_card_lies_is_measured_against_where_cards_lie():
     assert run._aside(card(300)) == 0.0                 # middle 500: where cards lie
     assert run._aside(card(380)) == 0.2                 # 80 px of a 400 px wide card to the right
     assert run._aside(card(260)) == -0.1
+    assert run._aside(card(300), axis=1) == -0.3        # middle y 880 against 1000: 120 px up the picture
     scanner.card_spot = None
     assert run._aside(card(300)) is None
 
