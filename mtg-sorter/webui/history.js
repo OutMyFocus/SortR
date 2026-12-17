@@ -77,7 +77,7 @@
         <div class="session-acts">
           ${Object.entries(x.bins).map(([b, n]) => `<span class="pill bin-chip">${esc(b)} · ${n}</span>`).join("")}
           <span class="grow"></span>
-          <button class="btn ghost" data-export="manabox"><svg><use href="#i-download"/></svg>CSV for Commander Vault</button>
+          <button class="btn ghost" data-export="manabox"><svg><use href="#i-download"/></svg>ManaBox CSV</button>
           <button class="btn ghost" data-export="moxfield"><svg><use href="#i-download"/></svg>Moxfield</button>
           <button class="btn ghost danger" data-delete><svg><use href="#i-trash"/></svg>Remove these cards</button>
         </div>

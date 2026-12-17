@@ -88,7 +88,7 @@
 .bin-map .map-title h3 { margin: 0; }
 .bin-map .map { display: grid; grid-template-columns: 1fr minmax(110px, 1fr) 1fr; gap: 10px 14px; align-items: stretch; max-width: 760px; margin: 0 auto; }
 .bin-map .spot { border-radius: calc(var(--radius) * .7); padding: 10px 12px; display: grid; gap: 2px; align-content: center; text-align: center; min-height: 86px; }
-.bin-map .bin { background: var(--c); color: #fff; border: 2px solid color-mix(in oklab, var(--c) 70%, black); }
+.bin-map .bin { background: var(--c); color: #fff; border: 2px solid color-mix(in oklab, var(--c) 70%, black); text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
 .bin-map .bin .no { font-size: 1.7rem; font-weight: 800; line-height: 1.1; }
 .bin-map .bin .nm { font-weight: 650; overflow-wrap: anywhere; }
 .bin-map .bin .tag { font-size: .76rem; opacity: .92; }
