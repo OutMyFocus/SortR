@@ -47,15 +47,32 @@
   // ---------- presets ----------
   function renderPresets() {
     // The ready-made setups are written for the sorter ("lands in bin 4"): on your own table it's a pile.
-    const say = t => piles() ? String(t).replace(/\bbin(s?)\b/g, "pile$1") : t;
+    const say = t => piles() ? String(t).replace(/\bbin(s?)\b/g, "pile$1")
+      : String(t).replace(/\bbin (\d)\b/g, (all, n) => `bin ${moved(+n)}`);
     $("presets").innerHTML = info.presets.map(p => `<button class="preset" data-id="${p.id}"><b>${esc(say(p.label))}</b><small>${esc(say(p.hint))}</small></button>`).join("");
   }
   $("presets").onclick = async e => {
     const b = e.target.closest(".preset"); if (!b) return;
     try {
       const wanted = draft.wanted;      // a preset is only the rules: keep the wanted list
-      take(await api(BASE() + "/preview", { preset: b.dataset.id, wanted }));
-      toast("Loaded. Press Save to use it");
+      const js = await api(BASE() + "/preview", { preset: b.dataset.id, wanted });
+      // The ready-made setups are written for 4 bins. On a sorter without some of them, the
+      // highest missing bin (the preset's own pile: lands, tokens, ...) goes to the end bin and
+      // any other to the next bin down that is built, instead of falling into the catch-all.
+      const t = trays(), used = new Set(js.rules.rules.map(r => r.bin));
+      const missing = [...used].filter(n => moved(n) !== n).sort((x, y) => y - x);
+      const map = {};
+      for (const n of missing) {
+        const taken = new Set([...used].filter(u => !missing.includes(u)).concat(Object.values(map)));
+        map[n] = !taken.has(END_BIN) ? END_BIN : (t.filter(x => x < n && x !== 0).pop() ?? END_BIN);
+      }
+      if (missing.length) {
+        for (const r of js.rules.rules) if (map[r.bin] !== undefined) r.bin = map[r.bin];
+        for (const n of missing) if (js.rules.names[n] && !used.has(map[n])) js.rules.names[map[n]] = js.rules.names[n];
+        take(await api(BASE() + "/preview", { ...js.rules, wanted }));
+      } else take(js);
+      const said = missing.map(n => `bin ${n} → bin ${map[n]}`).join(", ");
+      toast(missing.length ? `Loaded for this sorter's bins (${said}). Press Save to use it` : "Loaded. Press Save to use it");
     }
     catch (err) { toast(err.message); }
   };
@@ -67,6 +84,12 @@
     const all = info.trays || info.bins, m = machineInfo;
     if (piles() || !m || m.model !== "mault" || !Array.isArray(m.bins) || !m.bins.length) return all;
     return all.filter(b => m.bins.includes(b));
+  };
+  // A preset's bin that this sorter hasn't built goes to the end bin (one Mault module: bins 1, 2 and 5).
+  const END_BIN = 5;
+  const moved = n => {
+    const t = info && machineInfo ? trays() : null;
+    return !t || piles() || n === 0 || t.includes(n) || !t.includes(END_BIN) ? n : END_BIN;
   };
   // Bin 0 (the original price bins' "Unknown price") has no tray: shown only while it's used.
   const used = b => draft.fallback === b || draft.rules.some(r => r.bin === b) || (draft.wanted.on && draft.wanted.bin === b);

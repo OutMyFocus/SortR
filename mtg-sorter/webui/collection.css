@@ -37,11 +37,12 @@
 
 /* breakdown bars */
 .bars { display: grid; gap: 9px; }
-.bar-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) 76px; align-items: center; gap: 10px; font-size: .88rem; cursor: pointer;
+.bar-row { display: grid; grid-template-columns: minmax(110px, 38%) minmax(40px, 1fr) 76px; align-items: center; gap: 10px; font-size: .88rem; cursor: pointer;
   border-radius: 8px; padding: 2px 4px; margin: 0 -4px; }
 .bar-row:hover { background: var(--raised); }
 .bar-row .name { display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar-row .name i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.bar-row .name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar-row .track { display: block; height: 10px; background: var(--raised); border-radius: 999px; overflow: hidden; }
 .bar-row .fill { display: block; height: 100%; border-radius: 999px; min-width: 3px; transition: width .4s var(--ease); }
 .bar-row .n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
@@ -305,7 +306,7 @@ label.paid input { width: 6.5em; border: 1px solid var(--line); background: var(
   .results-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
   .list .hide-sm { display: none; }
   .list .show-sm { display: block; }
-  .bar-row { grid-template-columns: 86px minmax(0, 1fr) 64px; }
+  .bar-row { grid-template-columns: minmax(0, 46%) minmax(40px, 1fr) 64px; }
   .search { flex: 1 1 0; }
   .toolbar select { flex: 1 1 40%; }
   /* the filters fold away behind one button, so the cards come up first */

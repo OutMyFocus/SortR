@@ -29,7 +29,9 @@
   };
   // Each set's symbol (Scryfall's picture of it), drawn in the text color so it suits light
   // and dark. A set Scryfall has no symbol for just shows none.
-  const symbol = code => /^[a-z0-9]{2,6}$/i.test(code) ? `--sym: url('https://svgs.scryfall.io/sets/${code.toLowerCase()}.svg')` : "";
+  // Token (TFRC), substitute card (SMID) and promo (PCLB) sets have no symbol of their own: their main set's.
+  const symCode = code => { const c = code.toLowerCase(); return /^[tsp][a-z0-9]{3}$/.test(c) ? c.slice(1) : c; };
+  const symbol = code => /^[a-z0-9]{2,6}$/i.test(code) ? `--sym: url('https://svgs.scryfall.io/sets/${symCode(code)}.svg')` : "";
   function renderSets() {
     const q = $("setQ").value.trim().toLowerCase(), started = $("startedOnly").checked;
     const list = sets.filter(s => (!started || s.owned) && (!q || `${s.name} ${s.set}`.toLowerCase().includes(q)));
