@@ -183,6 +183,15 @@ class SortRun:
         self.decision = action
         return self.status()
 
+    def follow_sort_only(self, on: bool):
+        """Sort only switched on or off while this run is going: its next cards follow it."""
+        with self.lock:
+            if not self.state.get("running"):
+                return
+            self.save = not on
+            self.scanner.hold_saves = not self.save
+            self.state["save"] = self.save
+
     def status(self) -> dict:
         with self.lock:
             s = dict(self.state)
@@ -1126,8 +1135,10 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
     @app.post("/api/machine/sort")
     def sort_start():
         body = request.get_json(silent=True) or {}
-        if "save" not in body and sort_only():
-            body = body | {"save": False}     # sort only, until it is switched off again
+        # sort only, until it is switched off again. On the sorter itself it also wins over
+        # a server that asks to save (one that doesn't know the choice yet)
+        if sort_only() and (run is not None or "save" not in body):
+            body = body | {"save": False}
         if run is None:
             # the Pi sorts by the rules (and wanted list) on this server's Bins page
             # with the decks, wishlist and copies of the account the machine scans into
@@ -1174,6 +1185,8 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
         if not isinstance(body.get("on"), bool):
             return jsonify(error='"on" must be true or false'), 400
         on = set_sort_only(body["on"])
+        if run is not None:
+            run.follow_sort_only(on)     # a run that is going follows it from its next card on
         tell = getattr(machine, "set_sort_only", None) if run is None else None
         if tell is not None:    # the sorter's own pages show and use the same choice
             try:
