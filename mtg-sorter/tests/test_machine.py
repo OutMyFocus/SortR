@@ -2103,6 +2103,21 @@ def test_mault_sort_run_stops_mid_feed_when_stop_is_pressed(mault_one, machine, 
     assert d["done"] == "stopped" and module.drops == [] and machine.feeding is False
 
 
+def test_mault_feed_gives_up_after_a_few_pulses_when_the_gate_sees_no_card(mault_one, machine, monkeypatch):
+    """Nic, 2026-12-17: "the feeder occasionally spits out a ton of cards". Gate 1 missed the
+    card that had arrived and the feeder went on for 5 s, about 30 pulses, twice."""
+    client = mault_one
+    monkeypatch.setattr(config, "MAULT_FEED_PULSED_MAX", 5.0)
+    module = FakeModule(machine, monkeypatch, cards=5, pulses=10 ** 6)   # the gate never sees one
+    out = machine.feed_pulsed(speed=0.3)
+    assert out["result"] == "none" and out["pulses"] == config.MAULT_FEED_MAX_PULSES
+    module.feeds.clear()
+    client.post("/api/machine/sort", json={})
+    d = sort_done(client)
+    assert "gate 1 saw no card" in d["done"], d
+    assert len([f for f in module.feeds if not f[2]]) == 2 * config.MAULT_FEED_MAX_PULSES
+
+
 def test_mault_sort_run_lets_the_scanner_look_only_while_a_card_lies_in_the_module(mault_one, machine, monkeypatch):
     """2026-12-14: the scanner took looks all through a run. One started on the bare module,
     or on a card still sliding in, read nothing and was still going when the card had landed
