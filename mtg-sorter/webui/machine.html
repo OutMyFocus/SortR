@@ -211,7 +211,7 @@
       <label class="inline">Cards <input type="number" id="sortMax" min="0" max="1000" value="0" title="0 = until the hopper is empty"></label>
       <button class="btn primary" id="sortStart">Start sorting</button>
       <button class="btn ghost" id="sortStop">Stop</button>
-      <label class="inline" title="For cards that are in your collection already: they're read and dropped into their bins, and not saved a second time"><input type="checkbox" id="sortNoSave"> Already in my collection (sort only)</label>
+      <label class="inline" title="For cards that are in your collection already: they're read and dropped into their bins, and not saved a second time. Stays on until you untick it, here or on the Scan page"><input type="checkbox" id="sortNoSave"> Already in my collection (sort only)</label>
     </div>
     <p class="sub">More piles than bins (every color, A to Z)? <a href="/machine/passes">Sort in passes</a>.</p>
     <p class="sub" id="sortStatus"></p>
@@ -584,6 +584,13 @@ $("sortStop").onclick = async () => showSort(await tuneApi("/api/machine/sort/st
 for (const b of document.querySelectorAll("[data-decide]"))
   b.onclick = async () => showSort(await tuneApi("/api/machine/sort/decide", { action: b.dataset.decide }));
 tuneApi("/api/machine/sort").then(showSort).catch(() => {});
+// Sort only stays as it was left, on this page and the Scan page, until it is unticked
+tuneApi("/api/machine/sort/only").then((d) => { if (typeof d.sort_only === "boolean") $("sortNoSave").checked = d.sort_only; }).catch(() => {});
+$("sortNoSave").onchange = async (e) => {
+  const d = await tuneApi("/api/machine/sort/only", { on: e.target.checked });
+  if (d.error) { e.target.checked = !e.target.checked; toast(d.error); }
+  else toast(d.sort_only ? "Sort only: cards are sorted, not saved again. Stays on until you untick it." : "Cards are saved again as they are sorted.");
+};
 fetch("/api/machine/feed_zone").then((r) => r.json()).then((d) => { if (d.zone) $("feedZone").value = d.zone.join(", "); }).catch(() => {});
 $("feedZoneSave").onclick = async () => {
   const zone = $("feedZone").value.split(/[ ,]+/).filter(Boolean).map(Number);

@@ -1051,14 +1051,16 @@
     if (!d || d.error) { $("sortInfo").textContent = d?.error || ""; return; }
     const cards = d.cards || [], c = d.counts || {};
     if (!cards.length && !running) {
-      $("sortInfo").innerHTML = 'Feeds every card, reads it, saves it and drops it into the bin your <a href="/bins">Bins</a> rules give it.';
+      $("sortInfo").innerHTML = $("sortOnly").checked
+        ? 'Feeds every card, reads it and drops it into the bin your <a href="/bins">Bins</a> rules give it. Nothing is saved again.'
+        : 'Feeds every card, reads it, saves it and drops it into the bin your <a href="/bins">Bins</a> rules give it.';
       return;
     }
     const last = cards[cards.length - 1];
     const tally = (d.tally || []).map(t => `bin ${t.bin}: ${t.cards}`).join(", ");
     const now = running ? (last?.name ? `Last: <b>${last.name}</b> ${cash(last.price)} → bin ${last.bin}${last.wanted ? " (wanted)" : ""}.` : "Working…")
       : `Done: ${d.done || ""}.`;
-    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> saved (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${d.warning ? ` · <b>${d.warning}</b>` : ""}`;
+    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${d.warning ? ` · <b>${d.warning}</b>` : ""}`;
     const w = running && d.waiting;
     $("sortWait").hidden = !w;
     if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;
@@ -1084,6 +1086,16 @@
   async function pollSortRun() {
     try { showSortRun(await sortApi("/api/machine/sort")); } catch (e) { /* no machine here */ }
   }
+  // Sort only stays as it was left, here and on the Machine page, until it is unticked
+  sortApi("/api/machine/sort/only").then(d => { if (typeof d.sort_only === "boolean") { $("sortOnly").checked = d.sort_only; if (!sortRun?.running) showSortRun(sortRun || {}); } }).catch(() => {});
+  $("sortOnly").onchange = async e => {
+    try {
+      const d = await sortApi("/api/machine/sort/only", { on: e.target.checked });
+      if (d.error) { e.target.checked = !e.target.checked; return toast(d.error); }
+      toast(d.sort_only ? "Sort only: cards are sorted, not saved again. Stays on until you untick it." : "Cards are saved again as they are sorted.");
+      if (!sortRun?.running) showSortRun(sortRun || {});
+    } catch (err) { e.target.checked = !e.target.checked; toast("Couldn't reach the sorter."); }
+  };
   $("sortBtn").onclick = async () => {
     $("sortBtn").disabled = true;
     try {

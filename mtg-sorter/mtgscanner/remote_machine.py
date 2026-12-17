@@ -206,6 +206,9 @@ class RemoteMachine:
         """The Pi's scanner remembers its picture now as the bare bed (its "Bed is empty")."""
         return self._call("/api/settings", {"empty_bed": "now"})
 
+    def set_sort_only(self, on: bool) -> dict:
+        return self._call("/api/machine/sort/only", {"on": bool(on)})
+
     def sort_start(self, body: dict) -> dict:
         return self._call("/api/machine/sort", body)
 

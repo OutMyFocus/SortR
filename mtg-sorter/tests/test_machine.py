@@ -610,6 +610,27 @@ def wait_sort(client, seconds=40):
     raise AssertionError("the sort run didn't finish")
 
 
+def test_sort_only_stays_on_until_it_is_switched_off(watched, quick_sort, db):
+    """Nic, 2026-12-17: he sorts cards that are saved already and in his decks, and doesn't
+    want them saved again. Sort only is kept from run to run, whichever page starts the run,
+    until it is switched off."""
+    client, scanner, machine, cams = watched
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))
+    assert client.get("/api/machine/sort/only").get_json() == {"sort_only": False}
+    assert client.post("/api/machine/sort/only", json={"on": "yes"}).status_code == 400
+    assert client.post("/api/machine/sort/only", json={"on": True}).get_json() == {"sort_only": True}
+    assert client.get("/api/machine/sort/only").get_json() == {"sort_only": True}
+    assert client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8}).status_code == 200
+    d = wait_sort(client)
+    assert d["save"] is False and [c["bin"] for c in d["cards"]] == [2]     # sorted...
+    assert len(scanner.session) == 0                                        # ...and not saved again
+    client.post("/api/machine/sort/only", json={"on": False})
+    assert client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8}).status_code == 200
+    d = wait_sort(client)
+    assert d["save"] is True and len(scanner.session) == 1
+
+
 def test_sort_run_recognizes_saves_and_bins_each_card(watched, quick_sort, db):
     client, scanner, machine, cams = watched
     cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))

@@ -44,6 +44,7 @@ the one the Pi uses; started on the Pi's own page, the Pi's saved rules are used
 import logging
 import math
 import threading
+import json
 import time
 
 import numpy as np
@@ -1061,6 +1062,27 @@ class SortRun:
             return fallback
 
 
+def _sort_only_file():
+    return config.DATA_DIR / "sort_only.json"
+
+
+def sort_only() -> bool:
+    """Sort only: runs read the cards and drop them into their bins without saving them
+    (they are in the collection already). Kept until it is switched off again (Nic,
+    2026-12-17: he sorts cards that are saved and in his decks, and had to tick it for
+    every run, on one page only)."""
+    try:
+        return json.loads(_sort_only_file().read_text()).get("on") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def set_sort_only(on: bool) -> bool:
+    config.DATA_DIR.mkdir(exist_ok=True)
+    _sort_only_file().write_text(json.dumps({"on": bool(on)}))
+    return bool(on)
+
+
 def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
     """POST/GET /api/machine/sort and POST /api/machine/sort/stop. On the server (no
     hardware) the calls go to the Pi, which has the motor, the camera and a scanner.
@@ -1078,6 +1100,8 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
     @app.post("/api/machine/sort")
     def sort_start():
         body = request.get_json(silent=True) or {}
+        if "save" not in body and sort_only():
+            body = body | {"save": False}     # sort only, until it is switched off again
         if run is None:
             # the Pi sorts by the rules (and wanted list) on this server's Bins page
             # with the decks, wishlist and copies of the account the machine scans into
@@ -1112,6 +1136,25 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
                 push.watch_run(run.status)
             return out
         return answer(start_here, 409)
+
+    @app.get("/api/machine/sort/only")
+    def sort_only_get():
+        return jsonify(sort_only=sort_only())
+
+    @app.post("/api/machine/sort/only")
+    def sort_only_set():
+        """{"on": true}: sort runs don't save their cards, until {"on": false}."""
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body.get("on"), bool):
+            return jsonify(error='"on" must be true or false'), 400
+        on = set_sort_only(body["on"])
+        tell = getattr(machine, "set_sort_only", None) if run is None else None
+        if tell is not None:    # the sorter's own pages show and use the same choice
+            try:
+                tell(on)
+            except Exception as e:
+                log.warning("Telling the sorter's Pi about sort only failed: %s", e)
+        return jsonify(sort_only=on)
 
     @app.get("/api/machine/sort")
     def sort_status():
