@@ -197,7 +197,7 @@ class SortRun:
         with self.lock:
             if not self.state.get("running"):
                 return
-            self.save = not on
+            self.save = not on or bool(getattr(self.scanner, "proxy", False))
             self.scanner.hold_saves = not self.save
             self.state["save"] = self.save
 
@@ -1149,8 +1149,13 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
         body = request.get_json(silent=True) or {}
         # sort only, until it is switched off again. On the sorter itself it also wins over
         # a server that asks to save (one that doesn't know the choice yet)
-        if sort_only() and (run is not None or "save" not in body):
+        # Proxies are the exception: with the Proxy switch on the cards aren't the ones
+        # in the collection, so they are saved (as proxies) even while sort only is on.
+        proxies = body.get("proxy") if isinstance(body.get("proxy"), bool) else bool(getattr(scanner, "proxy", False))
+        if sort_only() and not proxies and (run is not None or "save" not in body):
             body = body | {"save": False}
+        elif sort_only() and proxies and run is not None and body.get("save") is False and "pass" not in body:
+            body = body | {"save": True}    # a server that only passed sort only on
         if run is None:
             # the Pi sorts by the rules (and wanted list) on this server's Bins page
             # with the decks, wishlist and copies of the account the machine scans into
