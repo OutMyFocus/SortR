@@ -9,7 +9,7 @@ import re
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, config
+from . import accounts
 from .decks import name_key
 from .library import holdings, read_rows, row_foil, row_proxy, qty
 from .sorting import card_price
@@ -74,7 +74,7 @@ def set_detail(matcher, code: str, rows: list[dict], vault=None, live=None) -> d
         price = _price(c, vault, live)
         items.append({"id": c.id, "name": c.name, "number": c.collector_number, "rarity": (c.rarity or "").lower(),
                       "price": price, "qty": o["qty"], "foil": o["foil"],
-                      "image": f"https://api.scryfall.com/cards/{c.id}?format=image&version=normal"})
+                      "image": f"https://api.scryfall.com/cards/{c.id}?format=image&version=grid"})
     missing = [i for i in items if not i["qty"]]
     by_rarity: dict[str, dict] = {}
     for i in items:

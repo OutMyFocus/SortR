@@ -41,7 +41,7 @@
     if (c > 0) return [`1 in ${Number((1 / c).toPrecision(2)).toLocaleString()} packs`, "is worth more than its price"];
     return ["No pack", "is worth more than its price"];
   }
-  const picture = (id, size) => /^[0-9a-f-]{36}$/.test(id || "") ? `https://cards.scryfall.io/${size}/front/${id[0]}/${id[1]}/${id}.jpg` : "";
+  const picture = (id, size) => /^[0-9a-f-]{36}$/.test(id || "") ? `https://cards.scryfall.io/${size}/front/${id[0]}/${id[1]}/${id}.webp` : "";
   const cardUrl = h => `https://scryfall.com/card/${encodeURIComponent(h.set.toLowerCase())}/${encodeURIComponent(h.number)}`;
   const symbol = code => /^[a-z0-9]{2,6}$/i.test(code) ? `--sym: url('https://svgs.scryfall.io/sets/${code.toLowerCase()}.svg')` : "";
   const ext = '<svg aria-hidden="true"><use href="#i-ext" /></svg>';
@@ -147,7 +147,7 @@
   };
 
   function hitTile(h) {
-    const pic = picture(h.id, "normal");
+    const pic = picture(h.id, "grid");
     return `<a class="hit" href="${cardUrl(h)}" target="_blank" rel="noopener noreferrer" title="${esc(h.name)} (${esc(h.set)} ${esc(h.number)}) on Scryfall">
       <span class="art">${pic ? `<img src="${pic}" alt="" loading="lazy">` : ""}${h.more ? `<i class="versions" title="This pack holds ${plural(h.more, "more version")} of this card. They are in the full list.">+${plural(h.more, "version")}</i>` : ""}</span>
       <b>${esc(h.name)}</b>
@@ -204,7 +204,7 @@
 
   // ---------- one pack's whole list ----------
   function row(h) {
-    const pic = picture(h.id, "small");
+    const pic = picture(h.id, "thumb");
     return `<a class="hit-line" href="${cardUrl(h)}" target="_blank" rel="noopener noreferrer">
       <span class="thumb">${pic ? `<img src="${pic}" alt="" loading="lazy">` : ""}</span>
       <span class="who"><b>${esc(h.name)}</b><small>${esc(h.set)} ${esc(h.number)} · ${esc(h.label)}</small></span>

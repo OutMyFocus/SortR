@@ -39,13 +39,75 @@ COLLECTION_LOCK = threading.RLock()
 
 
 def read_text(path: Path) -> str:
-    """The file's text. Copes with a file saved by Excel: a BOM at the start ("CSV UTF-8"),
-    or the old Windows encoding instead of UTF-8."""
+    """The file's text, as the kind of CSV this app writes. Copes with a file saved by a
+    spreadsheet app: a BOM at the start ("CSV UTF-8"), the old Windows encoding instead of
+    UTF-8, and the other kinds of CSV that tidy() knows."""
     data = path.read_bytes()
     try:
-        return data.decode("utf-8-sig")
+        text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return data.decode("cp1252", errors="replace")
+        text = data.decode("cp1252", errors="replace")
+    return tidy(text)[0]
+
+
+# What a spreadsheet app may put between the columns instead of a comma.
+_OTHER_SEPARATORS = (";", "\t", "|")
+
+
+def tidy(text: str) -> tuple[str, bool]:
+    """(the text as the kind of CSV this app writes, whether it had to be changed).
+
+    Spreadsheet apps save other kinds. Excel on a Mac ends each line with a bare carriage
+    return ("CSV (Macintosh)"), which Python's reader refuses outright. Excel set to French,
+    German and most other languages puts semicolons between the columns (the comma is their
+    decimal mark), and some apps save tabs. Read as they were, the first made every page
+    that shows the collection fail, and the others made the collection look empty."""
+    changed = False
+    if "\r" in text and "\r" in text.replace("\r\n", ""):
+        text, changed = text.replace("\r\n", "\n").replace("\r", "\n"), True
+    first = next((line for line in text.split("\n") if line.strip()), "")
+    try:
+        if "Name" not in [h.strip() for h in next(csv.reader([first]), [])]:
+            for sep in _OTHER_SEPARATORS:
+                if "Name" in [h.strip() for h in next(csv.reader([first], delimiter=sep), [])]:
+                    out = io.StringIO()
+                    csv.writer(out).writerows(csv.reader(io.StringIO(text), delimiter=sep))
+                    return out.getvalue(), True
+    except csv.Error:
+        pass
+    return text, changed
+
+
+def _needs_header(path: Path) -> bool:
+    """Whether rows added to this file need the header line first: there's no file yet, or
+    it's blank (a blank file used to take the first card saved into it as its header)."""
+    try:
+        with path.open("rb") as f:
+            start = f.read(4096)
+    except FileNotFoundError:
+        return True
+    if start.lstrip(b"\xef\xbb\xbf").strip():
+        return False
+    if path.stat().st_size <= 4096:
+        path.write_bytes(b"")     # only blank lines (or a lone BOM): start it afresh
+        return True
+    return False
+
+
+def _end_last_line(path: Path):
+    """A file whose last line doesn't end with a line break gets one before rows are added.
+    Without it the next card was written onto the end of the last one: both were spoiled.
+    A file edited by hand, or downloaded from Google Sheets, ends that way."""
+    try:
+        with path.open("rb+") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                return
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) not in (b"\n", b"\r"):
+                f.write(b"\r\n")
+    except FileNotFoundError:
+        pass
 
 
 def replace_csv(path: Path, fieldnames: list[str], rows, plain: bool = False):
@@ -87,9 +149,9 @@ def ensure_columns(path: Path):
         except UnicodeDecodeError:   # saved by Excel in the old Windows encoding
             text, recoded = data.decode("cp1252", errors="replace"), True
         bom = text.startswith("﻿")
-        text = text.lstrip("﻿")
+        text, tidied = tidy(text.lstrip("﻿"))   # semicolons, tabs or a Mac's line endings
         header = next(csv.reader(io.StringIO(text)), [])
-        if not header or (header[:len(COLUMNS)] == COLUMNS and not bom and not recoded):
+        if not header or (header[:len(COLUMNS)] == COLUMNS and not bom and not recoded and not tidied):
             return
         backup = path.with_name(path.name + ".bak")
         shutil.copyfile(path, backup)
@@ -106,7 +168,8 @@ def append_rows(path: Path, rows: list[dict]):
     with COLLECTION_LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
         ensure_columns(path)
-        is_new = not path.exists()
+        is_new = _needs_header(path)
+        _end_last_line(path)
         with path.open("a", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
             if is_new:
@@ -188,7 +251,8 @@ def add_card(path: Path, card: Card, foil: bool, bin_label: str, price: tuple[fl
     with COLLECTION_LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
         ensure_columns(path)
-        is_new = not path.exists()
+        is_new = _needs_header(path)
+        _end_last_line(path)
         cad, source = price
         scanned_at = datetime.now().isoformat(timespec="seconds")
         with path.open("a", newline="", encoding="utf-8") as f:

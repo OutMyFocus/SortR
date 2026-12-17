@@ -51,7 +51,7 @@ def parse(text) -> tuple[str, list[str]]:
 
 
 def _picture(card_id: str) -> str:
-    return f"https://api.scryfall.com/cards/{card_id}?format=image&version=normal" if len(card_id) == 36 else ""
+    return f"https://api.scryfall.com/cards/{card_id}?format=image&version=grid" if len(card_id) == 36 else ""
 
 
 def _card(scanner, card_id: str) -> dict | None:

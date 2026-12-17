@@ -6,7 +6,7 @@
   const cards = n => `${n.toLocaleString()} card${n === 1 ? "" : "s"}`;
   const ICON = { box: "i-box", binder: "i-binder", deck: "i-deck", other: "i-other" };
   const kindOf = name => data?.places.find(p => p.name.toLowerCase() === String(name).toLowerCase())?.kind || "box";
-  const small = id => id && id.length === 36 ? `https://api.scryfall.com/cards/${id}?format=image&version=small` : "";
+  const small = id => id && id.length === 36 ? `https://api.scryfall.com/cards/${id}?format=image&version=thumb` : "";
 
   function render() {
     $("totals").textContent = data.cards ? `${cards(data.cards - data.unplaced)} put away, ${data.unplaced.toLocaleString()} not yet` : "";

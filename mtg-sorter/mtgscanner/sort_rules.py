@@ -31,6 +31,7 @@ import re
 from pathlib import Path
 
 from . import card_facts, config
+from .files import keep_damaged
 
 # The sorter's bins. Mk2 has trays 1 to 4. Bin 0 ("Unknown price", the original price
 # bins' catch-all) has no tray: its cards drop into config.SORT_FALLBACK_BIN (sort_run.py).
@@ -541,6 +542,7 @@ def save(data) -> dict:
     rules = clean(data)
     path = rules_file()
     path.parent.mkdir(parents=True, exist_ok=True)
+    keep_damaged(path)   # rules that couldn't be read are kept as .bad, not written over
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(rules, indent=1))
     tmp.replace(path)

@@ -16,10 +16,13 @@ next price check has looked them up again.
 """
 
 import json
+import logging
 from pathlib import Path
 
 from . import exact
 from .database import Card
+
+log = logging.getLogger(__name__)
 
 STORE_NAMES = {"f2f": "Face to Face Games", "401": "401 Games", "myth": "The Mythic Store", "hob": "Hobbiesville",
                "cb": "Card Brawlers", "udc": "L'Univers de la Carte"}
@@ -44,7 +47,7 @@ class VaultPrices:
         except (OSError, ValueError):
             data = None
         if not isinstance(data, dict):
-            print(f"data/{path.name} is damaged, using Scryfall prices until the next price check.")
+            log.warning("data/%s is damaged, using Scryfall prices until the next price check.", path.name)
             return None
         return cls(data)
 

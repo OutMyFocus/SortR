@@ -11,6 +11,7 @@ Used by app.py and scan.py. Two things here make a big difference to speed:
    the camera, and the scanner is handed the newest picture whenever it asks.
 """
 
+import logging
 import sys
 import threading
 import time
@@ -18,6 +19,8 @@ import time
 import cv2
 
 from . import config
+
+log = logging.getLogger(__name__)
 
 # Each system's own camera driver. On Windows, DirectShow opens a webcam in about a
 # second where OpenCV's default can take 20.
@@ -101,7 +104,7 @@ class PiCapture:
             self.cam.set_controls(focus_controls(cm))
             self.focus_cm = cm
         except Exception as e:
-            print(f"Couldn't set the Pi camera's focus: {e}")
+            log.warning("Couldn't set the Pi camera's focus: %s", e)
 
     def read(self):
         try:

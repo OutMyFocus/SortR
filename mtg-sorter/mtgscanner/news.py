@@ -21,7 +21,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import quote, urljoin
 
@@ -316,6 +316,11 @@ def preview_search_url() -> str:
     return f"https://scryfall.com/search?q={quote(PREVIEW_QUERY)}&order=spoiled&dir=desc&as=grid"
 
 
+# Scryfall's names for a card's picture, the one the News page shows first: "grid" is the
+# 488 x 680 WebP that took over from the "normal" JPEG (which it now calls "jpeg").
+PREVIEW_PICTURES = ("grid", "jpeg", "normal", "thumb", "small")
+
+
 def parse_previews(js: dict, limit: int = 36) -> list[dict]:
     """Scryfall card search (newest previews first) to small card dicts."""
     out = []
@@ -324,7 +329,7 @@ def parse_previews(js: dict, limit: int = 36) -> list[dict]:
         preview = c.get("preview") or {}
         out.append({"id": c.get("id", ""), "name": c.get("name", ""), "set": (c.get("set") or "").upper(),
                     "set_name": c.get("set_name", ""), "rarity": c.get("rarity", ""),
-                    "image": safe_url(imgs.get("normal") or imgs.get("small")),
+                    "image": safe_url(next((imgs[size] for size in PREVIEW_PICTURES if imgs.get(size)), "")),
                     "url": safe_url((c.get("scryfall_uri") or "").split("?")[0]),
                     "released": c.get("released_at", ""), "previewed": preview.get("previewed_at", ""),
                     "by": clean_text(preview.get("source", ""), 60), "by_url": safe_url(preview.get("source_uri"))})

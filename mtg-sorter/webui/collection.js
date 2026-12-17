@@ -4,7 +4,7 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const money = v => v == null ? "No price" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + money(Math.abs(v));
-  const small = url => url ? url.replace("version=normal", "version=small") : "";
+  const small = url => url ? url.replace("version=grid", "version=thumb") : "";
   // The small picture where it's enough, the sharp one on a phone's screen or a big tile:
   // the browser picks from the two by how wide the picture is shown.
   const picture = (c, sizes) => c.image

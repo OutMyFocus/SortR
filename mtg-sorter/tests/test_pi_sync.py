@@ -256,3 +256,95 @@ def test_a_run_started_on_the_pi_sorts_by_the_sites_bins_and_decks(folders, link
     # The server going quiet: the Pi goes back to its own rules.
     monkeypatch.setattr(pi_sync.time, "time", lambda: 1e12)
     assert folders.on_pi(pi_sync.server_rules) is None
+
+
+def a_backlog(folders, count=7):
+    """Cards saved on the Pi one second apart, so they come over a few per answer."""
+    def write():
+        path = config.COLLECTION_CSV
+        for i in range(count):
+            add_card(path, card(i), False, "Bulk", (None, ""))
+        data = rows(path)
+        for n, r in enumerate(data):
+            r["Scanned at"] = f"2099-01-01T00:00:{n:02d}"
+        with path.open("w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(data[0]))
+            w.writeheader()
+            w.writerows(data)
+    folders.on_pi(write)
+
+
+def test_a_pi_that_drops_off_half_way_through_a_backlog_adds_no_card_twice(folders, link, monkeypatch):
+    """What had come over was only written down at the very end. The Pi dropping off the
+    network between two answers (it does: 2026-12-11) left the first cards in the collection
+    and nothing written down, so the next try added them again."""
+    sync, _ = link
+    sync.sync_once()
+    real = pi_sync.saved_since
+    monkeypatch.setattr(pi_sync, "saved_since", lambda after, limit=3: real(after, limit))
+    a_backlog(folders)
+    answer, asked = sync.http.get, []
+
+    def drops_off(url, **kw):
+        asked.append(url)
+        if len(asked) == 2:
+            raise pi_sync.requests.ConnectionError("the Pi dropped off")
+        return answer(url, **kw)
+    monkeypatch.setattr(sync.http, "get", drops_off)
+    with pytest.raises(RuntimeError, match="Can't reach"):
+        sync.sync_once()
+    first = [r["Name"] for r in rows(config.COLLECTION_CSV)]
+    assert 0 < len(first) < 7
+    assert sync.state()["copied"] == len(first)             # written down already
+    assert sync.sync_once() == 7 - len(first)
+    assert [r["Name"] for r in rows(config.COLLECTION_CSV)] == [f"Card {i}" for i in range(7)]
+    assert sync.sync_once() == 0 and sync.state()["copied"] == 7
+
+
+def test_cards_are_written_down_before_the_bins_rules_go_out(folders, link, monkeypatch):
+    """Sending the rules can take 20 seconds, and the app can be stopped in them (an update)."""
+    sync, _ = link
+    sync.sync_once()
+    saved_on_pi(folders, 1, 2)
+    seen = {}
+
+    def stopped_here():
+        seen.update(pi_sync._read_json(pi_sync.state_file()))
+        raise SystemExit
+    monkeypatch.setattr(sync, "_send_rules", stopped_here)
+    with pytest.raises(SystemExit):
+        sync.sync_once()
+    assert seen["copied"] == 2 and len(rows(config.COLLECTION_CSV)) == 2
+    monkeypatch.undo()
+    folders.use(folders.server)
+    again = pi_sync.PiSync(PI_URL, key="")
+    again.http = sync.http
+    assert again.sync_once() == 0 and len(rows(config.COLLECTION_CSV)) == 2
+
+
+def test_a_collection_that_cant_be_written_doesnt_double_the_ones_that_could(folders, link, monkeypatch):
+    """Cards for two accounts in one answer: the first account's are in, the second's file
+    can't be written (a full disk). The first account's must not come over again."""
+    sync, _ = link
+    sync.sync_once()
+    saved_on_pi(folders, 1, 2, 3)
+    other = folders.server / "other.csv"
+    monkeypatch.setattr(sync, "_target", lambda user, meant_for="": config.COLLECTION_CSV)
+    real_target = sync._target
+    picks = iter([config.COLLECTION_CSV, other, other])
+    monkeypatch.setattr(sync, "_target", lambda user, meant_for="": next(picks))
+    real_append = pi_sync.append_rows
+
+    def full_disk(path, new_rows):
+        if path == other:
+            raise OSError("No space left on device")
+        return real_append(path, new_rows)
+    monkeypatch.setattr(pi_sync, "append_rows", full_disk)
+    with pytest.raises(OSError):
+        sync.sync_once()
+    assert [r["Name"] for r in rows(config.COLLECTION_CSV)] == ["Card 1"]
+    monkeypatch.setattr(pi_sync, "append_rows", real_append)
+    monkeypatch.setattr(sync, "_target", lambda user, meant_for="": other)
+    assert real_target and sync.sync_once() == 2
+    assert [r["Name"] for r in rows(config.COLLECTION_CSV)] == ["Card 1"]           # not added twice
+    assert [r["Name"] for r in rows(other)] == ["Card 2", "Card 3"]

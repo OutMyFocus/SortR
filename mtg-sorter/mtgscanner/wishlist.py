@@ -18,7 +18,7 @@ from pathlib import Path
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, config
+from . import accounts
 from .decks import _cheapest_known, name_key, write_json
 from .library import holdings, read_rows
 from .live import card_from_scryfall
@@ -163,7 +163,7 @@ def priced(items, rows, matcher, vault=None, live=None) -> list[dict]:
             "display": card.name if card else i["name"],
             "found": card is not None,
             "price": price,
-            "image": f"https://api.scryfall.com/cards/{card.id}?format=image&version=normal" if card else "",
+            "image": f"https://api.scryfall.com/cards/{card.id}?format=image&version=grid" if card else "",
             "set": card.set_code.upper() if card else "",
             "owned": have,
             "deal": target is not None and price is not None and price <= target,

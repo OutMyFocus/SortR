@@ -168,6 +168,18 @@ def test_previews():
     assert cards[1]["image"] == "https://cards.scryfall.io/normal/b2.jpg"   # double-faced: the front
 
 
+def test_previews_show_scryfalls_new_picture_when_it_is_there():
+    """Scryfall's WebP "grid" took over from the "normal" JPEG, which it now lists as "jpeg"."""
+    pictures = {"small": "https://cards.scryfall.io/small/a.jpg", "normal": "https://cards.scryfall.io/normal/a.jpg",
+                "jpeg": "https://cards.scryfall.io/normal/a.jpg", "thumb": "https://cards.scryfall.io/thumb/a.webp",
+                "grid": "https://cards.scryfall.io/grid/a.webp"}
+    card = lambda uris: parse_previews({"data": [{"id": "x", "name": "X", "image_uris": uris}]})[0]["image"]
+    assert card(pictures) == "https://cards.scryfall.io/grid/a.webp"
+    assert card({k: v for k, v in pictures.items() if k in ("jpeg", "thumb")}) == "https://cards.scryfall.io/normal/a.jpg"
+    assert card({"thumb": pictures["thumb"]}) == "https://cards.scryfall.io/thumb/a.webp"
+    assert card({}) == "" and card({"grid": "javascript:alert(1)"}) == ""
+
+
 def test_helpers():
     assert safe_url("javascript:alert(1)") == "" and safe_url("//x.com/a.png") == "https://x.com/a.png"
     assert safe_url("/en/news", "https://magic.wizards.com/") == "https://magic.wizards.com/en/news"

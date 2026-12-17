@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 from flask import Response, jsonify, request, send_from_directory
 
-from . import accounts, config
+from . import accounts
 from .collection import COLLECTION_LOCK
 from .library import export, holdings, qty, read_rows, row_proxy, write_rows
 from .vault import SCANNED

@@ -30,6 +30,16 @@ CACHE = HERE / "cache"
 HEADERS = {"User-Agent": "HomeLabMTGSorter/0.1", "Accept": "application/json"}
 
 
+# Scryfall's names for a card's pictures: the WebP "thumb" and "display" took over from
+# the "small" and "large" JPEGs (gone after 1 January 2027). The files keep their .jpg
+# names in the cache; OpenCV and Pillow tell the format from the picture itself.
+SMALL, LARGE = ("thumb", "small", "jpeg", "normal"), ("display", "large", "jpeg", "normal")
+
+
+def _pic(pics: dict | None, sizes: tuple) -> str | None:
+    return next((pics[s] for s in sizes if (pics or {}).get(s)), None)
+
+
 def card_list():
     out = CACHE / "cards.json"
     if out.exists():
@@ -59,8 +69,8 @@ def card_list():
         cards.append(dict(
             id=c["id"], name=c["name"], set=c["set"], cn=c.get("collector_number"), layout=c.get("layout"),
             frame=c.get("frame"), border=c.get("border_color"), full_art=c.get("full_art"),
-            fe=c.get("frame_effects"), small=pics.get("small"), large=pics.get("large"),
-            back_small=(back or {}).get("small"), back_large=(back or {}).get("large"),
+            fe=c.get("frame_effects"), small=_pic(pics, SMALL), large=_pic(pics, LARGE),
+            back_small=_pic(back, SMALL), back_large=_pic(back, LARGE),
             usd=(c.get("prices") or {}).get("usd")))
     out.write_text(json.dumps(cards))
     return cards

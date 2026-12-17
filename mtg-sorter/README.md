@@ -58,9 +58,11 @@ pip install -r requirements.txt
 ## Build the card database
 
 The scanner can only recognize cards that are in its database, so get every card. The
-easiest way is the **Download every card** button on the Maintenance page (it runs in the
-background, scanning keeps working, and new cards are recognized as they arrive). From a
-terminal it's this, but then the app needs a restart to see the new cards (see below):
+easiest way is the **Download every card** button: a new install shows it in a first-time
+guide at the top of the Home page and the Scanner, and it is always on the Maintenance page
+(it runs in the background, scanning keeps working, and new cards are recognized as they
+arrive). From a terminal it's this, but then the app needs a restart to see the new cards
+(see below):
 
 ```bash
 python build_db.py --all       # every card: an 80 MB list, then 108,000 small pictures, 30-60 minutes
@@ -258,7 +260,7 @@ Then open **http://localhost:5000** in your browser. You get:
 - **Train** tab: teach the scanner from your own scans (see below).
 - **Machine**: move each servo and the feeder by hand, and save the angles that work.
 - **Maintenance**: the Pi's health, updates, restart and shut down, Wi-Fi,
-  backups and logs. See [MAINTENANCE.md](MAINTENANCE.md).
+  backups (one is made by itself every day) and logs. See [MAINTENANCE.md](MAINTENANCE.md).
 - **Customize** (the sliders button, or C): light/dark/black theme, accent color, bin colors,
   layout, spacing, font and which details to show. Saved in your browser, and used by every
   page. Settings has a button for it too.

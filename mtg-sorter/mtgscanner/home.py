@@ -6,7 +6,7 @@ can show everything at a glance without opening every page.
 
 from flask import jsonify, send_from_directory
 
-from . import accounts, config, decks, sort_rules, wishlist
+from . import accounts, decks, sort_rules, wishlist
 from .history import per_day, sessions
 from .library import add_trends, holdings, note_card_prices, note_value, read_rows, row_key, summarize
 

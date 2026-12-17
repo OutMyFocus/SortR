@@ -14,6 +14,7 @@ prices. Everything it did now lives here, on the Pi:
 import csv
 import io
 import json
+import logging
 import re
 import threading
 import time
@@ -39,6 +40,7 @@ VALUABLE_MOST = 250           # at most this many a day, the most valuable first
 NEW_MOST = 300                # cards added since the weekly check: at most this many a day get their store price
 NEW_AGAIN = 6                 # days before a new card no store lists is asked about again (the weekly check does it too)
 SCANNED = "Scanned with the sorter"
+log = logging.getLogger(__name__)
 
 
 def status_file() -> Path:
@@ -200,8 +202,12 @@ def list_cards(text: str) -> list[dict]:
     """Cards from a plain list, one per line: "4 Lightning Bolt", "1x Sol Ring (C21) 263",
     "2 Counterspell [MH2] *F*". Section titles and comments are skipped."""
     cards = []
+    about = False    # under Arena's "About" title: its "Name ..." line is the deck's name, not a card
     for line in text.splitlines():
         line = line.strip()
+        if about and line.lower().startswith("name "):
+            continue
+        about = line.rstrip(":").lower() == "about"
         if not line or line.startswith(("#", "//")) or line.rstrip(":").lower() in LIST_HEADS:
             continue
         m = LIST_LINE.match(line)
@@ -214,29 +220,68 @@ def list_cards(text: str) -> list[dict]:
     return cards
 
 
+SEPARATORS = (",", ";", "\t", "|")       # between the columns: a comma, or what a spreadsheet wrote instead
+NAME_COLUMNS = {"name", "card name", "card"}
+
+
+def _plain(text: str) -> str:
+    """A file's text with the marks some programs add taken off: the byte-order mark, and
+    old line ends (a bare CR reads as one endless line otherwise)."""
+    return text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _cells(line: str, sep: str) -> list[str]:
+    try:
+        return next(csv.reader([line], delimiter=sep), [])
+    except csv.Error:
+        return []
+
+
+def _number(text: str) -> float:
+    """A price or a count the way any program writes it: 1.25, 1,25, $1.25, 1 234,50 or
+    1,234.50. ValueError when it isn't a number."""
+    s = re.sub(r"[^\d,.-]", "", text)
+    if "," in s and "." in s:      # both: the last one is the decimal mark
+        last = max(s.rfind(","), s.rfind("."))
+        s = re.sub(r"[,.]", "", s[:last]) + "." + s[last + 1:]
+    elif "," in s:                 # 1,25 is one and a quarter; 1,234 is over a thousand
+        s = s.replace(",", ".") if re.fullmatch(r"-?\d*,\d{1,2}", s) else s.replace(",", "")
+    n = float(s)
+    if n != n or n in (float("inf"), float("-inf")):
+        raise ValueError("not a number")
+    return n
+
+
 def read_import(text: str) -> tuple[list[dict], str]:
     """(cards, where the file came from) for anything the import box is given: a CSV from
     ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or
-    Helvault, or a plain list of cards."""
-    text = text.lstrip("\ufeff")
+    Helvault, or a plain list of cards. The columns may be split by commas, semicolons
+    (a spreadsheet in Europe), tabs or bars."""
+    text = _plain(text)
+    if text.startswith("PK\x03\x04"):
+        raise ValueError("That is a spreadsheet workbook, not a CSV. Save it as CSV (File > Save as) and import that")
     first = next((ln for ln in text.splitlines() if ln.strip()), "")
-    if first.strip().lower().replace('"', "").startswith("sep="):      # Dragon Shield's first line
+    said = re.fullmatch(r'\s*"?sep=(.)"?\s*', first, re.I)       # Dragon Shield's first line names the separator
+    if said:
         text = text.split(first, 1)[1]
         first = next((ln for ln in text.splitlines() if ln.strip()), "")
-    head = [h.strip().lower() for h in next(csv.reader([first]), [])]
-    if not ({"name", "card name", "card"} & set(head)):
-        if re.search(r",\S", first) or "\t" in first or ";" in first:   # a table, not a list of names
-            raise ValueError("This file has no Name column, so the cards can't be read")
-        return list_cards(text), "a list of cards"
-    return manabox_cards(text), which_app(head) or "a CSV file"
+    for sep in dict.fromkeys(([said.group(1)] if said else []) + list(SEPARATORS)):
+        head = [h.strip().lower() for h in _cells(first, sep)]
+        if NAME_COLUMNS & set(head):
+            return manabox_cards(text, sep), which_app(head) or "a CSV file"
+    if re.search(r",\S", first) or "\t" in first or ";" in first:   # a table, not a list of names
+        raise ValueError("This file has no Name column, so the cards can't be read")
+    return list_cards(text), "a list of cards"
 
 
-def manabox_cards(text: str) -> list[dict]:
+def manabox_cards(text: str, sep: str = ",") -> list[dict]:
     """The cards in a ManaBox CSV export (or any CSV with a Name column: the column names
     of Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens and Helvault
     are all known here)."""
-    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
-    rows = [r for r in reader if any(x.strip() for x in r)]
+    try:
+        rows = [r for r in csv.reader(io.StringIO(_plain(text)), delimiter=sep) if any(x.strip() for x in r)]
+    except csv.Error as e:
+        raise ValueError(f"This file can't be read as a table ({e}). Export it again as a CSV") from None
     if len(rows) < 2:
         raise ValueError("The file has no card rows")
     head = [h.strip().lower() for h in rows[0]]
@@ -259,14 +304,17 @@ def manabox_cards(text: str) -> list[dict]:
         name = cell(i_name)
         if not name:
             continue
+        if "\n" in name:   # no card's name runs over two lines: a quote opened and never closed
+            raise ValueError(f'A quote mark (") near "{name.splitlines()[0][:40]}" never closes, so the rows '
+                             "after it can't be read. Fix that row and import the file again")
         try:
-            q = max(1, int(float(cell(i_qty).lower().rstrip("x") or 1)))
-        except ValueError:
+            q = max(1, min(int(_number(cell(i_qty))), 9999))
+        except (ValueError, OverflowError):
             q = 1
         price = None
         if cell(i_price) and (i_cur < 0 or cell(i_cur) in ("", "CAD")):
             try:
-                price = float(cell(i_price))
+                price = _number(cell(i_price))
             except ValueError:
                 pass
         code = cell(i_set)
@@ -837,6 +885,13 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
             did = import_vault(scanner, body())
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+        except (TypeError, AttributeError, KeyError, IndexError, OverflowError):
+            # A file with the right name on it and something else inside: say so, and keep the
+            # reason for the App log. Whatever came in before the odd part stays (importing
+            # the mended file again skips it).
+            log.exception("A Commander Vault import had a part SortR couldn't read")
+            return jsonify({"error": "Part of this file isn't laid out like a Commander Vault export, "
+                                     "so SortR stopped there. Export it again from Commander Vault"}), 400
         return jsonify({"imported": did, "status": weekly.status()})
 
     @app.get("/api/sources")

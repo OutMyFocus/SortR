@@ -16,12 +16,35 @@ You shouldn't need a terminal for normal use. When you do, everything is one wor
 | **Updates** | Which version is running and what the last update did. **Update now** checks GitHub straight away. **Fix updates** unsticks updates (see below). The switch turns automatic updates on or off. |
 | **Test the moving parts** | Moves every servo through its positions and back, then turns the feeder for a moment, and lists anything that didn't respond. |
 | **Wi-Fi** | The network it's on and the signal. Save another network (a second home, your phone's hotspot) before you move the sorter, and it joins that one by itself. |
-| **Backup** | **Download backup** saves your collection, card database, everything the scanner learned, and your settings in one zip. **Restore a backup** puts one back. It keeps a copy of what was there first, in `data/backups`. For a zip made on the other machine (the server's on the Pi, or the Pi's on the server), keep **Cards and collection only** ticked so this one keeps its own camera, machine and login settings. |
-| **Logs** | What the app and the Pi wrote down. If something goes wrong, **Download** the log and share it. |
+| **Backup** | **Download backup** saves your collection, card database, everything the scanner learned, and your settings in one zip. **Restore a backup** puts one back. It keeps a copy of what was there first, in `data/backups`. For a zip made on the other machine (the server's on the Pi, or the Pi's on the server), keep **Cards and collection only** ticked so this one keeps its own camera, machine and login settings. **Kept on this machine** lists the backups the app makes by itself once a day (see [Backups it makes by itself](#backups-it-makes-by-itself)): each can be restored or downloaded, and **Back up now** makes one on the spot. |
+| **Logs** | What the app and the Pi wrote down: warnings, errors, crash reports and every button pressed. If something goes wrong, **Download** the log and share it. Requests that only looked and worked are left out so the rest stays readable; set `MTG_LOG_REQUESTS=1` to see every request. |
 
 **Servo angles** are set on the **Machine** page: move a part's slider until it sits right,
 then press the position's name under "Save the slider's angle as". They're saved on the Pi,
 so you never need to edit `config.py`. **Back to the original angles** undoes them.
+
+## Backups it makes by itself
+
+Once a day the app writes `data/backups/auto-YYYY-MM-DD.zip`: every account's collection,
+decks, wishlist, trades and Places, the prices over time and every setting. That is about a
+megabyte, and the last 30 are kept. Once a week the day's backup also holds the card database
+(with what the scanner learned from your scans); the two newest of those are kept. The
+Maintenance page lists them under **Kept on this machine**, and the check-up turns yellow
+when two days go by without one.
+
+They sit on the same disk as the data, so they undo a bad import, a wrong delete or a file
+spoiled by a power cut. They don't help when the disk itself dies: **Download backup** now
+and then and keep the zip on your PC, or point the daily backups at another disk.
+
+| Setting (an environment variable, or a Variable on the Docker container) | What it does |
+|---|---|
+| `MTG_BACKUP_DIR` | A folder the daily backups are written to instead of `data/backups`, e.g. a share on another disk. |
+| `MTG_AUTO_BACKUP=off` | Turns the daily backup off. |
+
+A file the app can't read any more (a settings file cut short by a power cut, say) is never
+thrown away: it is kept beside the new one with `.bad` at the end of its name, and the app
+carries on with the defaults. A damaged card database is set aside the same way, and the
+check-up says how to get the cards back.
 
 ## Updates
 
@@ -70,6 +93,15 @@ plugged into the channel the Machine page lists, the right way round (wiring:
 [hardware/ASSEMBLY.md, Stage C](hardware/ASSEMBLY.md)). The feeder motor's driver needs 5 V on VM too.
 
 **"Too hot."** Check the fan spins and nothing covers the vents.
+
+**"The card database is empty"** (a new install, or the old one was damaged). Press
+**Download every card** on the Maintenance page, or the same button in the first-time guide on
+the Home page. It takes 30 to 60 minutes and scanning works while it runs. Moving from another
+SortR? Restore its backup instead: it brings the cards along.
+
+**"Scryfall's card list had no picture this version of SortR can use."** Scryfall renamed its
+card pictures (it did on 1 January 2027: the small JPEGs became WebP files). Update SortR,
+then press **Download every card** again. Cards already in the database aren't affected.
 
 **"Storage almost full."** Saved scans add up (they're in `data/captures`). Turn off
 **Collect scans** in the Train tab if you don't need more, or download a backup and move to a

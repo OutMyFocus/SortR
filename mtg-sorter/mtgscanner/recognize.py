@@ -1,15 +1,18 @@
 """Recognize the card in a camera frame or photo. Used by both scan.py and app.py."""
 
+import logging
 import time
 from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
 
-from . import config, printings
+from . import applog, config, printings
 from .database import Card, Hit, Matcher, _name_key
 from .vision import (ART_BOX, SIDES_GOOD_FIT, boost_contrast, fill_outlines, find_scored_candidates, fingerprint, grow,
                      tame_glare, warp_card)
+
+log = logging.getLogger(__name__)
 
 GOOD_ENOUGH = 40   # a match this close is certain: stop trying other outlines
 
@@ -453,8 +456,8 @@ def _verify(matcher: Matcher, frame, corners, match: Match, wait: float):
         img = warp_card(frame, corners)
         scores = sorted(((art_likeness(img, stock[c.id]), c) for c in cards if c.id in stock),
                         key=lambda t: -t[0])
-    except Exception as e:      # never let this stop a card being read
-        print(f"Art check skipped after an error: {e!r}")
+    except Exception:      # never let this stop a card being read
+        applog.problem(log, "Art check skipped")
         return
     if len(scores) < len(cards) or not scores:
         return          # a picture missing: can't say it's ahead of that one
@@ -496,8 +499,8 @@ def _choose_printing(matcher: Matcher, frame, match: Match, wait: float):
     taught = _taught(matcher, match.lookalikes)
     try:
         chosen = printings.pick_printing(card_img, alike, matcher.pictures, wait, taught)
-    except Exception as e:      # never let this stop a card being read
-        print(f"Printing check skipped after an error: {e!r}")
+    except Exception:      # never let this stop a card being read
+        applog.problem(log, "Printing check skipped")
         return
     if chosen is None:
         # Nothing to go on yet when their pictures are still being fetched: the next look
@@ -520,8 +523,8 @@ def _taught(matcher: Matcher, card_ids) -> dict[str, list[np.ndarray]]:
                         if p is not None]
             if pictures:
                 found[card_id] = pictures
-    except Exception as e:
-        print(f"Taught scans left out of the printing check after an error: {e!r}")
+    except Exception:
+        applog.problem(log, "Taught scans left out of the printing check")
     return found
 
 

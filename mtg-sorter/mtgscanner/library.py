@@ -198,6 +198,7 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
         w[1] += qty(r)
 
     rules = sort_rules.load()   # once, not once a card
+    place = region.current()    # whose money and stores, the same
     counting = sort_rules.uses(rules, "copies")
     seen: dict[str, int] = {}
     items = []
@@ -209,7 +210,7 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
         if card is None:
             card = Card(card_id, last.get("Name", ""), last.get("Set code", ""), last.get("Set name", ""),
                         last.get("Collector number", ""), last.get("Rarity", ""), None, None, None)
-        price, source = card_price(card, foil, vault, live)
+        price, source = card_price(card, foil, vault, live, place)
         scanned_price = round(g["paid_sum"] / g["paid_n"], 2) if g["paid_n"] else None
         if price is None and scanned_price is not None:
             price, source = scanned_price, "Price when it was scanned"
@@ -264,7 +265,7 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
             "loose": g["where"].get("", ["", 0])[1],
             "first": min(times) if times else "",
             "last": max(times) if times else "",
-            "image": f"https://api.scryfall.com/cards/{card_id}?format=image&version=normal" if known or
+            "image": f"https://api.scryfall.com/cards/{card_id}?format=image&version=grid" if known or
                      len(card_id) == 36 else "",
             "scryfall": f"https://scryfall.com/card/{card.set_code.lower()}/{card.collector_number}"
                         if card.set_code and card.collector_number else "",
@@ -346,7 +347,7 @@ def load_history() -> dict:
     can't be opened, so the caller never saves over it."""
     path = history_file()
     try:
-        text = path.read_text()
+        text = path.read_bytes()   # bytes: a file that isn't text is damaged, not a crash
     except FileNotFoundError:
         return {}
     try:
@@ -405,7 +406,7 @@ def load_card_prices() -> dict:
         cached = _card_prices_cache.get(str(path))
         if cached and cached[0] == mtime:
             return cached[1]
-        text = path.read_text()
+        text = path.read_bytes()   # bytes: a file that isn't text is damaged, not a crash
     except FileNotFoundError:
         return empty
     try:

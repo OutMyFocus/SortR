@@ -57,6 +57,12 @@
     .restore-ask { display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: var(--raised); }
     .restore-ask p { margin: 0; }
     .restore-ask em { font-style: normal; }
+    .kept { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+    .kept h3 { margin: 0; font-size: .95rem; }
+    .kept-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+    .kept-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px;
+                    padding: 8px 10px; border-radius: 10px; background: var(--raised); }
+    .kept-list .btn { padding: 6px 10px; font-size: .9rem; }
     .report { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
     .report li { display: flex; gap: 10px; }
     #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--panel-solid); z-index: 10;
@@ -169,7 +175,7 @@
     <section class="panel">
       <h2>Backup</h2>
       <p class="sub">Your collection, card database, what the scanner learned, and your settings, in one zip.
-        Keep a copy on your PC: if the SD card ever dies, it's all you need.</p>
+        Keep a copy on your PC: if the disk ever dies, it's all you need.</p>
       <label class="switch"><input type="checkbox" id="withScans"><span></span>Include the saved scan pictures (much bigger)</label>
       <div class="row">
         <a class="btn primary" id="backupBtn" href="/api/system/backup">Download backup</a>
@@ -183,6 +189,15 @@
           <button class="btn primary" type="button" id="restoreGo">Restore</button>
           <button class="btn ghost" type="button" id="restoreCancel">Cancel</button>
         </div>
+      </div>
+      <div class="kept" id="keptBox" hidden>
+        <div class="row" style="justify-content: space-between">
+          <h3>Kept on this machine</h3>
+          <button class="btn ghost" type="button" id="backupNow">Back up now</button>
+        </div>
+        <p class="sub" id="keptSub"></p>
+        <ul class="kept-list" id="keptList"></ul>
+        <div class="row"><button class="btn ghost" type="button" id="keptMore" hidden></button></div>
       </div>
     </section>
   </div>
@@ -441,16 +456,71 @@ $("restoreFile").onchange = async (e) => {
 $("restoreCancel").onclick = () => { restoring = null; $("restoreAsk").hidden = true; };
 $("restoreGo").onclick = async () => {
   if (!restoring) return;
-  const form = new FormData(); form.append("backup", restoring);
-  if ($("keepSettings").checked) form.append("keep_settings", "1");
+  const keep = $("keepSettings").checked;
+  const form = new FormData();
+  if (!restoring.kept) { form.append("backup", restoring); if (keep) form.append("keep_settings", "1"); }
   $("restoreGo").disabled = true;
   try {
-    const r = await api("/api/system/restore", null, form);
+    // one of the backups kept here goes by its name; a file from this device is sent whole
+    const r = restoring.kept ? await api("/api/system/restore", { name: restoring.kept, keep_settings: keep })
+      : await api("/api/system/restore", null, form);
     toast(r.message, 8000);
     restoring = null; $("restoreAsk").hidden = true;
     if (r.restarting) waitForApp("Loading the backup…", "The app restarts to use it.");
   } catch (err) { toast(err.message, 9000); }
   $("restoreGo").disabled = false;
+};
+
+// ---------- the backups kept on this machine ----------
+// The app makes one a day by itself (mtgscanner/backups.py) and keeps a copy before every restore.
+let kept = [], keptAll = false;
+const sizeText = (b) => b < 1e6 ? Math.max(1, Math.round(b / 1e3)) + " KB" : (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + " MB";
+function madeText(iso) {
+  const d = new Date(iso), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const day = days === 0 ? "Today" : days === 1 ? "Yesterday"
+    : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  return `${day}, ${time}`;
+}
+function renderKept() {
+  const show = keptAll ? kept : kept.slice(0, 4);
+  $("keptList").innerHTML = show.length ? show.map((b) => `<li>
+      <div><b>${esc(madeText(b.made))}</b> <span class="sub">${esc(b.label)} · ${sizeText(b.bytes)}${b.cards ? " · with the card database" : ""}</span></div>
+      <span class="row"><button class="btn ghost" type="button" data-restore="${esc(b.name)}">Restore</button>
+        <a class="btn ghost" href="/api/system/backups/${encodeURIComponent(b.name)}" download>Download</a></span>
+    </li>`).join("") : `<li><span class="sub">None yet. The first one is made within the hour.</span></li>`;
+  $("keptMore").hidden = keptAll || kept.length <= 4;
+  $("keptMore").textContent = `Show all ${kept.length}`;
+}
+async function loadKept() {
+  let r;
+  try { r = await api("/api/system/backups"); } catch (e) { return; }
+  kept = r.backups || [];
+  $("keptSub").textContent = r.on
+    ? `The app backs itself up once a day and keeps the last ${r.keep_days}, so a mistake or a spoiled file can be undone. ` +
+      "They are on this machine's own disk: still download one now and then."
+    : "The daily backup is switched off on this machine. These are the copies kept before a restore.";
+  $("keptBox").hidden = false;
+  renderKept();
+}
+$("keptMore").onclick = () => { keptAll = true; renderKept(); };
+$("backupNow").onclick = async (e) => {
+  e.target.disabled = true;
+  try { const r = await api("/api/system/backups/now", {}); kept = r.backups || kept; renderKept(); toast(r.message); }
+  catch (err) { toast(err.message, 9000); }
+  e.target.disabled = false;
+};
+$("keptList").onclick = (e) => {
+  const name = e.target.closest("[data-restore]")?.dataset.restore;
+  const b = kept.find((k) => k.name === name);
+  if (!b) return;
+  restoring = { kept: b.name };
+  $("restoreText").textContent = `Restore the backup from ${madeText(b.made).toLowerCase()}? It replaces the collection` +
+    `${b.cards ? ", card database" : ""} and settings here with what they were then. A copy of what's there now is kept first.`;
+  $("keepSettings").checked = false;
+  $("restoreHint").textContent = b.cards ? "" : "The card database stays as it is: this backup is one of the small ones.";
+  $("restoreAsk").hidden = false;
+  $("restoreAsk").scrollIntoView({ block: "nearest", behavior: "smooth" });
 };
 
 // ---------- logs ----------
@@ -475,7 +545,7 @@ try {   // same theme and accent as the scanner page (its Customize panel)
   if (look.theme) document.documentElement.dataset.theme = look.theme;
   if (look.accent) document.documentElement.style.setProperty("--accent", look.accent);
 } catch (e) {}
-load(); loadLog();
+load(); loadLog(); loadKept();
 setInterval(load, 30000);
 </script>
 </body>

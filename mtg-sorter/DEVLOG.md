@@ -15,7 +15,8 @@ Weeks run Monday to Sunday. Pull request numbers (#NN) link the work to the code
 | [5](#week-5-nov-16-to-22-phone-scanning-accuracy-and-the-capstone-plan) | Nov 16 to 22 | Phone scanning accuracy and the capstone plan |
 | [6](#week-6-nov-23-to-29-mk2-sorts-then-the-mault-sorter-takes-over) | Nov 23 to 29 | Mk2 sorts, then the Mault sorter takes over; a big week for the app |
 | [7](#week-7-nov-30-to-dec-6-exact-prices-trades-and-a-tablet-app) | Nov 30 to Dec 6 | Exact Montreal prices, trades, a React Native tablet app |
-| [8](#week-8-dec-7-to-13-tilt-flaps-and-a-tidy-repository) | Dec 7 to 13 | Tilt-flap modules and a tidy repository (in progress) |
+| [8](#week-8-dec-7-to-13-tilt-flaps-and-a-tidy-repository) | Dec 7 to 13 | Tilt-flap modules and a tidy repository |
+| [9](#week-9-dec-14-to-20-the-sorter-runs-by-itself-and-an-audit-of-the-app) | Dec 14 to 20 | The sorter runs by itself; an audit of the whole app (in progress) |
 
 ---
 
@@ -344,8 +345,6 @@ def number_match(shown, wanted) -> int:
 
 ## Week 8: Dec 7 to 13. Tilt flaps and a tidy repository
 
-*In progress.*
-
 **Progress**
 
 - Copies of the same card fed back to back now each count (#186).
@@ -371,6 +370,83 @@ def number_match(shown, wanted) -> int:
 **Next week**
 
 - Print and test the tilt-flap modules, then full sort runs on the Mault sorter.
+
+---
+
+## Week 9: Dec 14 to 20. The sorter runs by itself, and an audit of the app
+
+*In progress.*
+
+**Progress**
+
+- The Mault sorter with the tilt-flap modules ran whole piles on its own: it reads each card
+  as it lands, tips it into its bin and feeds the next one. Every run is now recorded (each
+  card's timings, and a picture of every card the camera couldn't read) and listed under
+  **Past runs** on the Machine page, so a bad run can be studied afterwards.
+- Foils are told apart from regular cards, a shiny foil is read under one light bar at a
+  time, a card whose art can't be matched is read by its name, and one that still can't be
+  read can be named by hand while the run waits.
+- A run can sort cards that are already in the collection without saving them again, and a
+  line beside **Start sorting** says what the run does with its cards (saving, not saving,
+  or saving as proxies).
+- Card and collection prices keep themselves up to date (#205), and a page-by-page pass
+  fixed small mistakes in the interface (#204).
+- An audit of the whole app, looking for what would lose someone's cards or leave them stuck:
+  - Crash reports reach the log again, and the log is readable (looks that worked are left out).
+  - The app backs itself up every day and keeps the last 30; the Maintenance page lists them
+    with a **Restore** button each. A backup now holds every file, including each account's.
+  - A file the app can't read (a power cut in the middle of a save) is set aside, never
+    written over, and a damaged card database no longer stops the app from starting.
+  - Imports read files with semicolons, tabs, old line ends and decimal commas, and say
+    what is wrong with a file they can't read.
+  - Anything unexpected sent to the app gets a plain answer instead of an error 500.
+  - A new install shows a first-time guide with the one button that has to be pressed.
+  - Ready for Scryfall's picture change on 1 January 2027, and the Commander bracket
+    estimate follows the rules of 14 December 2026.
+
+**Challenges and how I solved them**
+
+- *A button answered "error 500" and the log said nothing.* Flask only prints a crash report
+  when nothing else listens on Python's root logger, and the Machine health page had started
+  listening there for its list of problems. From that day no crash was written anywhere. The
+  fix is a real handler on the root logger. The test makes a route crash on purpose and
+  checks that the reason lands in the log:
+
+```python
+# tests/test_applog.py
+@app.get("/api/boom")
+def boom():
+    raise RuntimeError("the reason nobody could find")
+
+r = app.test_client().get("/api/boom")
+assert r.status_code == 500 and "App log" in r.get_json()["error"]
+assert "the reason nobody could find" in terminal.getvalue()
+```
+
+- *Scryfall retires its small JPEG card pictures on 1 January 2027.* The card database is
+  built from them, so on that day **Download every card** would have added nothing. Before
+  changing anything I measured 40 cards: the fingerprint of the new WebP picture differs from
+  the old one's by 3 bits of 256 on average, and two different cards are about 115 bits
+  apart. So the database stays valid and only the picture links had to change, with the old
+  names kept as a fallback.
+- *The feeder sometimes spat out a handful of cards.* When the first gate missed a card that
+  had arrived, the feeder kept pulsing for five seconds. It now gives up after 10 pulses and
+  says the gate saw nothing, instead of calling the hopper empty.
+
+**What I learned**
+
+- Test the code that reports problems. The worst bug of the week was in the part that was
+  supposed to tell me about bugs.
+- A backup that depends on someone remembering to press a button is not a backup.
+- Measure before rebuilding: forty cards were enough to show the picture change needed no
+  new database.
+
+![The first-time guide on a new install](docs/devlog/w9_first_time_guide.png)
+
+**Next week**
+
+- A set filter for a pile or a run, keeping every sort run so it can be added to the
+  collection later, and a preview that shows each bad row before an import.
 
 ---
 

@@ -3,14 +3,19 @@
 It's a single SQLite file (data/cards.db) that build_db.py creates.
 """
 
+import logging
+import os
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
 from . import config
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cards (
@@ -87,10 +92,87 @@ def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     # The app reads from both its camera thread and its web server, so allow sharing.
     conn = sqlite3.connect(path, check_same_thread=False, timeout=60)
-    # Write-ahead logging lets the app keep reading while build_db.py adds cards.
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA)
+    try:
+        # Write-ahead logging lets the app keep reading while build_db.py adds cards.
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(SCHEMA)
+    except BaseException:
+        conn.close()   # not left open on a file that open_matcher is about to move away
+        raise
     return conn
+
+
+def is_damaged(e: BaseException) -> bool:
+    """True when SQLite says the file itself is spoiled ("file is not a database", "database
+    disk image is malformed"). Not when it's only locked, read-only, or on a disk that is
+    full or gone: those pass, and the database must be left exactly where it is."""
+    if not isinstance(e, sqlite3.DatabaseError):
+        return False
+    code = getattr(e, "sqlite_errorcode", None)   # Python 3.11 and later
+    if code is not None:
+        return code & 0xFF in (11, 26)             # SQLITE_CORRUPT, SQLITE_NOTADB
+    return type(e) is sqlite3.DatabaseError        # before 3.11 those two come as the plain class
+
+
+DAMAGED_KEPT = 2    # set-aside databases kept (each is tens of MB)
+
+
+def set_aside(path: Path) -> Path | None:
+    """Move a database that can't be read out of the way, with its write-ahead files, and
+    return where it went (None when it can't be moved). Nothing is deleted but older
+    set-aside copies beyond DAMAGED_KEPT."""
+    aside = path.with_name(f"{path.name}.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
+    try:
+        os.replace(path, aside)
+    except OSError:
+        return None
+    for extra in ("-wal", "-shm"):
+        try:
+            os.replace(str(path) + extra, str(aside) + extra)
+        except OSError:
+            pass
+    old = sorted(p for p in path.parent.glob(path.name + ".damaged-*") if not p.name.endswith(("-wal", "-shm")))
+    for p in old[:-DAMAGED_KEPT]:
+        for name in (str(p), str(p) + "-wal", str(p) + "-shm"):
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+    return aside
+
+
+def set_aside_copies(path: Path) -> list[str]:
+    """The names of the damaged databases kept beside this one, newest last."""
+    try:
+        return sorted(p.name for p in path.parent.glob(path.name + ".damaged-*") if not p.name.endswith(("-wal", "-shm")))
+    except OSError:
+        return []
+
+
+def open_matcher(path: Path) -> "Matcher":
+    """The card database, loaded and ready to match against.
+
+    A database that is damaged (a power cut while it was written, a failing memory card)
+    used to stop the whole app at start: no page opened, in Docker the container restarted
+    for ever, and the collection, which was fine, couldn't be reached either. Now the file
+    is set aside as cards.db.damaged-<time> and the app starts with an empty database: every
+    page works, nothing is recognized, and Home and Maintenance say how to get the cards
+    back (a kept backup, or Download every card)."""
+    conn = None
+    try:
+        conn = connect(path)
+        return Matcher(conn)
+    except sqlite3.DatabaseError as e:
+        if conn is not None:
+            conn.close()
+        if not is_damaged(e):
+            raise
+        aside = set_aside(path)
+        if aside is None:
+            raise
+        log.error("The card database %s is damaged (%s). It is kept as %s and the app starts with an empty "
+                  "one: restore a backup or press Download every card on the Maintenance page.", path, e, aside.name)
+    return Matcher(connect(path))
 
 
 # Lookup table: how many 1-bits are in each possible byte value (0-255). Only used

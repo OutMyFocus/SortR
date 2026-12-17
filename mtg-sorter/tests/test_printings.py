@@ -410,3 +410,46 @@ def test_identify_outlines_uses_the_edge_search_on_the_phone_only(db, monkeypatc
     assert not called
     m = identify_outlines(db, photo, [_pile_outline()])
     assert m.card.id == "other" and m.confidence == "sure"
+
+
+def test_a_stock_picture_falls_back_to_scryfalls_webp_when_the_jpeg_is_gone(tmp_path, monkeypatch):
+    """Scryfall is moving its pictures to WebP. The JPEG this check uses stays for now; if it
+    ever goes, the WebP is fetched and kept as a JPEG, so a kept picture still loads."""
+    asked = []
+    jpeg = cv2.imencode(".jpg", STOCK["first"])[1].tobytes()
+    webp = cv2.imencode(".webp", STOCK["first"])[1].tobytes()
+
+    class Resp:
+        def __init__(self, code, content=b""):
+            self.status_code, self.content = code, content
+
+    def get(answers):
+        def fake(url, headers=None, timeout=None):
+            asked.append(url)
+            assert headers["User-Agent"] == printings.config.USER_AGENT     # Scryfall refuses nameless apps
+            return answers[url.rsplit(".", 1)[1]]
+        return fake
+
+    card_id = "ab" + "0" * 34
+    monkeypatch.setattr(printings.requests, "get", get({"jpg": Resp(200, jpeg)}))
+    assert StockPictures._download(card_id) == jpeg and len(asked) == 1
+    assert asked[0] == f"https://cards.scryfall.io/normal/front/a/b/{card_id}.jpg"
+
+    asked.clear()
+    monkeypatch.setattr(printings.requests, "get", get({"jpg": Resp(404), "webp": Resp(200, webp)}))
+    data = StockPictures._download(card_id)
+    assert asked[1] == f"https://cards.scryfall.io/grid/front/a/b/{card_id}.webp"
+    assert data[:2] == b"\xff\xd8" and data.rstrip(b"\0").endswith(b"\xff\xd9")      # a whole JPEG
+    pictures = StockPictures(tmp_path / "stock")
+    assert pictures.get(card_id) is not None
+    assert (tmp_path / "stock" / f"{card_id}.jpg").exists()
+    again = StockPictures(tmp_path / "stock", lambda card_id: 1 / 0)         # from the kept file, no fetch
+    assert again.get(card_id) is not None
+
+    # A busy server is not a missing picture: no second request, tried again later.
+    asked.clear()
+    monkeypatch.setattr(printings.requests, "get", get({"jpg": Resp(503)}))
+    assert StockPictures._download(card_id) is None and len(asked) == 1
+    # Neither picture there: nothing, and nothing kept.
+    monkeypatch.setattr(printings.requests, "get", get({"jpg": Resp(404), "webp": Resp(404)}))
+    assert StockPictures._download(card_id) is None
