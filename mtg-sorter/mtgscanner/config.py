@@ -384,6 +384,7 @@ SORT_CARD_DETAILS = True
 SORT_CHECK_CARD_GONE = False  # act on the scanner's look whether the card has left the module (it is always measured: left_share)
 CARD_GONE_SHARE = 0.2      # ...this much of where cards lie still looking different from the bare module = it's still there
 CARD_GONE_SETTLE = 0.6     # ...seconds before that look, for the flaps and doors to be back
+GATE_OVERRULE_SHARE = 0.08  # gate 1 reads a card after a drop, but less than this of where cards lie differs from the bed shown bare (Bed is empty): the card has gone
 SORT_RUNS_KEPT = 40        # a record of this many sort runs is kept on the sorter (run_log.py); 0: none
 SORT_READ_NAMES = True     # a card its art didn't read is read by its name before it counts as unread (card_name.py)
 NAME_READ_SECONDS = 6.0    # ...for at most this long

@@ -445,6 +445,13 @@ class SortRun:
             tries += 1
             m.drop(bin_no)
             where = "in module 1's gate" if not self._mault_clear() else None
+            if where is not None and self._camera_sees_bare(card):
+                # The gate's sensor read "card" over an empty module and the flap tipped
+                # again on nothing, or the run stopped (Nic, 2026-12-16: "it says card is
+                # still on the module"). The camera sees the bed he showed it bare.
+                health.event("sort", f"Card {card['n']}: gate 1 still reads a card, but the camera sees the bare bed: carrying on", "warn")
+                card["gate_overruled"] = True
+                where = None
             if where is None and self._module_empty(empty, card) is False:
                 where = "on module 1 (the camera still sees it)"
             if where is None:
@@ -550,6 +557,25 @@ class SortRun:
         if not getattr(config, "SORT_CHECK_CARD_GONE", False):
             return None
         return share < float(getattr(config, "CARD_GONE_SHARE", 0.2))
+
+    def _camera_sees_bare(self, card: dict | None = None) -> bool:
+        """Against the gate's word: does the scanner see the bare bed where cards lie? Only
+        with a bed shown bare by hand (Bed is empty), and only when next to nothing differs
+        from it (config.GATE_OVERRULE_SHARE): a card caught there changes far more."""
+        pinned = getattr(self.scanner, "pinned", None)
+        measure = getattr(self.scanner, "card_left_share", None)
+        try:
+            if pinned is None or measure is None or pinned() is None:
+                return False
+            share = measure()
+        except Exception:
+            log.exception("Looking whether the module is bare failed")
+            return False
+        if share is None:
+            return False
+        if card is not None:
+            card["left_share"] = share
+        return share < float(getattr(config, "GATE_OVERRULE_SHARE", 0.08))
 
     def _mault_clear(self) -> bool:
         """Has the card left module 1? Gate 1 gets config.MAULT_CLEAR_SECONDS to read empty."""

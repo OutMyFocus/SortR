@@ -133,3 +133,26 @@ def test_the_scanner_says_whether_the_card_has_left_the_module(monkeypatch):
     assert run._module_empty(None, row) is False and asked == [1, 1]
     run = SortRun(None, looker, SimpleNamespace(module_empty=lambda before: True))
     assert run._module_empty(object()) is True and asked == [1, 1]      # the machine's own word stands
+
+
+def test_the_camera_overrules_a_gate_that_reads_a_card_over_the_bare_bed():
+    """Nic, 2026-12-16: "it says card is still on the module" with the bed clear: gate 1's
+    sensor read a card that had gone, the flap tipped again on nothing and runs stopped.
+    With the bed shown bare by hand (Bed is empty), the camera's word that nothing lies there
+    wins; without it, or with something lying there, the gate's word stands."""
+    import threading
+    from types import SimpleNamespace
+    from mtgscanner.sort_run import SortRun
+    share = {"now": 0.01}
+    looker = SimpleNamespace(lock=threading.Lock(), pinned=lambda: object(), card_left_share=lambda: share["now"])
+    run = SortRun(None, looker, SimpleNamespace())
+    row = {"n": 1}
+    assert run._camera_sees_bare(row) is True and row["left_share"] == 0.01
+    share["now"] = 0.4                                        # a card is lying there
+    assert run._camera_sees_bare(row) is False and row["left_share"] == 0.4
+    share["now"] = None                                       # no picture
+    assert run._camera_sees_bare(row) is False
+    share["now"] = 0.01
+    looker.pinned = lambda: None                              # Bed is empty never pressed
+    assert run._camera_sees_bare(row) is False
+    assert SortRun(None, SimpleNamespace(lock=threading.Lock()), SimpleNamespace())._camera_sees_bare(row) is False
