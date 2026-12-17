@@ -83,7 +83,7 @@ def add_allocation_routes(app, scanner):
             card, price = _cheapest_known(scanner.matcher, c["name"], scanner.vault, None)
             c["price"] = price
             c["cost"] = None if price is None else round(price * c["to_buy"], 2)
-            c["image"] = f"https://api.scryfall.com/cards/{card.id}?format=image&version=small" if card else ""
+            c["image"] = f"https://api.scryfall.com/cards/{card.id}?format=image&version=thumb" if card else ""
         shared = [c for c in cards if c["shared"]]
         return jsonify({
             "decks": [{"id": d.get("id", ""), "name": d.get("name") or "Untitled deck", "proxied": bool(d.get("proxied"))}

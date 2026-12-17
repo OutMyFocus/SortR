@@ -16,7 +16,7 @@ in the wrong stack), drop into the unread bin as on any run: put them through ag
 
 from flask import jsonify, request, send_from_directory
 
-from . import config, sort_rules
+from . import sort_rules
 from .sort_rules import cond
 
 # The piles of each way to sort, in the order they're told apart: the first pile a card

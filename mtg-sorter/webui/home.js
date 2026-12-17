@@ -4,7 +4,7 @@
   const { $, esc, money, api } = window.MTG;
   const C = window.SortRCharts;
   const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + money(Math.abs(v));
-  const small = url => url ? url.replace("version=normal", "version=small") : "";
+  const small = url => url ? url.replace("version=grid", "version=thumb") : "";
   const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
   const day = iso => new Date(iso.length === 10 ? iso + "T12:00:00" : iso);
   const pct = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(Math.abs(v) < 10 ? 1 : 0) + "%";

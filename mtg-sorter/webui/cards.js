@@ -158,7 +158,7 @@
     k.sel = c.n; pushRecent(c.n); renderRecent();
     const h = V.ownedQty(c.n), ds = V.deckIndex().get(c._k), copies = V.copiesOf(c.n), fit = fits(c);
     el.innerHTML = `<div class="detail-top">
-        <img class="card-img" src="https://api.scryfall.com/cards/named?exact=${encodeURIComponent(c.n)}&format=image&version=normal" alt="" loading="lazy">
+        <img class="card-img" src="https://api.scryfall.com/cards/named?exact=${encodeURIComponent(c.n)}&format=image&version=grid" alt="" loading="lazy">
         <div class="detail-main">
           <h2>${esc(c.n)}</h2>
           <p class="type">${V.mana(c.m)} ${esc(c.t)}${c.pt ? " · " + esc(c.pt) : ""}${c.l ? " · Loyalty " + esc(c.l) : ""}</p>

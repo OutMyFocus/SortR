@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, config
+from . import accounts
 from .database import Card
 from .decks import write_json
 from .sorting import card_price
@@ -156,6 +156,14 @@ def _binder_key(c: dict) -> str:
     return f"{c.get('name', '')}|{str(c.get('set', '')).upper()}|{c.get('number', '')}|{1 if c.get('foil') else 0}"
 
 
+def _count(sent, most: int = 99) -> int:
+    """How many copies, from whatever a page or a file sent: 1 when it isn't a number."""
+    try:
+        return max(1, min(most, int(float(sent))))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
 @_locked
 def add_to_binder(cards: list[dict]) -> int:
     """Add cards to the trade binder (ones already in it are skipped). Returns how many were added."""
@@ -163,11 +171,13 @@ def add_to_binder(cards: list[dict]) -> int:
     keys = {_binder_key(c) for c in binder}
     added = 0
     for c in cards:
+        if not isinstance(c, dict):
+            continue
         name = str(c.get("name") or "").strip()[:150]
         if not name:
             continue
         item = {"name": name, "set": str(c.get("set") or "").upper()[:10], "number": str(c.get("number") or "")[:12],
-                "foil": bool(c.get("foil")), "qty": max(1, min(99, int(c.get("qty") or 1))),
+                "foil": bool(c.get("foil")), "qty": _count(c.get("qty")),
                 "card_id": str(c.get("card_id") or "")[:40]}
         if _binder_key(item) in keys or len(binder) >= MAX_BINDER:
             continue
@@ -196,7 +206,7 @@ def binder_priced(scanner) -> list[dict]:
         card = card or Card(c.get("card_id") or c["name"], c["name"], c["set"], "", c["number"], "", None, None, None)
         price, source = card_price(card, c["foil"], scanner.vault, getattr(scanner, "live", None))
         out.append(c | {"price": price, "price_source": source, "key": _binder_key(c),
-                        "image": f"https://api.scryfall.com/cards/{c['card_id']}?format=image&version=small"
+                        "image": f"https://api.scryfall.com/cards/{c['card_id']}?format=image&version=thumb"
                         if len(c.get("card_id") or "") == 36 else ""})
     return out
 

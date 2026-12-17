@@ -23,7 +23,7 @@ import time
 
 from flask import jsonify, request, send_from_directory
 
-from . import config, health, pusher_check
+from . import config, files, health, pusher_check
 
 
 def settings_file():
@@ -387,6 +387,7 @@ class Machine:
         with self._saving:
             try:
                 config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+                files.keep_damaged(settings_file())   # unreadable settings are kept as .bad, not written over
                 tmp = settings_file().with_suffix(".tmp")
                 tmp.write_text(json.dumps(saved, indent=2))
                 tmp.replace(settings_file())

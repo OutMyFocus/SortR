@@ -14,7 +14,7 @@
   const wantsOf = js => ({ wishlist: new Set(js.wishlist || []), decks: js.decks || {} });
   let withUser = "", counterOf = "", tab = "open";
   const get = new Map(), give = new Map();   // key -> {card, qty}
-  const small = url => url ? url.replace("version=normal", "version=small") : "";
+  const small = url => url ? url.replace("version=grid", "version=thumb") : "";
   const finish = c => (c.foil ? " foil" : "") + (c.proxy ? " proxy" : "");
   const label = c => `${c.name} · ${c.set}${c.number ? " " + c.number : ""}${finish(c)}`;
   const binderId = c => `${c.id || c.card_id}#${c.foil ? 1 : 0}`;

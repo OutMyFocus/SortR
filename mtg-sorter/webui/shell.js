@@ -310,7 +310,7 @@
     const input = el.querySelector("input"), listEl = el.querySelector(".cmdk-list"), note = el.querySelector(".cmdk-note");
     let cards = null, loading = null, items = [], sel = 0, last = null;
     const money = v => v == null ? "" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v).toFixed(2);
-    const small = url => url ? url.replace("version=normal", "version=small") : "";
+    const small = url => url ? url.replace("version=grid", "version=thumb") : "";
     function loadCards() {
       if (cards || loading) return loading;
       loading = fetch("/api/collection").then(r => r.ok ? r.json() : null).then(js => {

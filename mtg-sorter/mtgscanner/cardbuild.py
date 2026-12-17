@@ -56,6 +56,10 @@ class CardBuild:
             result = build_db.build(source, progress=self._say, on_batch=self.matcher.reload, stop=self._stop)
             self.matcher.reload()
             stopped = self._stop.is_set()
+            if build_db.pictures_changed(result):
+                # Not "Done": the list came, the pictures didn't (Scryfall renames them now and then).
+                raise RuntimeError(f"Scryfall's card list had no picture this version of SortR can use for "
+                                   f"{result['no_picture']:,} cards. Update SortR first")
             with self.lock:
                 self.result = result
                 self.message = (("Stopped. " if stopped else "Done. ")
@@ -64,7 +68,9 @@ class CardBuild:
                                 + (f", {result['upgraded']:,} given the newer fingerprint" if result["upgraded"] else "")
                                 + (f", {result['backs']:,} double-faced backs" if result.get("backs") else "")
                                 + (f". {result['skipped']:,} pictures didn't download: press it again later to retry"
-                                   if result["skipped"] else "") + ".")
+                                   if result["skipped"] else "")
+                                + (f". {result['no_picture']:,} new cards have no picture on Scryfall yet: "
+                                   "press it again in a few days" if result.get("no_picture") else "") + ".")
         except Exception as e:   # no internet, Scryfall down, disk full: say so on the page
             self.matcher.reload()   # keep whatever got in before it stopped
             with self.lock:

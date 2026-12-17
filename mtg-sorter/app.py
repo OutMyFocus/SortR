@@ -20,6 +20,7 @@ import argparse
 import contextlib
 import itertools
 import json
+import logging
 import os
 import threading
 import time
@@ -34,16 +35,17 @@ os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", "60000000")
 import cv2
 import numpy as np
 from flask import Flask, Response, abort, jsonify, make_response, request, send_file, send_from_directory
+from werkzeug.exceptions import HTTPException
 from mtgscanner import camera as cameras_mod, config, view
 from mtgscanner.printings import FETCH_SECONDS, StockPictures
 from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa: F401  (tests patch these here)
 from mtgscanner.captures import CaptureLog, true_card
 from mtgscanner.collection import add_card, remove_entry, remove_last
-from mtgscanner.database import Card, Matcher, connect, fingerprint_distance
+from mtgscanner.database import Card, Matcher, fingerprint_distance, open_matcher
 from mtgscanner.vision import (_order_corners, bare_look, card_in_mask, changed_mask, changed_share, fill_outlines,
                                fingerprint, warp_card)
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, assets, demo, exchange, logins, machine_account, offers, pi_sync, prefs, region, security, push, sort_rules, speed, system, wishlist
+from mtgscanner import accounts, applog, assets, backups, demo, exchange, logins, machine_account, offers, pi_sync, prefs, region, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.places import add_places_routes
@@ -83,6 +85,7 @@ from mtgscanner.training import forget_all, ready_to_learn, train
 from mtgscanner.vault_prices import VaultPrices
 
 WEB = Path(__file__).resolve().parent / "webui"
+log = logging.getLogger("app")
 
 
 # --- Camera sources -------------------------------------------------------------
@@ -178,6 +181,7 @@ def needed_for(name: str) -> list[str]:
 
 
 FRAME_MAX_BYTES = 10 * 1024 * 1024   # the biggest picture a phone may send to /api/frame
+JSON_MAX_BYTES = 32 * 1024 * 1024    # the most a button may send (a long import file is a few MB)
 STREAM_RESEND_SECONDS = 2.0    # a still picture is sent again this often (see stream())
 STREAM_GIVE_UP_SECONDS = 10.0  # a stream with no picture at all ends after this long
 LIVE_WAIT_SECONDS = 2.0        # /api/live waits this long for a newer picture before answering
@@ -1177,10 +1181,10 @@ class Scanner:
         while not self.stopped:
             try:
                 self.turn()
-            except Exception as e:
+            except Exception:
                 # One bad picture must not end the camera thread: the page's picture froze
                 # for good when it did (tower, 2026-11-08, "list.remove(x): x not in list").
-                print(f"Scanner: skipped a picture after an error: {e!r}")
+                applog.problem(log, "Scanner: skipped a picture")
                 time.sleep(0.2)
         if self.on_stop:
             self.on_stop(self)
@@ -1431,8 +1435,8 @@ class Scanner:
                     frame = view.straighten(frame, straight)
                 sent = time.monotonic()
                 self._publish(frame, arrivals)
-            except Exception as e:      # a bad picture mustn't end the live view
-                print(f"Live view: skipped a picture after an error: {e!r}")
+            except Exception:      # a bad picture mustn't end the live view
+                applog.problem(log, "Live view: skipped a picture")
                 time.sleep(0.2)
 
     def process(self, frame):
@@ -1911,7 +1915,7 @@ def card_info(card: Card, foil: bool, vault, distance=None, live=None) -> dict:
         "bin": bin_no,
         "bin_label": bin_label,
         # Scryfall serves the card's picture straight from its id.
-        "image": f"https://api.scryfall.com/cards/{card.id}?format=image&version=normal",
+        "image": f"https://api.scryfall.com/cards/{card.id}?format=image&version=grid",
         "match": None if distance is None else ("good" if distance <= 60 else "fair"),
     }
 
@@ -1952,6 +1956,35 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     assets.install(app, WEB)  # versioned script and style links, so caches never mix old and new
     logins.install(app, WEB)  # user accounts, once they're on: logging in, and who may do what
     security.install(app, WEB)  # the optional PIN lock, checked before every page (without accounts)
+
+    @app.before_request
+    def buttons_send_an_object():
+        """Every button on the pages sends one JSON object ({...}). A body that is JSON but
+        something else (a list, a number, null) used to trip up the route that read it, so
+        it gets a plain answer here. Pictures and files (forms, /api/frame) aren't read."""
+        if request.method not in ("POST", "PUT", "PATCH", "DELETE") or not request.path.startswith("/api/"):
+            return None
+        if request.path == "/api/frame":   # a camera picture, read as it comes in
+            return None
+        kind = request.mimetype
+        if kind.startswith(("multipart/", "image/")) or kind in ("application/x-www-form-urlencoded",
+                                                                 "application/octet-stream"):
+            return None
+        if (request.content_length or 0) > JSON_MAX_BYTES:
+            return jsonify({"error": "That is too much to send in one go"}), 413
+        if request.is_json:
+            sent = request.get_json(silent=True)   # kept, so the route doesn't read it twice
+            if sent is None and request.get_data().strip() != b"null":
+                return None                        # not JSON at all: the route says so itself
+        else:
+            try:
+                sent = json.loads(request.get_data())
+            except ValueError:
+                return None
+        if not isinstance(sent, dict):
+            return jsonify({"error": "Send a JSON object, like {\"name\": \"...\"}"}), 400
+        return None
+
     add_machine_routes(app, machine, WEB)  # the /machine test page
     watcher = add_feed_watch_routes(app, scanner, machine)  # Feed one card, watching the camera
     add_tuning_routes(app, watcher, machine)               # the tuning run round the bins
@@ -2344,7 +2377,12 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             scanner.use_source(source)
             save_settings(camera={"index": source.index, "name": source.name})
             return state()
-        index, name = int(body["index"]), body.get("name")
+        try:
+            index, name = int(body["index"]), body.get("name")
+        except (KeyError, TypeError, ValueError, OverflowError):
+            index = None
+        if index is None or not -1000 <= index <= 1000:   # webcams count up from 0; the Pi camera is a small number too
+            return jsonify({"error": "Pick a camera from the list"}), 400
         if current and current["index"] == index:
             return state()
         try:
@@ -2736,6 +2774,29 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         page = assets.stamp(NOT_FOUND_PAGE.encode(), WEB)
         return Response(page, status=404, mimetype="text/html")
 
+    @app.errorhandler(HTTPException)
+    def refused_by_flask(e):
+        """Flask's own "no" (a body it couldn't read, a GET where a POST belongs): a button
+        gets an answer it can show instead of a page of HTML."""
+        if not request.path.startswith("/api/") or e.response is not None or not 400 <= (e.code or 0) < 500:
+            return e
+        said = {400: "SortR couldn't read what was sent", 405: "That isn't something SortR knows how to do",
+                413: "That is too much to send in one go"}.get(e.code) or e.description or e.name
+        return jsonify({"error": said}), e.code
+
+    @app.errorhandler(500)
+    def crashed(_e):
+        """Something in the app itself went wrong (the reason is in the log by now). A button
+        gets an answer it can show, a page gets SortR's own page with a way back."""
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "SortR hit a problem doing that. Try again; if it keeps happening, the "
+                                     "reason is in the App log on the Maintenance page"}), 500
+        page = assets.stamp(NOT_FOUND_PAGE.replace("Page not found", "Something went wrong")
+                            .replace("That page doesn't exist.", "Something went wrong.")
+                            .replace("The link may be old, or mistyped.",
+                                     "SortR hit a problem showing this page. Try again in a moment.").encode(), WEB)
+        return Response(page, status=500, mimetype="text/html")
+
     return app
 
 
@@ -2812,16 +2873,16 @@ def save_settings(**changes):
         try:
             config.DATA_DIR.mkdir(exist_ok=True)
             try:
-                text = SETTINGS_FILE.read_text()
+                text = SETTINGS_FILE.read_bytes()
             except FileNotFoundError:
-                text = "{}"
+                text = b"{}"
             try:
                 saved = json.loads(text)
-            except ValueError:
+            except ValueError:   # not JSON, or not even text
                 saved = None
             if not isinstance(saved, dict):
                 # damaged: keep a copy to look at, then start again from what's changed
-                SETTINGS_FILE.with_suffix(".bad").write_text(text)
+                SETTINGS_FILE.with_suffix(".bad").write_bytes(text)
                 saved = {}
             # written next to it and then swapped in, so a restart mid-write can't leave
             # half a file
@@ -2878,7 +2939,8 @@ def main():
     )
     args = parser.parse_args()
 
-    matcher = Matcher(connect(config.DB_PATH))
+    applog.to_terminal()   # warnings, errors and crash reports, with the time
+    matcher = open_matcher(config.DB_PATH)   # a damaged database is set aside, and the app still starts
     vault = VaultPrices.load(config.VAULT_PRICES)
     rate, rate_date = load_rate()
     exchange.load_all()
@@ -2938,6 +3000,9 @@ def main():
     threading.Thread(target=scanner.run, daemon=True).start()
     app = create_app(scanner, machine)
     pi_sync.start()  # the server: copy the cards the sorter's Pi saves into the collection here
+    if not demo.ON:
+        # A backup a day, kept in data/backups (mtgscanner/backups.py). Not while a sort run goes.
+        backups.Daily(busy=lambda: scanner.sorting or getattr(scanner.source, "sorting", False)).start()
     if isinstance(machine, Machine) and ON_PI:
         # The servos to their saved home positions (Machine page: Home), in the background
         # so the page is up straight away.

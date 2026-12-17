@@ -17,9 +17,10 @@ from pathlib import Path
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, config
+from . import accounts
 from .ca_prices import BASICS
 from .database import Card
+from .files import keep_damaged
 from .library import holdings, qty, read_rows
 from .live import card_from_scryfall
 from .sorting import card_price
@@ -46,13 +47,19 @@ def parse(text: str) -> list[dict]:
     """[{name, qty, section}], with repeated cards added together."""
     found: dict[tuple, dict] = {}
     section = "Main deck"
+    about = False    # under Arena's "About" title: its "Name ..." line is the deck's name, not a card
     for raw in str(text or "").splitlines()[:MAX_LINES]:
         line = raw.strip()
         if not line or line.startswith(("//", "#")):
             if line.lower().lstrip("/# ").rstrip(":") in SECTIONS:
                 section = SECTIONS[line.lower().lstrip("/# ").rstrip(":")]
+            about = about and bool(line)
             continue
         bare = line.rstrip(":").strip().lower()
+        if bare == "about" or (about and bare.startswith("name ")):
+            about = True
+            continue
+        about = False
         if bare in SECTIONS or (line.endswith(":") and " " not in bare):
             section = SECTIONS.get(bare, line.rstrip(":").strip().title())
             continue
@@ -115,7 +122,7 @@ def check(text: str, rows: list[dict], matcher, vault=None, live=None) -> dict:
             if basic:   # a picture of the land even when none were scanned
                 land, _ = _cheapest_known(matcher, w["name"], None, None)
                 if land:
-                    image, display = f"https://api.scryfall.com/cards/{land.id}?format=image&version=normal", land.name
+                    image, display = f"https://api.scryfall.com/cards/{land.id}?format=image&version=grid", land.name
         if have < w["qty"] and not extra:
             js = lookups.get(w["name"].lower()) or lookups.get(key)
             if js:
@@ -127,7 +134,7 @@ def check(text: str, rows: list[dict], matcher, vault=None, live=None) -> dict:
                     card, price = db_card, db_price
             if card:
                 found, display = True, card.name
-                image = image or f"https://api.scryfall.com/cards/{card.id}?format=image&version=normal"
+                image = image or f"https://api.scryfall.com/cards/{card.id}?format=image&version=grid"
         missing = 0 if extra else w["qty"] - have
         lines.append({
             "name": display, "asked": w["name"], "section": w["section"], "need": w["qty"], "have": have,
@@ -178,6 +185,7 @@ def write_json(path: Path, data):
     """Save a JSON file in one go, through a temporary file of its own, so a half-written
     file is never left in its place (the wishlist, games and binder use this too)."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    keep_damaged(path)   # one that couldn't be read is kept as <name>.bad, not just written over
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.stem + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

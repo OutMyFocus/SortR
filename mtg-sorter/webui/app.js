@@ -284,7 +284,7 @@
     setHTML($("cardList"), s.cards.map(x => {
       const name = x.card ? esc(x.card.name) : x.status === "unknown" ? "Not recognized" : "Recognizing…";
       const sub = x.card ? `${esc(x.card.set)} #${esc(x.card.number)} · ${money(x.card.price)}` : x.status === "unknown" ? "Tell it which card" : "";
-      const thumb = x.card ? `<img src="${esc(x.card.image.replace("version=normal", "version=small"))}" alt="" loading="lazy">` : "<i></i>";
+      const thumb = x.card ? `<img src="${esc(x.card.image.replace("version=grid", "version=thumb"))}" alt="" loading="lazy">` : "<i></i>";
       const end = x.saved ? '<span class="done" title="Saved"><svg><use href="#i-check"/></svg></span>'
         : x.card ? `<span class="pill bin-${x.card.bin}">${x.card.bin}</span><button class="mini" data-save="${x.track}" title="Save this card"><svg><use href="#i-check"/></svg></button>` : "";
       return `<div class="tcard s-${x.status}${x.saved ? " saved" : ""}${x.track === selected ? " sel" : ""}${lookingFor(x.card) ? " wanted" : ""}" data-track="${x.track}"${lookingFor(x.card) ? ` title="${esc(lookingFor(x.card))}"` : ""}>
@@ -360,7 +360,7 @@
     const b = $("alertBanner");
     const what = hit === wish ? `${lookingFor(hit)}!` : "Valuable card!";
     b.className = "alert-banner" + (hit === wish ? " wish" : "");
-    b.innerHTML = `<img src="${esc(hit.image.replace("version=normal", "version=small"))}" alt=""><span>${esc(what)} ${esc(hit.name)}<small>${money(hit.price)} · ${esc(hit.set)} · ${BIN_WORD.toLowerCase()} ${hit.bin}</small></span>`;
+    b.innerHTML = `<img src="${esc(hit.image.replace("version=grid", "version=thumb"))}" alt=""><span>${esc(what)} ${esc(hit.name)}<small>${money(hit.price)} · ${esc(hit.set)} · ${BIN_WORD.toLowerCase()} ${hit.bin}</small></span>`;
     b.hidden = true; void b.offsetWidth; b.hidden = false;
     clearTimeout(bannerT); bannerT = setTimeout(() => b.hidden = true, 5000);
     speak(`${what} ${hit.name}, ${money(hit.price)}, ${BIN_WORD.toLowerCase()} ${hit.bin}`);
@@ -1074,9 +1074,9 @@
     }
     const last = cards[cards.length - 1];
     const tally = (d.tally || []).map(t => `bin ${t.bin}: ${t.cards}`).join(", ");
-    const now = running ? (last?.name ? `Last: <b>${last.name}</b> ${cash(last.price)} → bin ${last.bin}${last.wanted ? " (wanted)" : ""}.` : "Working…")
-      : `Done: ${d.done || ""}.`;
-    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${d.warning ? ` · <b>${d.warning}</b>` : ""}`;
+    const now = running ? (last?.name ? `Last: <b>${esc(last.name)}</b> ${cash(last.price)} → bin ${esc(last.bin)}${last.wanted ? " (wanted)" : ""}.` : "Working…")
+      : `Done: ${esc(d.done || "")}.`;
+    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${d.warning ? ` · <b>${esc(d.warning)}</b>` : ""}`;
     const w = running && d.waiting;
     $("sortWait").hidden = !w;
     if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;
@@ -1211,7 +1211,7 @@
   }
   function showPicks(cards, current) {
     $("pickResults").innerHTML = cards.length ? cards.map(c => `<button class="pick-card${c.id === current ? " is-current" : ""}" data-id="${esc(c.id)}" data-name="${esc(c.name)}">
-        <img src="${esc(c.image.replace("version=normal", "version=small"))}" alt="" loading="lazy">
+        <img src="${esc(c.image.replace("version=grid", "version=thumb"))}" alt="" loading="lazy">
         <b>${esc(c.name)}</b><span>${esc(c.set)} #${esc(c.number)} · ${money(c.price)}</span></button>`).join("")
       : '<p class="pick-hint">No card by that name in the database</p>';
   }

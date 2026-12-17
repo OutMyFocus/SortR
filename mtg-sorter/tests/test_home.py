@@ -44,6 +44,18 @@ def test_home_is_the_dashboard_and_the_scanner_moved(client):
     assert 'src="/static/app.js?v=' in scan
 
 
+def test_a_new_install_is_walked_to_the_card_download(client, scanner):
+    """Home and the Scanner load the first-time guide (welcome.js), and it can ask how many
+    cards there are to recognize: none on a new install, when it shows its one button."""
+    for page in ("/", "/scan"):
+        assert 'src="/static/welcome.js?v=' in client.get(page).get_data(as_text=True)
+    state = client.get("/api/system/cards").get_json()
+    assert state["cards"] == scanner.matcher.card_count > 0
+    assert state["full"] == 50_000 and state["running"] is False
+    guide = (WEB / "welcome.js").read_text()
+    assert "/api/system/cards" in guide and "js.cards === 0" in guide
+
+
 def test_every_page_has_the_shared_menu(client):
     for page in ["/", "/scan", "/collection", "/decks", "/wishlist", "/history", "/bins", "/machine",
                  "/maintenance", "/settings", "/lights", "/cards", "/play", "/sets"]:

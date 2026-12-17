@@ -29,8 +29,10 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-from . import config
+from . import applog, config
+from .collection import COLLECTION_LOCK
 
+log = logging.getLogger(__name__)
 APP_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = APP_DIR.parent
 ADMIN = "/usr/local/sbin/mtg-sorter-admin"
@@ -119,7 +121,7 @@ def later(*args: str, delay: float = 1.0):
         try:
             admin(*args)
         except RuntimeError as e:
-            print(f"{' '.join(args)} failed: {e}")
+            log.error("%s failed: %s", " ".join(args), e)
     threading.Thread(target=go, daemon=True).start()
 
 
@@ -483,6 +485,14 @@ def database_check(scanner) -> dict:
     if job.get("error"):
         return check("cards", "Card database", "warn", job["error"], None, "cards_build")
     if not n:
+        from .database import set_aside_copies
+        aside = set_aside_copies(config.DB_PATH)
+        if aside:   # database.open_matcher moved a damaged one out of the way
+            return check("cards", "Card database", "bad",
+                         "The card database was damaged, so the app started with an empty one and no card can "
+                         f"be recognized. Your collection is not affected. The damaged file is kept as data/{aside[-1]}.",
+                         "Restore a backup below that says \"with the card database\", or press Download every "
+                         "card (30-60 minutes).", "cards_build")
         return check("cards", "Card database", "bad", "The card database is empty, so no card can be recognized.",
                      "Press Download every card (30-60 minutes), or restore a backup below.", "cards_build")
     if n < FULL_DATABASE:
@@ -555,8 +565,13 @@ def checkup(scanner, machine) -> list[dict]:
     checks = [power_check(), temperature_check(), camera_check(scanner), *machine_checks(machine),
               lights_check(scanner),
               database_check(scanner), network_check(), internet_check(), disk_check(), memory_check(),
-              updates_check(), helper_check(), pi_sync_check()]
+              updates_check(), helper_check(), pi_sync_check(), backups_check()]
     return [c for c in checks if c]
+
+
+def backups_check() -> dict | None:
+    from . import backups, demo
+    return None if demo.ON else backups.check()
 
 
 def pi_sync_check() -> dict | None:
@@ -606,6 +621,9 @@ class RingLog(logging.Handler):
     def __init__(self, keep: int = 3000):
         super().__init__(level=logging.INFO)
         self.lines: deque[str] = deque(maxlen=keep)
+        # Without the looks that worked (every open page makes one a second): they pushed
+        # whatever mattered out of these lines within minutes.
+        self.addFilter(applog.Routine())
         self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%b %d %H:%M:%S"))
 
     def emit(self, record):
@@ -689,17 +707,51 @@ def forget_wifi(name: str):
 
 # What a backup holds, all from data/. Scans (captures/) are big and optional: what the
 # scanner learned from them is already in cards.db.
-BACKUP_FILES = ["collection.csv", "cards.db", "app_settings.json", "machine_settings.json",
+# The owner's own files sit in data/ itself (accounts.py), so each one has to be named here:
+# until 2026-12-17 the second half of this list wasn't, and a restore brought back the cards
+# without their Places, the account's settings, its own scan piles, the trade offers between
+# members, the PIN, and the sorter's bin sensors and bare-bed picture. tests/test_backups.py
+# now fails when the code names a data file that is neither here nor in NOT_BACKED_UP.
+# pi_sync.json comes right after the collection: it says which of the sorter's cards are
+# in that collection already, so after a restore the cards saved since come over again.
+BACKUP_FILES = ["collection.csv", "pi_sync.json", "cards.db", "app_settings.json", "machine_settings.json",
                 "vault_prices.json", "usd_cad.json", "decks.json", "wishlist.json", "alerts.json",
                 "sort_rules.json", "games.json", "trades.json", "price_history.json", "card_prices.json",
-                "users.json", "lights.json", "news_settings.json", "machine_key", "place.json", "fx_rates.json"]
+                "users.json", "lights.json", "news_settings.json", "machine_key", "place.json", "fx_rates.json",
+                "places.json", "prefs.json", "scan_piles.json", "trade_offers.json", "push.json", "push_keys.json",
+                "machine_account.json", "scan_for.json", "pin.json", "bin_sensors.json", "shuffler.json",
+                "sort_only.json", "bare_bed.png", "bare_bed.json"]
 # Folders a backup holds too: everyone else's cards (accounts.py) and deck guides.
 BACKUP_FOLDERS = ["users", "guides"]
 # What belongs to one machine rather than to the cards: its camera and scan bed, its servos,
-# its light bars, its logins and its machine key. A restore can leave these as they are, for
-# a backup made on the other kind of machine (the server's backup restored on the sorter Pi).
-MACHINE_FILES = ["app_settings.json", "machine_settings.json", "users.json", "lights.json", "machine_key"]
-PRIVATE_FILES = ["machine_key", "users.json"]   # written back readable by the app's user only
+# sensors and light bars, its logins, its lock and its machine key, and the phones it sends
+# notifications to. A restore can leave these as they are, for a backup made on the other
+# kind of machine (the server's backup restored on the sorter Pi).
+MACHINE_FILES = ["app_settings.json", "machine_settings.json", "users.json", "lights.json", "machine_key",
+                 "pin.json", "bin_sensors.json", "shuffler.json", "sort_only.json", "bare_bed.png", "bare_bed.json",
+                 "machine_account.json", "scan_for.json", "push.json", "push_keys.json"]
+# Written back readable by the app's user only
+PRIVATE_FILES = ["machine_key", "users.json", "pin.json", "push_keys.json"]
+# Also kept in data/, and left out on purpose: each is made again by itself, or only says
+# how things stood a moment ago.
+NOT_BACKED_UP = {
+    "carddb.json": "every card's rules text: the weekly job downloads it again",
+    "carddb.json.gz": "the same, as it was downloaded",
+    "news_cache.json": "the news, fetched again",
+    "vault_status.json": "when the price jobs last ran",
+    "servo_last.json": "where the servos stood when the app stopped",
+    "server_rules.json": "the server's Bins rules: the server sends them to the Pi every few minutes",
+    "main_site.json": "the server's address: the Pi hears it again every few seconds",
+    "update_status.json": "what the updater did last",
+    "users.json.bak": "the copy of users.json the app keeps beside it",
+    "run.json": "the record of one sort run (data/sort_runs), for finding faults",
+    "log.csv": "the list of saved scans (data/captures): it goes along when the scans do",
+    "state.json": "booster packs (data/boosters), downloaded again",
+    "catalogue.json": "booster packs (data/boosters), downloaded again",
+    "store.json": "booster packs (data/boosters), downloaded again",
+    "summary.json": "booster packs (data/boosters), downloaded again",
+    "prices.json": "booster packs (data/boosters), downloaded again",
+}
 
 
 def machine_kind() -> str:
@@ -740,11 +792,19 @@ class _Chunks:
         return out
 
 
-def backup_chunks(with_scans: bool = False):
+def backup_chunks(with_scans: bool = False, with_cards: bool = True):
     """A zip of your collection, card database (with training), and settings, in pieces as
-    it's made. With the saved scans it can be several GB, so it's never all in memory."""
+    it's made. With the saved scans it can be several GB, so it's never all in memory.
+    with_cards False leaves the card database out: it's most of the zip, and the one thing
+    in it that Download every card brings back (the daily backups do this, see backups.py)."""
     out, data = _Chunks(), config.DATA_DIR
     kind = machine_kind()
+    for stale in data.glob(".backup*.db"):   # left by a backup that was cut off (a restart mid-way)
+        try:
+            if time.time() - stale.stat().st_mtime > 3600:
+                stale.unlink()
+        except OSError:
+            pass
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.comment = json.dumps({"sortr": 1, "made_on": kind}).encode()
         z.writestr("README.txt", "MTG sorter backup, " + time.strftime("%Y-%m-%d %H:%M") + ", made on " +
@@ -754,11 +814,17 @@ def backup_chunks(with_scans: bool = False):
 
         def add(path: Path, name: str):
             try:
-                src = open(path, "rb")
+                info = zipfile.ZipInfo.from_file(path, name)
+                if path.name == "collection.csv":
+                    # Read whole while nothing writes to it: a backup made as cards were being
+                    # saved could hold the first half of the last card's line.
+                    with COLLECTION_LOCK:
+                        src = io.BytesIO(path.read_bytes())
+                else:
+                    src = open(path, "rb")
             except FileNotFoundError:   # deleted while the backup was being made
                 return
             with src:
-                info = zipfile.ZipInfo.from_file(path, name)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 with z.open(info, "w") as dst:
                     while chunk := src.read(1 << 20):
@@ -766,27 +832,47 @@ def backup_chunks(with_scans: bool = False):
                         yield out.take()
             yield out.take()
 
-        for name in BACKUP_FILES:
-            path = data / name
-            if not path.exists():
-                continue
-            if name.endswith(".db"):   # copied through SQLite so it's consistent while the app runs
-                tmp = data / ".backup.db"
-                try:
-                    src, dst = sqlite3.connect(path), sqlite3.connect(tmp)
-                    with dst:
-                        src.backup(dst)
-                    src.close(); dst.close()
-                    yield from add(tmp, name)
-                finally:
-                    tmp.unlink(missing_ok=True)
-            else:
-                yield from add(path, name)
-        for folder in BACKUP_FOLDERS + (["captures"] if with_scans else []):
+        def add_folder(folder: str):
             if (data / folder).is_dir():
                 for path in sorted((data / folder).rglob("*")):
                     if path.is_file() and path.suffix not in (".tmp", ".restoring"):
                         yield from add(path, path.relative_to(data).as_posix())
+
+        # The small files and everyone's cards first, within a moment of each other, so they
+        # fit together (a card the sorter saves meanwhile is in all of them or in none); the
+        # card database and the scans, which take their time, after.
+        for name in BACKUP_FILES:
+            if not name.endswith(".db") and (data / name).exists():
+                yield from add(data / name, name)
+        for folder in BACKUP_FOLDERS:
+            yield from add_folder(folder)
+        for name in BACKUP_FILES:
+            if name.endswith(".db") and with_cards and (data / name).exists():
+                # Copied through SQLite so it's consistent while the app runs. Each backup has
+                # its own copy: two made at once (a download and the daily one) used to share
+                # data/.backup.db, and each spoiled the other's.
+                tmp = data / f".backup-{secrets.token_hex(4)}.db"
+                try:
+                    try:
+                        src, dst = sqlite3.connect(data / name), sqlite3.connect(tmp)
+                        try:
+                            with dst:
+                                src.backup(dst)
+                        finally:
+                            src.close(); dst.close()
+                    except sqlite3.Error as e:
+                        # A damaged database mustn't cost the backup of everything else.
+                        log.warning("The backup is without %s, which can't be read: %s", name, e)
+                        z.writestr(name + "-is-missing.txt", f"{name} could not be read ({e}), so this backup "
+                                   "is without it. Everything else is here. Restoring it leaves the card "
+                                   "database as it is.\n")
+                        yield out.take()
+                        continue
+                    yield from add(tmp, name)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        if with_scans:
+            yield from add_folder("captures")
     yield out.take()
 
 
@@ -969,12 +1055,18 @@ def add_system_routes(app, scanner, machine, web_dir):
         return soon("update-force" if force else "update",
                     message="Checking GitHub. If there's a new version the app restarts with it in a minute.")
 
-    from .cardbuild import CardBuild
+    from .cardbuild import FULL_DATABASE, CardBuild
     scanner.card_build = CardBuild(scanner.matcher)
 
     @app.get("/api/system/cards")
     def cards_build_state():
-        return jsonify(scanner.card_build.state())
+        """How the download is going, and how many cards there are to recognize ("full": the
+        count from which it's every card and not a test build). The first-time guide reads it."""
+        from .database import set_aside_copies
+        n = scanner.matcher.card_count
+        return jsonify(scanner.card_build.state() | {
+            "cards": n, "full": FULL_DATABASE,
+            "damaged": not n and bool(set_aside_copies(config.DB_PATH))})   # empty because the old one was set aside
 
     @app.post("/api/system/cards")
     def cards_build():
@@ -1030,16 +1122,35 @@ def add_system_routes(app, scanner, machine, web_dir):
         return Response(backup_chunks(with_scans=bool(request.args.get("scans"))), mimetype="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
+    from . import backups
+    backups.add_backup_routes(app, scanner)
+
     @app.post("/api/system/restore")
     def restore():
+        """Put back a backup: one sent from this device ("backup", a zip file), or one of
+        those kept on this machine ("name", from GET /api/system/backups)."""
         f = request.files.get("backup")
-        if not f:
+        sent = request.get_json(silent=True)
+        sent = sent if isinstance(sent, dict) else {}
+        name = request.form.get("name") or sent.get("name")
+        if f:
+            stream = f.stream
+        elif name:
+            path = backups.find(name)
+            if not path:
+                return jsonify(error="That backup isn't here any more."), 404
+            stream = open(path, "rb")
+        else:
             return jsonify(error="Pick a backup zip file."), 400
 
-        keep = request.form.get("keep_settings") in ("1", "true", "on")
+        keep = str(request.form.get("keep_settings") or sent.get("keep_settings") or "").lower() in ("1", "true", "on")
 
         def go():
-            done = restore_backup(f.stream, keep_settings=keep)
+            try:
+                done = restore_backup(stream, keep_settings=keep)
+            finally:
+                if not f:
+                    stream.close()
             kept = " This machine's own camera, machine and login settings stayed as they were." if done["kept"] else ""
             done["restarting"] = IN_DOCKER or admin_installed()
             if IN_DOCKER:

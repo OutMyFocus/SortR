@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Callable, Iterator, NamedTuple
 
 import requests
-from PIL import Image
+from PIL import Image, features
 
 from mtgscanner import config
 from mtgscanner.database import connect
@@ -136,12 +136,29 @@ def collection_sets() -> list[str]:
     return sorted(codes)
 
 
+# Which of Scryfall's pictures of a card to fingerprint, best first. "thumb" (146 x 204,
+# WebP) took over from the "small" JPEG, which Scryfall serves until 1 January 2027 only
+# (https://scryfall.com/blog/new-webp-images-jpeg-deprecations-237). The bigger ones are
+# there in case a size is ever missing. All of them give the same fingerprint to within
+# a few bits of 512 (40 cards compared, 2026-12-17: small and thumb 3 bits apart on
+# average, 5 at most; two different cards about 115), so a database holds both happily.
+PICTURE_SIZES = ("thumb", "small", "jpeg", "normal", "grid")
+if not features.check("webp"):     # a Pillow built without WebP: the JPEGs only
+    PICTURE_SIZES = ("small", "jpeg", "normal")
+
+
+def picture_url(uris: dict | None) -> str | None:
+    """The picture to fingerprint among one card face's "image_uris"."""
+    uris = uris or {}
+    return next((uris[size] for size in PICTURE_SIZES if uris.get(size)), None)
+
+
 def image_url(card: dict) -> str | None:
     if "image_uris" in card:
-        return card["image_uris"].get("small")
+        return picture_url(card["image_uris"])
     faces = card.get("card_faces") or []
     if faces and "image_uris" in faces[0]:  # double-faced cards: use the front
-        return faces[0]["image_uris"].get("small")
+        return picture_url(faces[0]["image_uris"])
     return None
 
 
@@ -151,7 +168,7 @@ def back_url(card: dict) -> str | None:
     faces = card.get("card_faces") or []
     if "image_uris" in card or len(faces) < 2 or "image_uris" not in faces[1]:
         return None
-    return faces[1]["image_uris"].get("small")
+    return picture_url(faces[1]["image_uris"])
 
 
 def price(card: dict, key: str) -> float | None:
@@ -167,6 +184,9 @@ def fetch_image(url: str) -> bytes | None:
             if resp.status_code in (429, 500, 502, 503, 504):
                 time.sleep(2 * (attempt + 1))
                 continue
+            if 400 <= resp.status_code < 500:    # gone or refused: asking again won't help
+                print(f"  skipped {url}: the picture server answered {resp.status_code}", file=sys.stderr)
+                return None
             resp.raise_for_status()
             return resp.content
         except requests.RequestException as e:
@@ -219,12 +239,13 @@ def build(source: Iterator[dict], db_path: Path | None = None, progress: Callabl
 
     progress gets a line of plain text now and then; on_batch is called every few
     thousand cards (the app reloads its fingerprints then, so new cards work right away).
-    Returns {"added", "upgraded", "refreshed", "total", "skipped"}.
+    Returns {"added", "upgraded", "refreshed", "total", "skipped", "backs", "no_picture"}
+    (no_picture: new cards left out because Scryfall listed no picture this build can use).
     """
     conn = connect(db_path or config.DB_PATH)
     known = {row[0]: len(row[1]) for row in conn.execute("SELECT id, fingerprint FROM cards")}
     backs_known = {row[0] for row in conn.execute("SELECT card_id FROM faces")}
-    todo, backs, refreshed, seen = [], [], 0, set()
+    todo, backs, refreshed, seen, no_picture = [], [], 0, set(), 0
     for card in source:
         if card.get("digital") or card.get("layout") == "art_series" or card["id"] in seen:
             continue   # (a search can list the same printing twice)
@@ -236,6 +257,8 @@ def build(source: Iterator[dict], db_path: Path | None = None, progress: Callabl
             refreshed += 1
         if (have is None or have < FINGERPRINT_BYTES) and (url := image_url(card)):
             todo.append(_todo(card, url, have is not None))
+        elif have is None:
+            no_picture += 1     # Scryfall has no picture of it yet, or none this build knows how to ask for
         if card["id"] not in backs_known and (url := back_url(card)) and (have is not None or image_url(card)):
             backs.append((card["id"], url))     # a double-faced card's back, read on its own
     conn.commit()
@@ -296,7 +319,14 @@ def build(source: Iterator[dict], db_path: Path | None = None, progress: Callabl
     total = conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
     conn.close()
     return {"added": added, "upgraded": upgraded, "refreshed": refreshed, "skipped": skipped, "total": total,
-            "backs": backs_added}
+            "backs": backs_added, "no_picture": no_picture}
+
+
+def pictures_changed(done: dict) -> bool:
+    """True when a build left out so many cards for want of a picture that Scryfall must
+    have renamed its pictures again (as it did on 1 January 2027), not just be waiting
+    for scans of a new set: this version of the app needs an update."""
+    return done.get("no_picture", 0) >= 1000 and done["no_picture"] > done["added"] + done["upgraded"]
 
 
 def main() -> None:
@@ -321,6 +351,11 @@ def main() -> None:
           + (f", skipped {done['skipped']:,} whose picture didn't download" if done["skipped"] else "")
           + (f", read the backs of {done['backs']:,} double-faced cards" if done.get("backs") else "")
           + f". The database now has {done['total']:,} cards.")
+    if pictures_changed(done):
+        print(f"{done['no_picture']:,} cards were left out: Scryfall's card list had no picture of them that this "
+              "version can use. Update the app, then run this again.", file=sys.stderr)
+    elif done.get("no_picture"):
+        print(f"{done['no_picture']:,} cards have no picture on Scryfall yet. Run this again in a few days.")
 
 
 if __name__ == "__main__":

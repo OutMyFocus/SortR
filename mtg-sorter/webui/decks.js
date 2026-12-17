@@ -128,7 +128,7 @@
     $("rRows").innerHTML = rows.length ? rows.map(x => {
       const cls = x.extra ? "" : !x.found ? "unknown" : x.missing ? "short" : "ok";
       const where = x.where.map(w => `<span class="pill bin-${w.bin}" title="${esc(w.sorted_into || "")}">${esc(w.set)} #${esc(w.number)}${w.foil ? " foil" : ""}${w.proxy ? " proxy" : ""} ×${w.qty}</span>`).join("");
-      const img = x.image ? `<img class="thumb" src="${esc(x.image.replace("version=normal", "version=small"))}" alt="" loading="lazy">` : '<span class="thumb"></span>';
+      const img = x.image ? `<img class="thumb" src="${esc(x.image.replace("version=grid", "version=thumb"))}" alt="" loading="lazy">` : '<span class="thumb"></span>';
       return `<tr class="${cls}"><td class="card-cell">${img}<span><span class="nm">${esc(x.name)}</span><span class="sec">${esc(x.section)}${x.extra ? " · not counted" : x.basic ? " · basic land" : ""}</span></span></td>
         <td class="num">${x.need}</td><td class="num">${x.have}<span class="of">/${x.need}</span></td>
         <td class="hide-sm"><span class="where">${where || '<span class="sub">Not in your collection</span>'}</span></td>
@@ -143,7 +143,7 @@
     const sections = [];
     for (const x of rows) { let g = sections.find(s => s.name === x.section); if (!g) sections.push(g = { name: x.section, items: [] }); g.items.push(x); }
     $("rPics").innerHTML = sections.map(g => `<section><h4>${esc(g.name)} <span class="sub">${g.items.reduce((n, x) => n + x.need, 0)}</span></h4><div class="pic-grid">${g.items.map(x => {
-      const small = x.image ? x.image.replace("version=normal", "version=small") : "";
+      const small = x.image ? x.image.replace("version=grid", "version=thumb") : "";
       const state = x.extra ? "extra" : !x.found ? "unknown" : x.missing ? "short" : "ok";
       const tag = x.extra ? "" : x.missing ? `<span class="pic-tag short">Need ${x.missing}${x.cost != null ? " · " + money(x.cost) : ""}</span>` : `<span class="pic-tag ok">✓ ${x.have}</span>`;
       return `<a class="pic ${state}" href="/cards?card=${encodeURIComponent(x.name)}" title="${esc(x.name)}: need ${x.need}, have ${x.have}">

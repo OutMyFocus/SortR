@@ -1,7 +1,7 @@
 // The Sets page: how complete each set is, and the spare copies you could trade.
 (() => {
   const { $, esc, money, api, toast, copy } = window.MTG;
-  const small = url => url ? url.replace("version=normal", "version=small") : "";
+  const small = url => url ? url.replace("version=grid", "version=thumb") : "";
   const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
   const RARITIES = ["mythic", "rare", "uncommon", "common", "special", "bonus", "unknown"];
   let sets = [], detail = null, show = "missing", spareData = null;

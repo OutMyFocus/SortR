@@ -329,10 +329,23 @@ class PiSync:
             new = [r for r in data.get("rows") or [] if isinstance(r, dict) and r.get("key") not in done]
             by_file: dict = {}
             for r in new:
-                by_file.setdefault(self._target(str(r.get("user") or ""), str(r.get("for") or "")), []).append(
-                    {k: str(r.get(k, "") or "") for k in COLUMNS})
-            for path, rows in by_file.items():
-                append_rows(path, rows)
+                by_file.setdefault(self._target(str(r.get("user") or ""), str(r.get("for") or "")), []).append(r)
+            here = []      # the cards of this answer that are in a collection by now
+            try:
+                for path, rows in by_file.items():
+                    append_rows(path, [{k: str(r.get(k, "") or "") for k in COLUMNS} for r in rows])
+                    here += rows
+            finally:
+                if here:
+                    # Written down the moment they are in, and not after the next ask or the
+                    # Bins rules have gone out (up to 20 s each, and either can fail): the
+                    # app stopping in between, or the Pi dropping off half way through a
+                    # long backlog, added the same cards again the next time.
+                    s["copied"] = int(s.get("copied") or 0) + len(here)
+                    s["last_card"] = _now()
+                    if len(here) < len(new):   # one collection couldn't be written: the rest aren't asked for twice
+                        s["keys"] = sorted(done | {str(r.get("key")) for r in here})
+                        self._save(s)
             added += len(new)
             rows = [r for r in data.get("rows") or [] if isinstance(r, dict)]
             if rows:
@@ -341,6 +354,8 @@ class PiSync:
                 last = max(str(r.get("Scanned at", "")) for r in rows)
                 s["after"] = last
                 s["keys"] = sorted({str(r.get("key")) for r in rows if r.get("Scanned at") == last})
+            if new:
+                self._save(s)
             asks += 1
             if not data.get("more") or asks >= 50:
                 break
@@ -348,15 +363,17 @@ class PiSync:
             self._send_rules()
         except Exception as e:   # an older Pi, or rules that can't be read: cards still come over
             log.warning("Couldn't send the Bins rules to the sorter's Pi: %s", e)
-        s["copied"] = int(s.get("copied") or 0) + added
         s["checked"] = _now()
         if added:
-            s["last_card"] = _now()
             log.info("Copied %d card(s) the sorter's Pi saved into the collection here", added)
+        self._save(s)
+        return added
+
+    @staticmethod
+    def _save(s: dict):
         with _state_lock:
             site = _read_json(state_file()).get("site")   # learn_site may have written meanwhile
             _write_json(state_file(), s | ({"site": site} if site else {}))
-        return added
 
     def loop(self):
         while not self._stop.is_set():

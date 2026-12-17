@@ -165,7 +165,7 @@ def names() -> set[str]:
 
 def send(request_headers):
     """The Flask response for /api/carddb: the gzipped file when the browser takes gzip."""
-    from flask import Response, jsonify, send_file
+    from flask import jsonify, send_file
     if not db_file().exists():
         return jsonify({"error": "The card database isn't built yet. Settings, Commander Vault, Update now."}), 404
     gz = gz_file()

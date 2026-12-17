@@ -60,6 +60,18 @@ Pages that are open when an update arrives (a phone's home-screen app too) load 
 version by themselves the next time they're out of sight, or from the small "SortR was
 updated" bar.
 
+### Backups
+
+The app backs itself up once a day into `/mnt/user/appdata/mtg-sorter/backups` and keeps the
+last 30 (the Maintenance page lists them under **Kept on this machine**; more in
+[MAINTENANCE.md](../MAINTENANCE.md#backups-it-makes-by-itself)). That folder is on the same
+disk as the data. To have them on another disk or share as well, add to the container:
+
+| Field | Value |
+|---|---|
+| Path | container `/backups`, host e.g. `/mnt/user/backups/mtg-sorter` |
+| Variable | `MTG_BACKUP_DIR` = `/backups` |
+
 ### If the container stops and stays stopped
 
 Unraid's form sets no Docker restart policy, so a container whose app exits (a crash, or an

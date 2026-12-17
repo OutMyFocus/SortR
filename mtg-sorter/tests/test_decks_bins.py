@@ -49,6 +49,16 @@ Duress
                    ("Sideboard", "Lightning Bolt"): 4}
 
 
+def test_arenas_about_lines_are_not_cards():
+    """An Arena export starts with "About" and "Name <the deck's name>": neither is a card."""
+    text = "About\nName Izzet Phoenix\n\nDeck\n4 Lightning Bolt (M11) 146\n1 About Face\n1 Name-Sticker Goblin\n\nSideboard\n1 Abrade (HOU) 83\n"
+    assert [(x["section"], x["name"], x["qty"]) for x in decks.parse(text)] == [
+        ("Main deck", "Lightning Bolt", 4), ("Main deck", "About Face", 1), ("Main deck", "Name-Sticker Goblin", 1),
+        ("Sideboard", "Abrade", 1)]
+    # a card whose name starts with "Name" still counts when no "About" title came before it
+    assert [x["name"] for x in decks.parse("Name Sticker\n2 Opt")] == ["Name Sticker", "Opt"]
+
+
 def test_check_counts_owned_missing_and_cost(db):  # noqa: F811
     client = make_client(db)
     for _ in range(2):

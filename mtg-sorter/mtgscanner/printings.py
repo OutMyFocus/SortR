@@ -31,6 +31,10 @@ from . import config
 from .vision import CARD_H, CARD_W
 
 PICTURES = "https://cards.scryfall.io/normal/front/{a}/{b}/{id}.jpg"
+# Scryfall keeps that JPEG (under the name "jpeg") but is moving its pictures to WebP
+# (https://scryfall.com/blog/new-webp-images-jpeg-deprecations-237). Should the JPEG ever
+# be gone, the WebP of the same size is fetched and kept as a JPEG, so nothing else changes.
+PICTURES_WEBP = "https://cards.scryfall.io/grid/front/{a}/{b}/{id}.webp"
 
 WINDOW = 15            # printings this many bits from the closest one are its look-alikes
 MOST = 8               # look-alikes compared at most (the closest ones)
@@ -81,9 +85,20 @@ class StockPictures:
 
     @staticmethod
     def _download(card_id: str) -> bytes | None:
-        url = PICTURES.format(a=card_id[0], b=card_id[1], id=card_id)
-        resp = requests.get(url, headers={"User-Agent": config.USER_AGENT}, timeout=FETCH_SECONDS)
-        return resp.content if resp.status_code == 200 else None
+        where = {"a": card_id[0], "b": card_id[1], "id": card_id}
+        headers = {"User-Agent": config.USER_AGENT}
+        resp = requests.get(PICTURES.format(**where), headers=headers, timeout=FETCH_SECONDS)
+        if resp.status_code == 200:
+            return resp.content
+        if resp.status_code not in (403, 404, 410):
+            return None         # busy or down: tried again in a while
+        resp = requests.get(PICTURES_WEBP.format(**where), headers=headers, timeout=FETCH_SECONDS)
+        picture = cv2.imdecode(np.frombuffer(resp.content, np.uint8), cv2.IMREAD_COLOR) \
+            if resp.status_code == 200 else None
+        if picture is None:
+            return None
+        ok, jpeg = cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        return jpeg.tobytes() if ok else None
 
     def get(self, card_id: str) -> np.ndarray | None:
         """The prepared stock picture of one printing (None: couldn't get it)."""

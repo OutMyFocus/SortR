@@ -82,7 +82,7 @@
           <button class="btn ghost danger" data-delete><svg><use href="#i-trash"/></svg>Remove these cards</button>
         </div>
         <div class="table-wrap"><table class="list"><thead><tr><th>Card</th><th class="hide-sm">Set</th><th class="num">Price</th><th class="hide-sm">Bin</th><th class="num">Time</th></tr></thead><tbody>
-        ${x.rows.map(r => `<tr><td class="card-cell">${r.id ? `<img class="thumb" src="https://api.scryfall.com/cards/${esc(r.id)}?format=image&version=small" alt="" loading="lazy">` : '<span class="thumb"></span>'}<span><span class="nm">${esc(r.name)}</span>${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.qty > 1 ? ` ×${r.qty}` : ""}</span></td>
+        ${x.rows.map(r => `<tr><td class="card-cell">${r.id ? `<img class="thumb" src="https://api.scryfall.com/cards/${esc(r.id)}?format=image&version=thumb" alt="" loading="lazy">` : '<span class="thumb"></span>'}<span><span class="nm">${esc(r.name)}</span>${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.qty > 1 ? ` ×${r.qty}` : ""}</span></td>
           <td class="hide-sm">${esc(r.set)} #${esc(r.number)}</td><td class="num">${money(r.price)}</td><td class="hide-sm">${esc(r.bin)}</td><td class="num">${esc(r.time)}</td></tr>`).join("")}
         </tbody></table></div></div>` : ""}
     </div>`).join("") : '<p class="results-empty">No scans yet. Cards you save on the <a href="/scan">Scanner</a> show up here.</p>';

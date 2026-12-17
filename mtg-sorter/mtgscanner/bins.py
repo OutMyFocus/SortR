@@ -6,7 +6,7 @@ counts how your current collection would be split by rules you haven't saved yet
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, card_facts, config, decks, sort_rules, wishlist
+from . import accounts, card_facts, decks, sort_rules, wishlist
 from .library import holdings, read_rows
 from .sort_run import SortRun
 

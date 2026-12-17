@@ -585,11 +585,11 @@ def test_a_printing_is_never_priced_with_another_printings_price():
     assert source.startswith("Scryfall") and price == round(50.8 * config.USD_TO_CAD, 2)   # this printing's own price
 
 
-def test_a_damaged_price_file_falls_back_to_scryfall(capsys):
+def test_a_damaged_price_file_falls_back_to_scryfall(caplog):
     from mtgscanner.vault_prices import VaultPrices
     config.VAULT_PRICES.write_text('{"date": "Nov 1", "prices": {"Sol Ri')
     assert VaultPrices.load(config.VAULT_PRICES) is None
-    assert "damaged" in capsys.readouterr().out
+    assert "damaged" in caplog.text                    # said in the App log
     config.VAULT_PRICES.write_text("[1, 2]")
     assert VaultPrices.load(config.VAULT_PRICES) is None
     config.VAULT_PRICES.write_text('{"prices": [1], "printings": "x"}')
@@ -792,6 +792,31 @@ def test_partner_commanders_share_their_colors(tmp_path):
     assert got["text"].startswith("Commander\n1 Thrasios, Triton Hero\n1 Tymna the Weaver\n")
 
 
+def test_bracket_estimate_follows_the_december_2026_rules(tmp_path):
+    """Bracket 3 takes up to three Game Changers and no fast-mana ones; Bracket 4 up to six,
+    three of them fast mana at most; more is Bracket 5 (Wizards, 14 December 2026)."""
+    got = run_vault_js(tmp_path, """
+      const S = V.S, card = (n, gc) => ({ n, ci: "", t: n === "Kozilek" ? "Legendary Creature" : "Artifact", o: "", v: 2, m: "", gc });
+      const slow = ["Rhystic Study", "Cyclonic Rift", "Demonic Tutor", "The One Ring", "Smothering Tithe", "Farewell", "Humility"];
+      const fast = ["Mana Vault", "Chrome Mox", "Mox Opal", "Gaea’s Cradle"];
+      S.cards = [card("Kozilek", 0), card("Wastes", 0), ...slow.map(n => card(n, 1)), ...fast.map(n => card(n, 1))];
+      S.byName = new Map(S.cards.map(c => [V.norm(c.n), c]));
+      const deck = names => V.parseDeck("Commander\\n1 Kozilek\\n\\nDeck\\n" + names.map(n => "1 " + n).join("\\n") + "\\n" + (99 - names.length) + " Wastes");
+      const look = names => { const c = V.deckChecks(deck(names)); return [c.bracket, c.checks.map(x => x[1]).find(t => /Game Changer/.test(t))]; };
+      console.log(JSON.stringify({
+        none: look([]), three: look(slow.slice(0, 3)), one_fast: look(["Mana Vault"]),
+        six: look([...slow.slice(0, 3), ...fast.slice(0, 3)]), four_slow: look(slow.slice(0, 4)),
+        four_fast: look(fast), seven: look(slow) }));""")
+    assert got["none"] == ["1 to 2", "No Game Changers, so Bracket 1 or 2 is possible."]
+    assert got["three"][0] == "3" and got["three"][1].endswith("Bracket 3 (Clash) at least.")
+    assert got["one_fast"] == ["4", "1 Game Changer (Mana Vault), fast mana among them (Mana Vault): "
+                                    "Bracket 4 (High-Power) at least."]
+    assert got["four_slow"][0] == "4" and "fast mana" not in got["four_slow"][1]
+    assert got["six"][0] == "4" and got["six"][1].startswith("6 Game Changers (")
+    assert got["four_fast"][0] == "5" and got["four_fast"][1].endswith(", 4 of them fast mana: Bracket 5 (Unlimited).")
+    assert got["seven"][0] == "5" and got["seven"][1].endswith("): Bracket 5 (Unlimited).")
+
+
 def test_sixty_card_deck_checks(tmp_path):
     got = run_vault_js(tmp_path, """
       const S = V.S, card = (n, t, lg, o = "") => ({ n, t, lg, o, ci: "", v: 1, m: "" });
@@ -886,3 +911,53 @@ def test_a_pasted_list_is_read(db):  # noqa: F811
     assert js["source"] == "Pasted list" and js["cards"] == 2
     assert client.post("/api/sources/manabox", json={"csv": "a,b,c,d,e\n1,2,3,4,5"}).status_code == 400
     assert client.post("/api/sources/manabox", json={"csv": "   "}).status_code == 400
+
+
+def test_files_a_spreadsheet_saved_are_read_too():
+    """Semicolons, tabs or bars between the columns, old line ends, a "sep=" line, and prices
+    and counts written with a decimal comma."""
+    want = [("Sol Ring", 2, "C21"), ("Borborygmos, Enraged", 1, "GTC")]
+
+    def got(text):
+        cards, app_name = vault.read_import(text)
+        assert app_name == "a CSV file"
+        return [(c["n"], c["q"], c["set"]) for c in cards]
+
+    assert got('Name,Quantity,Set code\nSol Ring,2,C21\n"Borborygmos, Enraged",1,GTC\n') == want
+    assert got("Name;Quantity;Set code\nSol Ring;2;C21\nBorborygmos, Enraged;1;GTC\n") == want
+    assert got("Name\tQuantity\tSet code\nSol Ring\t2\tC21\nBorborygmos, Enraged\t1\tGTC\n") == want
+    assert got("Name|Quantity|Set code\nSol Ring|2|C21\nBorborygmos, Enraged|1|GTC\n") == want
+    assert got("sep=;\nName;Quantity;Set code\nSol Ring;2;C21\nBorborygmos, Enraged;1;GTC\n") == want
+    assert got("sep=\t\nName\tQuantity\tSet code\nSol Ring\t2\tC21\nBorborygmos, Enraged\t1\tGTC\n") == want
+    assert got('\ufeffName,Quantity,Set code\rSol Ring,2,C21\r"Borborygmos, Enraged",1,GTC\r') == want   # old Mac line ends
+    assert got('Name,Quantity,Set code\r\nSol Ring,2,C21\r\n"Borborygmos, Enraged",1,GTC\r\n') == want
+    # Arena's "About" and "Name ..." lines aren't cards
+    assert [c["n"] for c in vault.read_import("About\nName My deck\n\nDeck\n4 Lightning Bolt (M11) 146\n1 About Face\n")[0]] == [
+        "Lightning Bolt", "About Face"]
+    # a plain list with old line ends is still a list
+    assert [c["n"] for c in vault.read_import("4 Lightning Bolt\r1x Sol Ring (C21) 263\r")[0]] == ["Lightning Bolt", "Sol Ring"]
+
+    cards, _ = vault.read_import("Name;Quantity;Purchase price\nSol Ring;2,0;1,25\nOpt;1 234;$0.50\nShock;x;n/a\nDuress;1e999;1.234,50\n")
+    assert [(c["n"], c["q"], c.get("pr")) for c in cards] == [
+        ("Sol Ring", 2, 1.25), ("Opt", 1234, 0.5), ("Shock", 1, None), ("Duress", 1999, 1234.5)]
+    assert [vault._number(t) for t in ("1.25", "1,25", "$1.25", "1 234,50", "1,234.50", "1.234,50", "1,234", "4x")] == [
+        1.25, 1.25, 1.25, 1234.5, 1234.5, 1234.5, 1234.0, 4.0]
+    for junk in ("", "abc", "1.2.3", "9" * 400):
+        with pytest.raises(ValueError):
+            vault._number(junk)
+
+
+def test_a_file_that_cant_be_read_says_why(db):  # noqa: F811
+    _, client = make(db)
+
+    def no(text):
+        r = client.post("/api/sources/manabox", json={"csv": text, "preview": True})
+        assert r.status_code == 400, text[:30]
+        return r.get_json()["error"]
+
+    assert "workbook" in no("PK\x03\x04\x14\x00\x06\x00rest of an xlsx file")
+    assert "no Name column" in no("Card title;Count\nSol Ring;2\n")
+    assert "never closes" in no('Name,Quantity\n"Sol Ring,2\nArcane Signet,1\nOpt,1\n') and "Sol Ring" in no('Name,Quantity\n"Sol Ring,2\nOpt,1\n')
+    assert "can't be read as a table" in no('Name,Quantity\n"' + "x" * 140000 + '",1\n')    # one cell bigger than any card row
+    assert no("Name,Quantity\n") == "The file has no card rows"
+    assert not config.COLLECTION_CSV.exists()                       # and nothing was imported

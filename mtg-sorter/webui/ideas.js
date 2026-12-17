@@ -12,7 +12,7 @@
   let ideas = [], styles = {}, shown = FIRST, loadT = null, seq = 0;
   let preview = null, fill = "buy", previewFor = "", previewSeq = 0;
 
-  const art = n => `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(n)}&format=image&version=art_crop`;
+  const art = n => `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(n)}&format=image&version=art`;
   const frontName = n => String(n).split(" // ")[0];
   const fitWord = f => f >= 85 ? "Ready to play" : f >= 70 ? "Nearly there" : f >= 50 ? "Good start" : "Needs cards";
   const fitCls = f => f >= 85 ? "good" : f >= 70 ? "ok" : f >= 50 ? "warn" : "low";

@@ -45,7 +45,8 @@ def _pick_usd(prices: dict, foil: bool, finishes: list | None = None) -> tuple[f
     return _pick(prices, foil, finishes, "usd")
 
 
-def card_price(card: Card, foil: bool, vault: VaultPrices | None = None, live=None) -> tuple[float | None, str]:
+def card_price(card: Card, foil: bool, vault: VaultPrices | None = None, live=None,
+               place: dict | None = None) -> tuple[float | None, str]:
     """Return (price in the account's own money, where it came from). Price is None if
     nobody has one. Which money and which source depend on where the account is (region.py).
 
@@ -56,8 +57,12 @@ def card_price(card: Card, foil: bool, vault: VaultPrices | None = None, live=No
     Everywhere else: the US (TCGplayer) price of this printing, in the local money.
     Every one of them is for this printing only: a price of another printing of the same
     card is never used.
+
+    `place` is region.current(), for a caller that prices a whole collection and has looked
+    it up already: finding it again for every card was 40 % of the time a collection of
+    8,000 cards took to load.
     """
-    place = region.current()
+    place = place or region.current()
     market, currency = place["market"], place["currency"]
     if market == region.CANADA and vault and (found := vault.price(card, foil)):
         if currency == "CAD":

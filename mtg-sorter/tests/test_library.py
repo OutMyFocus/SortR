@@ -534,15 +534,18 @@ def test_a_history_that_cant_be_read_is_never_saved_over(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     library.note_value({"value": 10.0, "cards": 2}, "2026-10-30")
     before = library.history_file().read_text()
-    real = type(library.history_file()).read_text
+    kind = type(library.history_file())
 
-    def refuse(self, *a, **k):
-        if self.name == "price_history.json":
-            raise PermissionError("busy")
-        return real(self, *a, **k)
+    def refusing(real):
+        def read(self, *a, **k):
+            if self.name == "price_history.json":
+                raise PermissionError("busy")
+            return real(self, *a, **k)
+        return read
 
     with monkeypatch.context() as m:
-        m.setattr(type(library.history_file()), "read_text", refuse)
+        for how in ("read_text", "read_bytes"):    # however the file is opened
+            m.setattr(kind, how, refusing(getattr(kind, how)))
         days = library.note_value({"value": 12.0, "cards": 3}, "2026-10-31")
     assert days == [{"day": "2026-10-31", "value": 12.0, "cards": 3}]
     assert library.history_file().read_text() == before

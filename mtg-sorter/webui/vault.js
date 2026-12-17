@@ -248,6 +248,30 @@ window.VAULT = (() => {
   ];
   const ROLEF = Object.fromEntries(ROLES.map(([k, , f]) => [k, f]));
 
+  // Commander brackets, as Wizards set them on 14 December 2026
+  // (https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-december-14-2026):
+  // Brackets 1 (Exhibition) and 2 (Battlecruiser) take no Game Changers; 3 (Clash) up to
+  // three, none of them fast mana; 4 (High-Power) up to six, three of them fast mana at
+  // most; past that it is 5 (Unlimited). Which cards are Game Changers comes with the card
+  // list. Which of those are "Permanent Fast Mana" is only in the announcement, so that
+  // short list lives here: check it at Wizards' next updates (8 March, 21 June, 4 October
+  // and 13 December 2027).
+  const FAST_MANA = new Set(["Ancient Tomb", "Chrome Mox", "Gaea's Cradle", "Gemstone Caverns", "Grim Monolith",
+    "Lion's Eye Diamond", "Mana Vault", "Mishra's Workshop", "Mox Amber", "Mox Diamond", "Mox Opal",
+    "Serra's Sanctum"].map(norm));
+  function bracketFor(gcs) {
+    if (!gcs.length) return { bracket: "1 to 2", check: ["ok", "No Game Changers, so Bracket 1 or 2 is possible."] };
+    const fast = gcs.filter(n => FAST_MANA.has(norm(n)));
+    const list = `${gcs.length} Game Changer${gcs.length > 1 ? "s" : ""} (${gcs.join(", ")})`;
+    if (gcs.length <= 3 && !fast.length) return { bracket: "3", check: ["warn", `${list}: Bracket 3 (Clash) at least.`] };
+    if (gcs.length <= 6 && fast.length <= 3) {
+      const why = gcs.length <= 3 ? `, fast mana among them (${fast.join(", ")})` : "";
+      return { bracket: "4", check: ["warn", `${list}${why}: Bracket 4 (High-Power) at least.`] };
+    }
+    const why = gcs.length <= 6 ? `, ${fast.length} of them fast mana` : "";
+    return { bracket: "5", check: ["warn", `${list}${why}: Bracket 5 (Unlimited).`] };
+  }
+
   // The Commander checks for a deck: count, commander, colors, duplicates, banned, Game Changers.
   function deckChecks(d) {
     const checks = [], bad = new Set(), names = cmds(d), found = names.map(lookup), ci = cmdCI(d);
@@ -275,10 +299,10 @@ window.VAULT = (() => {
       checks.push(off.length ? ["bad", `Outside ${who || "the commander"}'s colors: ${off.join(", ")}.`] : ["ok", `Every card fits the ${names.length > 1 ? "commanders'" : "commander's"} colors.`]);
       checks.push(dupes.length ? ["bad", `More than one copy: ${dupes.join(", ")}. Only basic lands can repeat.`] : ["ok", "No duplicates."]);
       if (banned.length) checks.push(["bad", `Banned in Commander: ${banned.join(", ")}.`]);
-      checks.push(gcs.length === 0 ? ["ok", "No Game Changers, so Bracket 1 or 2 is possible."] : gcs.length <= 3 ? ["warn", `${gcs.length} Game Changer${gcs.length > 1 ? "s" : ""} (${gcs.join(", ")}): Bracket 3 at least.`] : ["warn", `${gcs.length} Game Changers (${gcs.join(", ")}): Bracket 4.`]);
+      checks.push(bracketFor(gcs).check);
       if (unknown.length) checks.push(["warn", `Not found in the card database: ${unknown.slice(0, 6).join(", ")}${unknown.length > 6 ? "…" : ""}. Check the spelling.`]);
     } else checks.push(["warn", "Color, duplicate and Game Changer checks run once the card database loads."]);
-    return { checks, bad, count, gcs, bracket: gcs.length === 0 ? "1 to 2" : gcs.length <= 3 ? "3" : "4+" };
+    return { checks, bad, count, gcs, bracket: bracketFor(gcs).bracket };
   }
   // Checks for a 60-card (or 40-card Limited) deck with no commander: deck size, the
   // sideboard, at most 4 copies, and the formats every card is legal in.
