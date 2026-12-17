@@ -135,3 +135,51 @@ def test_a_store_that_does_not_answer_keeps_the_price(db, monkeypatch):  # noqa:
     assert weekly._valuable(shop=object()) == 0
     assert ca_prices.load()["printings"]["Mana Crypt|2XM|270|0"] == [240.0, 1, "Face to Face Games", old]
     assert "The One Ring|LTR|246|0" in ca_prices.load()["printings"]   # the weekly check decides, not this one
+
+
+def _own(card_id, name, set_code, number, price):
+    from mtgscanner.collection import add_card
+    from mtgscanner.database import Card
+    add_card(config.COLLECTION_CSV, Card(card_id, name, set_code, "", number, "rare", None, None, None),
+             False, "1", (price, "Scryfall US price"))
+
+
+def test_cards_added_since_the_weekly_check_get_a_store_price_the_next_day(db, monkeypatch):  # noqa: F811
+    scanner, _ = make(db)
+    weekly = vault.Weekly(scanner)
+    (config.DATA_DIR / "carddb.json").write_text("{}")
+    two_days = datetime.now() - timedelta(days=2)
+    ca_prices.save({"rules": exact.RULES, "checked": two_days.isoformat(timespec="seconds"), "prices": {"Sol Ring": {}},
+                    "printings": {"Sol Ring|C21|263|0": [2.5, 1, "Face to Face Games", two_days.date().isoformat()]}})
+    _own("a" * 36, "Sol Ring", "C21", "263", 2.0)          # priced by the weekly check: not asked again
+    _own("b" * 36, "Arcane Signet", "M3C", "283", 0.5)     # scanned since: no store price yet
+    _own("c" * 36, "Odd Promo", "PLST", "9", 1.0)          # scanned since, no store lists it
+    answers = {"Arcane Signet|M3C|283|0": [1.25, 1, "Face to Face Games"], "Odd Promo|PLST|9|0": None}
+    asked = []
+
+    def price(shop, key, set_name="", base=None):
+        asked.append(key)
+        return answers[key]
+    monkeypatch.setattr(ca_prices, "printing_price", price)
+    assert weekly.due() == "valuable"
+    assert weekly._valuable(shop=object()) == 1
+    assert sorted(asked) == ["Arcane Signet|M3C|283|0", "Odd Promo|PLST|9|0"]
+    assert ca_prices.load()["printings"]["Arcane Signet|M3C|283|0"][:3] == [1.25, 1, "Face to Face Games"]
+
+    asked.clear()                                           # the next day: the one no store lists isn't asked again
+    assert weekly._valuable(shop=object()) == 0 and asked == []
+
+
+def test_the_collection_value_is_noted_every_day_without_opening_the_page(db):  # noqa: F811
+    from mtgscanner import library
+    scanner, client = make(db)
+    weekly = vault.Weekly(scanner)
+    assert weekly.snapshot() == 0                           # nothing owned, nothing noted
+    _own("b" * 36, "Arcane Signet", "M3C", "283", 0.5)
+    assert weekly.snapshot() == 1
+    days = library.load_history()
+    assert list(days) == [datetime.now().date().isoformat()] and days[next(iter(days))]["cards"] == 1
+    assert library.load_card_prices()["prices"]
+    weekly._snapshot_now()
+    auto = {a["key"]: a for a in client.get("/api/vault").get_json()["auto"]}
+    assert auto["snapshot"]["last"] and auto["snapshot"]["every"].startswith("every day")
