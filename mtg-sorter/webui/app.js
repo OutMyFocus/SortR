@@ -1079,6 +1079,19 @@
       if (d.error) toast(d.error); else showSortRun(d);
     } catch (e) { toast("Couldn't reach the sorter."); }
   };
+  // An unread card whose name you know: type it, and it is sorted and saved as that card
+  $("sortNameForm").onsubmit = async e => {
+    e.preventDefault();
+    const name = $("sortName").value.trim();
+    if (!name) return;
+    try {
+      const d = await sortApi("/api/machine/sort/decide", { action: "name", name });
+      if (d.error) return toast(d.error);
+      $("sortName").value = "";
+      toast(`Taken as ${d.named || name}`);
+      showSortRun(d);
+    } catch (err) { toast("Couldn't reach the sorter."); }
+  };
   // The run's answers carry their own "error" text (409 when one is already going, 503
   // when the machine can't), which is worth showing: so no throwing on those statuses.
   const sortApi = async (path, body) => (await fetch(path, body === undefined ? { headers: scannerHeaders() }

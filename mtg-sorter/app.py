@@ -870,6 +870,40 @@ class Scanner:
             track.checked_at, track.checked_time, track.missing = track.center, now, 0
         return track
 
+    def name_card(self, text: str, since: float = 0.0):
+        """A sort run's card nobody could read, named by hand: make it a read card of that
+        name (the printing the picture is closest to), for the run to save and bin. The
+        track; ValueError when no card is called that. Nic, 2026-12-17: "if it can't
+        identify the card can I have the option to manually put the name in"."""
+        from mtgscanner import card_name
+        name = card_name.typed(self.matcher, text)
+        if name is None:
+            raise ValueError(f"No card is called \"{str(text).strip()[:60]}\" (or more than one is close): check the spelling")
+        frame = self._fresh_seen()
+        with self.lock:
+            seen = [t for t in self.tracks if not t.missing and t.checked_time >= since and t.corners is not None]
+            quads = [np.array(t.corners, np.float32) for t in seen]
+            if self.card_spot is not None and frame is not None:
+                quads.append(self._spot_rect(frame))
+        card, corners = card_name.typed_printing(self.matcher, frame, quads, name)
+        if card is None:
+            raise ValueError(f"No printing of {name} is in the card list")
+        if corners is None:
+            h, w = (frame.shape[:2] if frame is not None else (100, 100))
+            corners = np.array([[0, 0], [w, 0], [w, h], [0, h]], np.float32)
+        now = time.monotonic()
+        with self.lock:
+            track = next((t for t, q in zip(seen, quads) if q is corners), None)
+            if track is None or not any(t is track for t in self.tracks):
+                track = Track(next(self._ids), free_number(self.tracks), np.asarray(corners, np.float32))
+                self.tracks.append(track)
+            track.card, track.status, track.saved = card, "locked", False
+            track.distance, track.margin, track.confidence = 0, 0, "likely"
+            track.candidates, track.lookalikes, track.printing_pending = [], (), False
+            track.streak_key, track.streak, track.streak_conf = card.id, 1, "likely"
+            track.checked_at, track.checked_time, track.missing = track.center, now, 0
+        return track
+
     def _view_key(self):
         return {"rotate": self.rotate, "crop": self.crop, "straight": self.straight}
 

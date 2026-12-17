@@ -47,6 +47,23 @@ def test_what_was_read_is_a_card_name_or_nothing():
     assert card_name.lookup(m, "~ a") == (None, 0.0)
 
 
+def test_a_name_typed_by_hand_finds_its_card():
+    """Nic, 2026-12-17: "if it can't identify the card can I have the option to manually
+    put the name in to register it"."""
+    plain, promo = card("fra", "221", "Tetsuko Umezawa, Fugitive"), card("pfra", "221p", "Tetsuko Umezawa, Fugitive")
+    m = Names(plain, promo, card("m21", "159", "Shock"), card("lea", "1", "Giant Growth"), card("lea", "2", "Giant Grawth"))
+    assert card_name.typed(m, "tetsuko umezawa fugitive") == "Tetsuko Umezawa, Fugitive"
+    assert card_name.typed(m, "Tetsuko Umezwa Fugitive") == "Tetsuko Umezawa, Fugitive"     # a typo
+    assert card_name.typed(m, "tetsuko") == "Tetsuko Umezawa, Fugitive"                     # only its start
+    assert card_name.typed(m, "Shock") == "Shock"
+    assert card_name.typed(m, "Giant Grewth") is None        # two cards as close
+    assert card_name.typed(m, "giant") is None               # ...or starting the same
+    assert card_name.typed(m, "Black Lotus") is None and card_name.typed(m, " ") is None
+    # no picture to compare: a regular printing, not the promo
+    assert card_name.typed_printing(m, None, [], "Tetsuko Umezawa, Fugitive") == (plain, None)
+    assert card_name.typed_printing(m, None, [], "Nothing") == (None, None)
+
+
 def picture(name, upside=False):
     flat = np.full((collector_line.READ_H, collector_line.READ_W, 3), 15, np.uint8)
     flat[50:-120, 50:-50] = (90, 120, 150)

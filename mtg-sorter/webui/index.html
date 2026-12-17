@@ -444,6 +444,10 @@
                 <button class="btn" data-decide="retry">Look again</button>
                 <button class="btn" data-decide="fallback">Unread bin</button>
                 <button class="btn ghost" data-decide="stop">Stop</button>
+                <form class="sort-name" id="sortNameForm" title="You know what card it is: type its name and it is sorted (and saved) as that card">
+                  <input type="text" id="sortName" placeholder="Or type the card's name" autocomplete="off" autocapitalize="words" spellcheck="false" aria-label="The card's name">
+                  <button class="btn" type="submit">Use this name</button>
+                </form>
                 <!-- Under the buttons, so they don't move when the picture arrives -->
                 <a class="sort-pic" id="sortWaitPic" target="_blank" rel="noopener" hidden>
                   <img alt="What the sorter's camera saw of this card">

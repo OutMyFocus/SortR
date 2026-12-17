@@ -735,6 +735,30 @@ def _wait_for(client, test, seconds=5):
     raise AssertionError(d)
 
 
+def test_an_unread_card_can_be_named_by_hand_and_is_sorted_as_that_card(watched, quick_sort, db, monkeypatch):
+    """Nic, 2026-12-17: "if it can't identify the card can I have the option to manually
+    put the name in to register it". The waiting card takes the typed name, and is saved
+    and binned like a card that was read."""
+    monkeypatch.setattr(config, "SORT_RECOGNIZE_SECONDS", 0.3)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 5)
+    monkeypatch.setattr(config, "SORT_READ_NAMES", False)
+    client, scanner, machine, cams = watched
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id2"), status="unsure"))
+    client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8})
+    _wait_for(client, lambda d: d.get("waiting"))
+    r = client.post("/api/machine/sort/decide", json={"action": "name", "name": "Black Lotus"})
+    assert r.status_code == 400 and "No card is called" in r.get_json()["error"]
+    assert client.post("/api/machine/sort/decide", json={"action": "name", "name": " "}).status_code == 400
+    assert client.get("/api/machine/sort").get_json()["waiting"]              # still waiting
+    r = client.post("/api/machine/sort/decide", json={"action": "name", "name": "card 1"})
+    assert r.status_code == 200 and r.get_json()["named"] == "Card 1"
+    d = wait_sort(client)
+    c = d["cards"][0]
+    assert (c["status"], c["name"], c["by_hand"], c["bin"]) == ("saved", "Card 1", "named", 2), d
+    assert [s["name"] for s in scanner.session] == ["Card 1"]
+
+
 def test_sort_run_keeps_an_unread_card_on_the_bed_until_you_choose(watched, quick_sort, db, monkeypatch):
     """Nic: the pins only fall when the card is recognized. An unsure card waits with the
     pins up; Look again reads it afresh, and the unread bin drops it."""

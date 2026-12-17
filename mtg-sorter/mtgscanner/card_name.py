@@ -103,6 +103,51 @@ def lookup(matcher, text: str) -> tuple[str | None, float]:
     return keys[close[0]], first
 
 
+def typed(matcher, text: str) -> str | None:
+    """The card name someone typed for a card the camera couldn't read: the name itself
+    whatever its capitals and punctuation, else the one name clearly closest to it (a
+    typo, a missing word). None when no name, or more than one, is that close."""
+    keys = name_keys(matcher)
+    k = _key(str(text or ""))
+    if len(k) < 2:
+        return None
+    try:      # the exact name first (the keys are letters only, and leave short names out)
+        exact = matcher.printings(str(text).strip())
+        if exact:
+            return exact[0].name
+    except Exception:
+        pass
+    if k in keys:
+        return keys[k]
+    close = difflib.get_close_matches(k, list(keys), n=2, cutoff=0.8)
+    if not close:
+        starts = sorted({keys[c] for c in keys if c.startswith(k)})
+        return starts[0] if len(starts) == 1 else None
+    if len(close) > 1 and keys[close[1]] != keys[close[0]]:
+        first, second = (difflib.SequenceMatcher(None, k, c).ratio() for c in close)
+        if first - second < 0.04:
+            return None
+    return keys[close[0]]
+
+
+def typed_printing(matcher, frame, quads, name: str) -> tuple[Card | None, object]:
+    """Which printing of a typed name lies in the picture: the closest one over the
+    outlines given (card, its outline). With no picture or outline, a regular printing."""
+    best = None
+    for corners in quads or []:
+        card, far = (None, None) if frame is None else _printing(matcher, frame, corners, name)
+        if card is not None and (best is None or far < best[1]):
+            best = (card, far, corners)
+    if best is not None:
+        return best[0], best[2]
+    try:
+        same = matcher.printings(name)
+    except Exception:
+        same = []
+    plain = [c for c in same if _plain_printing(c)]
+    return ((plain or same)[-1] if same else None), None
+
+
 def _inks(flat, band):
     """The name bar as black on white, both for dark letters and for light ones."""
     x0, y0, x1, y1 = band

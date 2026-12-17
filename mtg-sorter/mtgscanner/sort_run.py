@@ -162,13 +162,24 @@ class SortRun:
         self.stop_asked = True
         return self.status()
 
-    def decide(self, action) -> dict:
+    def decide(self, action, name=None) -> dict:
         """For a card waiting on the bed: "retry" (look again), "fallback" (drop it into
-        the unread bin and carry on) or "stop"."""
-        if action not in ("retry", "fallback", "stop"):
-            raise ValueError("Choose retry, fallback or stop")
-        if not self.state.get("waiting"):
+        the unread bin and carry on), "stop", or "name" with the card's name typed by hand
+        (it is sorted, and saved, as that card)."""
+        if action not in ("retry", "fallback", "stop", "name"):
+            raise ValueError("Choose retry, fallback, stop or name")
+        waiting = self.state.get("waiting")
+        if not waiting:
             raise ValueError("No card is waiting")
+        if action == "name":
+            if waiting.get("kind") == "full":
+                raise ValueError("That card was read: its bin is full")
+            from . import card_name
+            found = card_name.typed(getattr(self.scanner, "matcher", None), name) if str(name or "").strip() else None
+            if found is None:
+                raise ValueError(f"No card is called \"{str(name or '').strip()[:60]}\" (or more than one is close): check the spelling")
+            self.decision = ("name", found)
+            return self.status() | {"named": found}
         self.decision = action
         return self.status()
 
@@ -772,6 +783,19 @@ class SortRun:
                     raise StopHere("stopped with an unread card on the bed: take it off")
                 if choice in ("retry", "fallback"):
                     return choice if choice == "retry" else None
+                if isinstance(choice, tuple) and choice[0] == "name":
+                    self._pause_looks(True)     # nothing un-reads the name before it is saved
+                    try:
+                        track = self.scanner.name_card(choice[1], fed_at)
+                    except Exception as e:      # stays waiting: the page shows why
+                        self._pause_looks(False)
+                        log.warning("Card %s couldn't be named %r: %s", card.get("n"), choice[1], e)
+                        with self.lock:
+                            if self.state.get("waiting"):
+                                self.state["waiting"]["message"] = f"{e}. {message}"
+                        continue
+                    card["by_hand"] = "named"
+                    return track
                 with self.scanner.lock:
                     track = self._read(card, fed_at)
                     if track is not None and track.status == "locked":
@@ -818,6 +842,8 @@ class SortRun:
             track = held                # the locked track, or None for the unread bin
             if track is None:
                 card["by_hand"] = "unread bin"
+            elif card.get("by_hand") == "named":
+                self._pause_looks(True)     # nothing un-reads the name before it is saved
             break
         tilt = self._tilt(track)
         if tilt is not None:
@@ -1191,10 +1217,12 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
 
     @app.post("/api/machine/sort/decide")
     def sort_decide():
-        """For a card waiting on the bed: {"action": "retry" | "fallback" | "stop"}."""
-        action = (request.get_json(silent=True) or {}).get("action")
+        """For a card waiting on the bed: {"action": "retry" | "fallback" | "stop"}, or
+        {"action": "name", "name": "..."}: the card's name, typed by hand."""
+        body = request.get_json(silent=True) or {}
+        action, name = body.get("action"), body.get("name")
         if run is None:
-            return answer(lambda: machine.sort_decide(action))
-        return answer(lambda: run.decide(action))
+            return answer(lambda: machine.sort_decide(action, name))
+        return answer(lambda: run.decide(action, name))
 
     return run
