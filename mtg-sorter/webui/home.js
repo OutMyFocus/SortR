@@ -57,6 +57,9 @@
     }
   }
 
+  // A change in percent, or in dollars once the start was a small part of today's value (most
+  // of the collection scanned since): "+30467% in 23 days" said nothing.
+  const change = t => Math.abs(t.pct) <= 300 ? pct(t.pct) : signed(t.diff);
   // The change over the chosen range of the value history.
   function trend(days) {
     const h = data.collection.history || [];
@@ -77,7 +80,7 @@
     vs.innerHTML = c.change ? `<svg><use href="#i-${c.change >= 0 ? "up" : "down"}"/></svg>${esc(signed(c.change))} since scanned` : c.unpriced ? `${plural(c.unpriced, "card")} without a price` : `${plural(c.cards, "card")}`;
     const t = trend(30), tr = $("kTrend");
     tr.hidden = !t;
-    if (t) { tr.className = "chip-stat " + (t.diff >= 0 ? "up" : "down"); tr.textContent = `${pct(t.pct)} in ${t.days} day${t.days === 1 ? "" : "s"}`; }
+    if (t) { tr.className = "chip-stat " + (t.diff >= 0 ? "up" : "down"); tr.textContent = `${change(t)} in ${t.days} day${t.days === 1 ? "" : "s"}`; }
     // The three most valuable cards, fanned out.
     const art = c.top.filter(x => x.image).slice(0, 3);
     const key = art.map(x => x.id).join();
@@ -141,7 +144,7 @@
     const add = (weight, icon, tone, html, href) => out.push({ weight, icon, tone, html, href });
     const t = trend(30);
     if (t && Math.abs(t.diff) >= 1) add(9, t.diff >= 0 ? "up" : "down", t.diff >= 0 ? "good" : "bad",
-      `Your collection is worth <b>${money(Math.abs(t.diff))}</b> (${pct(t.pct)}) ${t.diff >= 0 ? "more" : "less"} than ${t.days === 1 ? "yesterday" : `${t.days} days ago`}.`, "/collection");
+      `Your collection is worth <b>${money(Math.abs(t.diff))}</b>${Math.abs(t.pct) <= 300 ? ` (${pct(t.pct)})` : ""} ${t.diff >= 0 ? "more" : "less"} than ${t.days === 1 ? "yesterday" : `${t.days} days ago`}.`, "/collection");
     const d = s.days, wk = d.slice(-7).reduce((a, x) => a + x.cards, 0), prev = d.slice(0, 7).reduce((a, x) => a + x.cards, 0);
     if (wk || prev) add(7, "clock", "", prev ? `You scanned <b>${plural(wk, "card")}</b> this week, ${Math.round(Math.abs(wk - prev) / prev * 100)}% ${wk >= prev ? "more" : "fewer"} than the week before.`
       : `You scanned <b>${plural(wk, "card")}</b> this week.`, "/history");
