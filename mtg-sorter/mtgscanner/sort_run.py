@@ -328,7 +328,7 @@ class SortRun:
                     reason = f"error: {e}"
                     return
                 card.update({"result": out["result"], "dropped": out.get("dropped"),
-                             "drop_tries": out.get("drop_tries", 0), "left_share": out.get("left_share"),
+                             "drop_tries": out.get("drop_tries", 0), "left_share": out.get("left_share", card.get("left_share")),
                              "seconds": round(time.monotonic() - t0, 1)})
                 if out["result"] in ("none", "stuck") or (out["result"] in ("over", "crowded") and not out.get("drop_tries")):
                     card["status"], card["bin"] = out["result"], None
@@ -824,6 +824,9 @@ class SortRun:
         aside = self._aside(track)
         if aside is not None:
             card["aside"] = aside
+        along = self._aside(track, axis=1)
+        if along is not None:
+            card["along"] = along
         self._details(card, track)
         tray = self._finish(card, track, rules, fallback)
         if self._mault():
@@ -925,10 +928,13 @@ class SortRun:
         off = math.degrees(math.atan2(float(dy), float(dx))) % 90.0
         return round(min(off, 90.0 - off), 1)
 
-    def _aside(self, track) -> float | None:
+    def _aside(self, track, axis: int = 0) -> float | None:
         """How far the card lies to the right (+) or left (-) of where cards usually lie
-        (Scanner.card_spot), as a share of its width; None without an outline or a spot.
-        Nic, 2026-12-16: the feeder roller sends cards in a little crooked, off to one side."""
+        (Scanner.card_spot), as a share of its width (63 mm); None without an outline or a
+        spot. Nic, 2026-12-16: the feeder roller sends cards in a little crooked, off to one
+        side. `axis` 1: down (+) or up (-) the picture instead, which on the Mault sorter is
+        towards one tilt flap or the other: cards lay up to 12 mm apart that way and slid
+        off lopsided (2026-12-16), kept as the card's "along"."""
         spot = getattr(self.scanner, "card_spot", None)
         size = getattr(self.scanner, "frame_size", None)
         if track is None or spot is None or not size:
@@ -944,7 +950,7 @@ class SortRun:
         width = min(float(np.linalg.norm(quad[1] - quad[0])), float(np.linalg.norm(quad[3] - quad[0])))
         if width <= 0:
             return None
-        return round((float(quad[:, 0].mean()) - float(spot[:, 0].mean())) / width, 2)
+        return round((float(quad[:, axis].mean()) - float(spot[:, axis].mean())) / width, 2)
 
     def _by_name(self, card: dict):
         """The card wasn't read by its art in time: read its name (Scanner.read_by_name).
