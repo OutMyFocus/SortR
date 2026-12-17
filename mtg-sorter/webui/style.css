@@ -348,6 +348,11 @@ a.bin { text-decoration: none; }
 .sorter small { color: var(--muted); line-height: 1.35; }
 .sort-name { display: flex; gap: 6px; flex: 1 1 100%; }
 .sort-name input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; }
+.sort-saving { font-weight: 600; font-size: .92em; padding: 6px 10px; border-radius: 8px; border: 1px solid currentColor; }
+.sort-saving[data-mode="on"] { color: #2e9e5b; }
+.sort-saving[data-mode="off"] { color: #d9822b; }
+.sort-saving[data-mode="proxy"] { color: #8a63d2; }
+.sort-saving:empty { display: none; }
 .sorter .sort-only { display: flex; align-items: center; gap: 8px; font-size: .9em; cursor: pointer; }
 .sorter small b { color: var(--text); }
 .btn, .toggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); background: var(--raised);

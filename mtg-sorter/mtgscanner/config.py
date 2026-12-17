@@ -345,6 +345,11 @@ MAULT_PUSH_OUT_GLIDES = False
 MAULT_FEED_PULSE = 0.05        # feeder on this long (seconds)...
 MAULT_FEED_PAUSE = 0.1         # ...then off this long, reading gate 1
 MAULT_FEED_PULSED_MAX = 5.0    # no card in the gate after this long: nothing came out
+# A card takes 3 to 6 pulses. When gate 1's sensor misses the card that arrived, the feeder
+# went on for the whole 5 s (about 30 pulses) and pushed a pile of cards out after it, and
+# the next feed did the same (Nic, 2026-12-17: "the feeder occasionally spits out a ton of
+# cards"). So a feed gives up after this many pulses (the run stops after two such feeds).
+MAULT_FEED_MAX_PULSES = 10
 # The moment the gate sees the card the feeder runs backwards, pulling the next card (which has
 # started to follow) back into the hopper. Without it two cards came out ("you need to pull
 # back the cards when you feed one out", Nic, 2026-11-30). 0 seconds = no pull-back.

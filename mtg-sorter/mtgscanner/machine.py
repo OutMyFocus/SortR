@@ -1392,7 +1392,8 @@ class Machine:
         start = time.monotonic()
         result, pulses = "none", 0
         try:
-            while result == "none" and time.monotonic() - start < limit:
+            most = max(1, int(getattr(config, "MAULT_FEED_MAX_PULSES", 10)))
+            while result == "none" and time.monotonic() - start < limit and pulses < most:
                 if should_stop is not None and should_stop():
                     result = "stopped"
                     break

@@ -102,8 +102,10 @@ class SortRun:
 
     # --- control ----------------------------------------------------------------
 
-    def start(self, speed=None, max_cards=None, rules=None, save=True) -> dict:
+    def start(self, speed=None, max_cards=None, rules=None, save=True, switches=None) -> dict:
         """`rules`: Bins page rules sent with the start (from the server); else the saved ones.
+        `switches`: the Scan page's Proxy and Foil switches where the run was started
+        ({"proxy": bool, "foil": bool}); this scanner follows them for the run.
         `save` False: the cards are in the collection already (they're being sorted again,
         or it's a later pass of sorting in passes), so they're read and dropped, not saved."""
         if isinstance(rules, dict):
@@ -135,6 +137,13 @@ class SortRun:
             self.rules, self.taken = rules, {}
             self.pictures = {}
             self.save = bool(save)
+            # The page that started the run may be the server's: its Proxy and Foil
+            # switches count for these cards, and this scanner's own come back afterwards.
+            self._switches_before = {}
+            for key in ("proxy", "foil"):
+                if isinstance((switches or {}).get(key), bool) and hasattr(self.scanner, key):
+                    self._switches_before[key] = getattr(self.scanner, key)
+                    setattr(self.scanner, key, switches[key])
             # the scanner's own Auto-save mustn't save them either while this run reads them
             self.scanner.hold_saves = not self.save
             self.scanner.sorting = True     # told to the server's scanner with each picture
@@ -143,7 +152,7 @@ class SortRun:
             self._model_seen = None          # which machine: asked afresh for each run
             self.state = {"running": True, "cards": [], "done": None, "speed": speed,
                           "max_cards": max_cards, "started_at": time.time(), "waiting": None,
-                          "save": self.save}
+                          "save": self.save, "proxy": bool(getattr(self.scanner, "proxy", False))}
             self.record = self._new_record(self.state["started_at"])
             self.state["id"] = getattr(self.record, "id", None)
             self.thread = threading.Thread(target=self._run, args=(speed, max_cards), daemon=True)
@@ -188,7 +197,7 @@ class SortRun:
         with self.lock:
             if not self.state.get("running"):
                 return
-            self.save = not on
+            self.save = not on or bool(getattr(self.scanner, "proxy", False))
             self.scanner.hold_saves = not self.save
             self.state["save"] = self.save
 
@@ -374,6 +383,16 @@ class SortRun:
                     return
                 if nothing_in_a_row >= 2:
                     reason = "nothing came out twice in a row: the hopper is empty"
+                    try:
+                        loaded = self._mault() and self.machine.gates().get("hopper") is True
+                    except Exception:
+                        loaded = False
+                    if loaded:
+                        # cards in the hopper: the roller slipped, or a card lies on the module
+                        # and gate 1's sensor doesn't see it
+                        reason = ("the feeder turned twice and gate 1 saw no card arrive: take any cards off "
+                                  "the module and check that gate 1's sensor sees a card lying there "
+                                  "(Calibrate > Sensors), then press Start again")
                     return
             reason = "stopped"
         except Exception as e:     # no servo board at the start, an I2C or disk error mid-card
@@ -387,6 +406,9 @@ class SortRun:
             self.scanner.hold_saves = False
             self.scanner.sorting = False
             self.scanner.any_spot = False
+            for key, was in (getattr(self, "_switches_before", None) or {}).items():
+                setattr(self.scanner, key, was)
+            self._switches_before = {}
             self._pause_looks(False)
             if hasattr(self.scanner, "note_bare_bed"):
                 self.scanner.note_bare_bed(False)
@@ -1137,8 +1159,13 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
         body = request.get_json(silent=True) or {}
         # sort only, until it is switched off again. On the sorter itself it also wins over
         # a server that asks to save (one that doesn't know the choice yet)
-        if sort_only() and (run is not None or "save" not in body):
+        # Proxies are the exception: with the Proxy switch on the cards aren't the ones
+        # in the collection, so they are saved (as proxies) even while sort only is on.
+        proxies = body.get("proxy") if isinstance(body.get("proxy"), bool) else bool(getattr(scanner, "proxy", False))
+        if sort_only() and not proxies and (run is not None or "save" not in body):
             body = body | {"save": False}
+        elif sort_only() and proxies and run is not None and body.get("save") is False and "pass" not in body:
+            body = body | {"save": True}    # a server that only passed sort only on
         if run is None:
             # the Pi sorts by the rules (and wanted list) on this server's Bins page
             # with the decks, wishlist and copies of the account the machine scans into
@@ -1151,6 +1178,10 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
                 return jsonify(error=str(e)), 400
             rules = sort_rules.resolve(step_rules or sort_rules.machine_rules(), accounts.collection_csv(who))
             body = {k: v for k, v in body.items() if k != "pass"} | {"save": save}
+            # the Proxy and Foil switches of the Scan page here, unless the page sent its own
+            for key in ("proxy", "foil"):
+                if not isinstance(body.get(key), bool):
+                    body[key] = bool(getattr(scanner, key, False))
 
             def start_on_the_pi():
                 out = machine.sort_start({**body, "rules": rules, "account": machine_account.header_value()})
@@ -1168,7 +1199,8 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
             return jsonify(error=str(e)), 400
 
         def start_here():
-            out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules") or step_rules, save)
+            out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules") or step_rules, save,
+                            {k: body[k] for k in ("proxy", "foil") if isinstance(body.get(k), bool)})
             if "account" not in body:   # (a run the server started is followed from there)
                 push.watch_run(run.status)
             return out

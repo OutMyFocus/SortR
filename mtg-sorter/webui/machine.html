@@ -213,6 +213,7 @@
       <button class="btn ghost" id="sortStop">Stop</button>
       <label class="inline" title="For cards that are in your collection already: they're read and dropped into their bins, and not saved a second time. Stays on until you untick it, here or on the Scan page"><input type="checkbox" id="sortNoSave"> Already in my collection (sort only)</label>
     </div>
+    <div class="sort-saving" id="sortSaving" role="status"></div>
     <p class="sub">More piles than bins (every color, A to Z)? <a href="/machine/passes">Sort in passes</a>.</p>
     <p class="sub" id="sortStatus"></p>
     <div class="row" id="sortWait" hidden>
@@ -559,7 +560,21 @@ tuneApi("/api/machine/tune").then(showTune).catch(() => {});
 // --- the sort run: the machine on its own ---
 let sortTimer = null;
 const money = (v) => v == null ? "-" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v).toFixed(2);
+// What a run does with its cards, always in view beside Start sorting.
+let scanProxy = false, lastSort = null;
+function showSaving() {
+  const running = !!lastSort?.running;
+  const proxy = running && typeof lastSort.proxy === "boolean" ? lastSort.proxy : scanProxy;
+  const save = running && typeof lastSort.save === "boolean" ? lastSort.save : (proxy || !$("sortNoSave").checked);
+  const mode = !save ? "off" : proxy ? "proxy" : "on";
+  $("sortSaving").dataset.mode = mode;
+  $("sortSaving").textContent = mode === "off" ? "Saving: OFF. Cards are sorted, not added to your collection."
+    : mode === "proxy" ? "Saving: ON, as proxies (Proxy is on, on the Scan page)."
+    : "Saving: ON. Cards are added to your collection.";
+}
+fetch("/api/state").then((r) => r.json()).then((s) => { scanProxy = !!s.proxy; showSaving(); }).catch(() => {});
 function showSort(d) {
+  if (!d.error) { lastSort = d; showSaving(); }
   if (d.error) { $("sortStatus").textContent = d.error; return; }
   const cards = d.cards || [], c = d.counts || {};
   const where = d.running ? "Sorting" : (d.done ? `Done: ${d.done}` : "Not started");
@@ -600,7 +615,8 @@ $("sortNameForm").onsubmit = async (e) => {
 };
 tuneApi("/api/machine/sort").then(showSort).catch(() => {});
 // Sort only stays as it was left, on this page and the Scan page, until it is unticked
-tuneApi("/api/machine/sort/only").then((d) => { if (typeof d.sort_only === "boolean") $("sortNoSave").checked = d.sort_only; }).catch(() => {});
+tuneApi("/api/machine/sort/only").then((d) => { if (typeof d.sort_only === "boolean") $("sortNoSave").checked = d.sort_only; showSaving(); }).catch(() => {});
+$("sortNoSave").addEventListener("change", () => setTimeout(showSaving, 300));
 $("sortNoSave").onchange = async (e) => {
   const d = await tuneApi("/api/machine/sort/only", { on: e.target.checked });
   if (d.error) { e.target.checked = !e.target.checked; toast(d.error); }
