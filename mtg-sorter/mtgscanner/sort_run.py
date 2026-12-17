@@ -383,6 +383,16 @@ class SortRun:
                     return
                 if nothing_in_a_row >= 2:
                     reason = "nothing came out twice in a row: the hopper is empty"
+                    try:
+                        loaded = self._mault() and self.machine.gates().get("hopper") is True
+                    except Exception:
+                        loaded = False
+                    if loaded:
+                        # cards in the hopper: the roller slipped, or a card lies on the module
+                        # and gate 1's sensor doesn't see it
+                        reason = ("the feeder turned twice and gate 1 saw no card arrive: take any cards off "
+                                  "the module and check that gate 1's sensor sees a card lying there "
+                                  "(Calibrate > Sensors), then press Start again")
                     return
             reason = "stopped"
         except Exception as e:     # no servo board at the start, an I2C or disk error mid-card
