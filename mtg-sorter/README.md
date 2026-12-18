@@ -224,8 +224,10 @@ Then open **http://localhost:5000** in your browser. You get:
   Canadian prices, which cards you own, need to buy or proxy, suggestions that fit, a playtest
   hand, a game guide when there is one, and **Copy shopping list**.
   **What it's made of** counts the deck's card types, and for a Commander deck its lands, ramp,
-  card draw, removal and board wipes next to the number most decks aim for. The test hand
-  shows the cards' pictures.
+  card draw, removal and board wipes next to the number most decks aim for. From two colors
+  up, **Mana by color** puts each color's share of the mana symbols on your spells next to
+  its share of the lands, mana rocks and mana creatures that make it, and says how many
+  sources a color is short by. The test hand shows the cards' pictures.
   Its **Upgrade path** shows how to make the deck the best version of itself, in four steps
   from the fewest swaps to the most (3, then 7, 10 and 20 more). Each swap names the card to
   cut and the card to add, why, and its Canadian price; cards you already own are free and come

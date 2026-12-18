@@ -428,7 +428,7 @@ body.modal-open { overflow: hidden; }
 .hcard.pic[aria-pressed="true"] { outline: 3px solid var(--bad); outline-offset: 2px; filter: saturate(.5) brightness(.75); }
 /* What the deck is made of: card types, and the jobs a Commander deck needs. */
 .makeup { padding: var(--pad); }
-.mk-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 32px; }
+.mk-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 18px 32px; }
 .mk-cols h4 { margin: 0 0 8px; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 650; }
 .mk-cols .sub { margin: 10px 0 0; font-size: .8rem; }
 .mk-rows { display: grid; gap: 7px; }
@@ -439,6 +439,19 @@ body.modal-open { overflow: hidden; }
 .mk-meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .mk-row.ok .mk-meter i { background: var(--good); }
 .mk-row.low .mk-meter i { background: var(--warn); }
+/* Mana by color: the color, what the spells need, what the deck makes, and the verdict */
+.mc-grid { display: grid; grid-template-columns: minmax(70px, auto) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 7px 10px; align-items: center; font-size: .92rem; }
+.mc-row { display: contents; }      /* one grid for every row, so the columns line up */
+.mc-row small { color: var(--muted); font-size: .8rem; white-space: nowrap; text-align: right; }
+.mc-row.head small { align-self: end; text-align: left; white-space: normal; font-size: .76rem; line-height: 1.15; }
+.mc-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mc-cell { display: grid; gap: 3px; min-width: 0; }
+.mc-cell b { font-variant-numeric: tabular-nums; font-weight: 650; font-size: .86rem; line-height: 1.1; }
+.mc-row.ok > small { color: var(--good); }
+.mc-row.low > small { color: var(--warn); font-weight: 650; }
+.mc-row.bad > small { color: var(--bad); font-weight: 650; }
+.mc-row.low .mc-cell:last-of-type .mk-meter i { background: var(--warn); }
+.mc-row.ok .mc-cell:last-of-type .mk-meter i { background: var(--good); }
 @media (max-width: 900px) {
   /* Saved decks scroll sideways in one row, so the open deck starts on the first screen. */
   .shelf { padding: 12px var(--pad); }

@@ -46,7 +46,7 @@
     $("bProxy").parentElement.title = window.DECKS?.current() ? "Counts every card as owned, so nothing shows as missing or to buy" : "Save the deck first";
     $("bGuide").hidden = !deck.guide; if (deck.guide) $("bGuide").href = deck.guide;
     $("bNote").textContent = S.cards ? "" : "Checks, the curve and card types need the card database. It downloads once, then stays in this browser.";
-    groups(ch.bad); curve(); makeup(); renderPt();
+    groups(ch.bad); curve(); makeup(); colors(); renderPt();
     window.UPGRADES?.render(deck);
     window.COMBOS?.render(deck);
   }
@@ -101,6 +101,25 @@
     if (constructed) return;
     $("bJobs").innerHTML = row("Lands", lands, lands / LANDS, `of about ${LANDS}`, lands >= LANDS - 2 ? "ok" : "low")
       + JOBS.map(([key, label, aim]) => { const n = jobs.get(key) || 0; return row(label, n, n / aim, `of ${aim}`, n >= aim ? "ok" : "low"); }).join("");
+  }
+
+  // Mana by color: each color's share of the symbols on the spells, next to its share of the
+  // cards that make mana. Shown from two colors up: with one there is nothing to balance.
+  const COLOR_NAME = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green" };
+  function colors() {
+    const m = S.cards ? V.manaByColor(deck) : null, show = !!m && m.colors.length > 1 && m.makers > 0;   // no lands yet: the lands count says so
+    $("bColorBox").hidden = !show;
+    if (!show) return;
+    const top = Math.max(...m.colors.flatMap(c => [c.needs, c.makes])) || 1, pct = v => Math.round(v * 100);
+    const cell = (v, tip) => `<span class="mc-cell" title="${tip}"><b>${pct(v)}%</b><span class="mk-meter" aria-hidden="true"><i style="width:${pct(v / top)}%"></i></span></span>`;
+    const word = c => c.tone === "bad" ? "None" : c.tone === "low" ? `Short by ${c.gap}` : c.tone === "spare" ? `${c.gap} extra` : "Good";
+    $("bColorRows").innerHTML = `<div class="mc-row head"><span></span><small>Spells need</small><small>Mana made</small><span></span></div>`
+      + m.colors.map(c => `<div class="mc-row ${c.tone}"><span class="mc-name">${V.pips(c.color)}${COLOR_NAME[c.color]}</span>`
+        + cell(c.needs, `${+c.symbols.toFixed(1)} of the color symbols on your spells`) + cell(c.makes, `${c.sources} cards make ${COLOR_NAME[c.color].toLowerCase()}`)
+        + `<small>${word(c)}</small></div>`).join("");
+    $("bColorNote").textContent = `How much of each color your spells ask for, next to how much of it your ${m.makers} lands, mana rocks and mana creatures make. A rough guide.`
+      + (m.colors.some(c => c.tone === "low" || c.tone === "bad") ? " To even it out, trade a few lands for ones that make the color that is short." : "")
+      + (m.plain ? ` ${m.plain} other land${m.plain === 1 ? " makes" : "s make"} none of your colors.` : "");
   }
 
   // ---------- editing ----------

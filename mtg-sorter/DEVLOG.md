@@ -419,6 +419,12 @@ def number_match(shown, wanted) -> int:
     picture tiles, and an open deck shows one tab at a time: Cards, Checks, Upgrades, Test
     hand and Text. The checks show what the deck is made of next to what most Commander
     decks aim for, and the test hand shows the real cards.
+  - A deck with two colors or more gets a mana check: each color's share of the symbols on
+    the spells next to its share of the cards that make mana, and how many a color is short
+    by. Counting what a land makes took the longest: basic types, "any color", fetch lands
+    and lands on the back of a spell all count, a Treasure's reminder text doesn't. A
+    green-or-white symbol follows the colors the deck already plays, so a green deck gets
+    no warning about white.
   - Each account sees only what it can use. A member gets no sorter status, training tab or
     machine buttons, and an account that only looks gets no scanning pages.
   - An empty collection starts with three first steps instead of empty charts, and on a
