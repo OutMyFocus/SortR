@@ -22,7 +22,7 @@
   }
   function render() {
     const t = data.totals, list = tab === "shared" ? data.shared : data.buy;
-    $("alloc").hidden = data.decks.length < 1 || !t.cards;
+    $("alloc").hidden = data.decks.length < 2 || !t.cards;   // one deck shares with nothing
     $("allocSub").textContent = `${data.decks.length} deck${data.decks.length === 1 ? "" : "s"}, ${t.cards.toLocaleString()} different cards between them`;
     $("allocTiles").innerHTML = `
       <div class="alloc-tile"><b>${t.shared}</b><span>cards in two or more decks</span></div>
@@ -41,6 +41,6 @@
   $("allocMore").onclick = () => { all = true; render(); };
   $("allocCopy").onclick = () => copy(data.buy.map(c => `${c.to_buy} ${c.name}`).join("\n")).then(() => toast(`Copied ${data.buy.length} cards to buy`));
   // Saving or deleting a deck changes the answer: ask again a moment after those buttons.
-  for (const id of ["saveDeck", "deleteDeck"]) $(id)?.addEventListener("click", () => setTimeout(load, 900));
+  for (const id of ["saveDeck", "heroSave", "deleteDeck"]) $(id)?.addEventListener("click", () => setTimeout(load, 900));
   load();
 })();

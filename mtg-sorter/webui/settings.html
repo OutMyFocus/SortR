@@ -150,12 +150,14 @@
       <ul class="auto-list" id="vAuto" aria-label="What SortR keeps up to date by itself"></ul>
     </section>
     <section class="panel setting vault" id="vaultPanel">
-      <h3>Bring in Commander Vault</h3>
+      <details class="fold">
+      <summary><h3>Bring in Commander Vault</h3><span class="sub">Moving over from the Commander Vault app</span></summary>
       <p class="sub">Commander Vault is part of this app now. Pick the export file from Commander Vault and everything comes in:
         each collection source (as its own source on the Collection page), your decks with their guides, your wishlist,
         your trade binder, games and the latest Canadian prices. Anything already brought in is skipped, so it's safe to do twice.</p>
       <div class="row"><input type="file" id="vFile" accept=".json,application/json" aria-label="Commander Vault export file"><button class="btn primary" id="vImport" disabled>Import</button></div>
       <p class="sub" id="vImported"></p>
+      </details>
     </section>
     <section class="panel setting" id="pushPanel">
       <h3>Notifications on this device</h3>
@@ -175,7 +177,7 @@
       <div id="pushKinds" hidden></div>
       <p class="sub" id="pushDevices"></p>
     </section>
-    <section class="panel setting">
+    <section class="panel setting" data-needs="scan">
       <h3>Alerts while scanning</h3>
       <p class="sub">The scanner page chimes and shows a banner for these, on every phone and laptop.</p>
       <label class="row">Valuable card: worth at least <span class="cur-sym">$</span><input class="field price" id="aBig" type="number" min="0" step="1" placeholder="off"></label>

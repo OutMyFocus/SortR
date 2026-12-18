@@ -539,7 +539,12 @@
   if (here !== "/lock") setInterval(() => { if (!document.hidden && !newVersion) fetch("/api/me").catch(() => {}); }, 10 * 60000);
 
   // ---------- who's logged in ----------
-  const NEEDS = { machine: "machine", passes: "machine", calibrate: "machine", health: "machine", lights: "machine", shuffler: "machine", maintenance: "admin" };
+  // (An account that only looks has no scanning pages in its menu.)
+  const NEEDS = { machine: "machine", passes: "machine", calibrate: "machine", health: "machine", lights: "machine", shuffler: "machine", maintenance: "admin", scan: "scan", review: "scan", bins: "scan", history: "scan" };
+  // The page already knows what this account lacks (prefs.js): hide those links at once,
+  // before the answer below arrives.
+  blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => document.documentElement.classList.contains("lacks-" + perm)).map(([key]) => key));
+  if (blocked.size) hideBlocked();
   fetch("/api/me").then(r => r.ok ? r.json() : null).then(s => {
     if (s && s.demo) {   // the public demo (demo.py): no machine or server pages, and a bar saying so
       blocked = new Set(Object.keys(NEEDS));

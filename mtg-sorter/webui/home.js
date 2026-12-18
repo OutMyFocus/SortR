@@ -16,11 +16,14 @@
   try { prefs = { ...prefs, ...JSON.parse(localStorage.getItem(PREF) || "{}") }; } catch (e) {}
   const save = () => { try { localStorage.setItem(PREF, JSON.stringify(prefs)); } catch (e) {} };
   let data = null, health = window.MTGHealth || null, first = true;
+  // A member without the sorter: the server's camera and machine aren't theirs to hear about.
+  const lacks = perm => document.documentElement.classList.contains("lacks-" + perm);
 
   function greet() {
     const h = new Date().getHours();
     const name = window.MTGMe?.me?.name ? `, ${window.MTGMe.me.name}` : "";
     $("hello").textContent = (h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + name;
+    $("startTitle").textContent = name ? "Welcome" + name : "Welcome to SortR";
   }
 
   function setStatus(id, state, text) {
@@ -42,7 +45,11 @@
     }
     // One line on what's going on, and the main button to match.
     const line = $("heroLine"), btn = $("scanBtn");
-    if (s.waiting) {
+    if (lacks("machine")) {
+      line.textContent = lacks("scan") ? "" : "Scan cards with this device's camera, or add photos of them.";
+      line.hidden = lacks("scan");
+      btn.lastChild.textContent = "Scan cards";
+    } else if (s.waiting) {
       line.innerHTML = "No camera is connected, so live scanning is paused. You can still scan photos of your cards, or use this phone's camera on the Scanner.";
       btn.lastChild.textContent = "Open the scanner";
     } else if (s.on_table) {
@@ -99,8 +106,15 @@
     C.countUp($("kWeek"), w.cards);
     $("kWeekSub").textContent = w.cards ? `cards · ${money(w.value)}` : "cards";
     $("kWeekSpark").innerHTML = C.spark(data.sessions.days.slice(-7).map(d => d.cards));
-    C.countUp($("kSession"), s.count);
-    $("kSessionSub").textContent = s.count ? `cards · ${money(s.value)}` : data.scanner.waiting ? "no camera connected" : "since SortR started";
+    if (lacks("machine")) {   // the session is the sorter's: a member's fourth number is their decks
+      const t = $("kSessionTile"), n = data.decks.count;
+      t.href = "/decks"; t.querySelector(".label").textContent = "Decks";
+      C.countUp($("kSession"), n);
+      $("kSessionSub").textContent = n ? "saved" : "Build one from your cards";
+    } else {
+      C.countUp($("kSession"), s.count);
+      $("kSessionSub").textContent = s.count ? `cards · ${money(s.value)}` : data.scanner.waiting ? "no camera connected" : "since SortR started";
+    }
     C.countUp($("kSets"), c.sets);
     const ts = c.top_sets || [];
     $("kSetsSub").textContent = ts.length ? `Most from ${ts[0].name || ts[0].set}` : "None yet";
@@ -130,6 +144,10 @@
 
   function renderDays() {
     const days = data.sessions.days;
+    if (!days.some(d => d.cards)) {   // nothing lately: say so, instead of an empty chart
+      $("dayBars").innerHTML = `<p class="none">No cards scanned in the last 14 days.${lacks("scan") ? "" : ' Cards you save on the <a href="/scan">Scanner</a> show up here, a bar for each day.'}</p>`;
+      return;
+    }
     C.bars($("dayBars"), days.map(d => ({ value: d.cards, tip: `${day(d.day).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}: ${plural(d.cards, "card")}, ${money(d.value)}` })),
       { axis: [day(days[0].day).toLocaleDateString(undefined, { month: "short", day: "numeric" }), "Today"] });
     if (data.sessions.last) {
@@ -208,6 +226,9 @@
   async function load() {
     try {
       data = await api("/api/home");
+      // An empty collection gets the first steps in place of charts with nothing in them.
+      const none = !data.collection.cards;
+      $("startHere").hidden = !none; document.querySelector("main.home").classList.toggle("no-cards", none);
       renderStatus(); renderHero(); renderNumbers(); renderValue(); renderColors(); renderDays(); renderInsights(); renderCards();
       document.body.classList.remove("offline", "loading");
       first = false;

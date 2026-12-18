@@ -195,7 +195,7 @@
   const whyLine = c => (c.why || []).map(w => w === "wishlist" ? "wishlist" : w).join(", ");
   function matchCards(list, count) {
     if (!list.length) return '<span class="sub">Nothing yet</span>';
-    return list.slice(0, 8).map(c => `<span class="off-card${c.for_trade ? " ft" : ""}" title="${esc(label(c))} · for ${esc(whyLine(c))}${c.for_trade ? " · in the trade binder" : ""}">${c.image ? `<img src="${esc(small(c.image))}" alt="" loading="lazy">` : ""}<span>${c.qty > 1 ? `<b>${c.qty}×</b> ` : ""}${esc(c.name)}<small>${money(c.price)} · ${esc(whyLine(c))}</small></span></span>`).join("")
+    return list.slice(0, 8).map(c => `<span class="off-card${c.for_trade ? " ft" : ""}" title="${esc(label(c))} · for ${esc(whyLine(c))}${c.for_trade ? " · in the trade binder" : ""}">${c.image ? `<img src="${esc(small(c.image))}" alt="" loading="lazy">` : ""}<span>${c.qty > 1 ? `<b>${c.qty}×</b> ` : ""}${esc(c.name)}<small>${c.set ? esc(c.set) + esc(finish(c)) + " · " : ""}${money(c.price)} · ${esc(whyLine(c))}</small></span></span>`).join("")
       + (count > 8 ? `<span class="sub more">and ${count - 8} more</span>` : "");
   }
   function renderMatches() {

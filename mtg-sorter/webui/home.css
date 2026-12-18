@@ -73,6 +73,14 @@ a.stat.link:hover { border-color: var(--line-strong); transform: translateY(-2px
 .home-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: var(--gap); }
 .home-grid.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .home-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* Without the sorter there is no Bins panel: the two that are left share the row. */
+@media (min-width: 901px) { :root.lacks-machine .home-grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* An empty collection: the first steps (#startHere) stand in for the numbers and charts.
+   The first-time download (welcome.js) comes before them, so they wait while it shows. */
+.home.no-cards .hero, .home.no-cards .tiles, .home.no-cards .home-grid, .home.no-cards .recent-panel { display: none; }
+.home:has(> .welcome:not(.start)) > .start { display: none; }
+.home .start .welcome-acts .btn { padding: 11px 16px; }
+:root.lacks-edit .home .start { grid-template-columns: minmax(0, 1fr); }
 .more-link { display: inline-flex; align-items: center; gap: 2px; color: var(--muted) !important; text-decoration: none; font-size: .86rem; font-weight: 600; }
 .more-link:hover { color: var(--text) !important; }
 .more-link svg { width: 15px; height: 15px; }

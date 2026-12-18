@@ -1215,7 +1215,7 @@
     try { showSortRun(await sortApi("/api/machine/sort")); } catch (e) { /* no machine here */ }
   }
   // Sort only stays as it was left, here and on the Machine page, until it is unticked
-  sortApi("/api/machine/sort/only").then(d => { if (typeof d.sort_only === "boolean") { $("sortOnly").checked = d.sort_only; showSaving(); if (!sortRun?.running) showSortRun(sortRun || {}); } }).catch(() => {});
+  if (!document.documentElement.classList.contains("lacks-machine")) sortApi("/api/machine/sort/only").then(d => { if (typeof d.sort_only === "boolean") { $("sortOnly").checked = d.sort_only; showSaving(); if (!sortRun?.running) showSortRun(sortRun || {}); } }).catch(() => {});
   $("sortOnly").onchange = async e => {
     try {
       const d = await sortApi("/api/machine/sort/only", { on: e.target.checked });

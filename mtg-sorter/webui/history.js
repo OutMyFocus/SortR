@@ -42,6 +42,12 @@
     const W = box.clientWidth || 700, H = 170, B = 22, gap = 2, bw = (W - gap * (d.length - 1)) / d.length;
     const total = d.reduce((n, x) => n + x.cards, 0);
     $("dayNote").textContent = `${total.toLocaleString()} cards`;
+    box.classList.toggle("empty", !total);
+    if (!total) {   // nothing lately: say so, instead of an empty chart
+      box.onpointermove = box.onpointerleave = null;
+      box.innerHTML = '<p class="none">No cards scanned in the last 30 days. Each day you scan gets a bar here.</p>';
+      return;
+    }
     const fmt = iso => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cards scanned each day">
       <line class="grid" x1="0" x2="${W}" y1="${H - B}" y2="${H - B}"/>

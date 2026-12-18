@@ -414,6 +414,15 @@ def number_match(shown, wanted) -> int:
     every export format has a test that reads the file back. An import lists every row it
     can't take as written before anything is added, and gives the rows it leaves out back
     as a file to fix.
+- A pass over every page as a member would see it, on a phone:
+  - The Decks page was one page about eleven screens long. Now the saved decks sit on top as
+    picture tiles, and an open deck shows one tab at a time: Cards, Checks, Upgrades, Test
+    hand and Text. The checks show what the deck is made of next to what most Commander
+    decks aim for, and the test hand shows the real cards.
+  - Each account sees only what it can use. A member gets no sorter status, training tab or
+    machine buttons, and an account that only looks gets no scanning pages.
+  - An empty collection starts with three first steps instead of empty charts, and on a
+    phone the Collection page's charts fold away so the cards come first.
 
 **Challenges and how I solved them**
 
