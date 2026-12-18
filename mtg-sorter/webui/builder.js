@@ -1,5 +1,6 @@
-// The deck builder on the Decks page (Commander Vault's Deck builder). It reads the
-// decklist box, so typing and pasting still work: it checks the deck as you go (Commander:
+// The deck builder on the Decks page (Commander Vault's Deck builder), spread over the
+// open deck's tabs. It reads the decklist box, so typing and pasting still work: it
+// checks the deck as you go (Commander:
 // 100 cards, colors, duplicates, banned cards, Game Changers; 60-card decks: size, 4
 // copies, sideboard, the formats it's legal in), draws the mana curve, prices
 // it in Canadian dollars, groups the cards by type, and deals test hands. Its buttons
@@ -28,8 +29,10 @@
     const looksCommander = !!deck.commander || size >= 90;
     // A 60-card (or 40-card Limited) deck gets the same tools with its own checks.
     constructed = !looksCommander && size >= 40;
-    $("builder").hidden = !looksCommander && !constructed;
-    if ($("builder").hidden) return;
+    // The Decks page shows the builder's tabs (checks, upgrades, test hand) only when they fit.
+    const active = looksCommander || constructed;
+    window.DECKS?.builder?.(active, !!deck.commander);
+    if (!active) return;
     const ci = V.cmdCI(deck), ch = constructed ? V.constructedChecks(deck) : V.deckChecks(deck), st = V.deckStats(deck);
     $("bTitle").textContent = constructed ? "Deck checks" : "Commander checks";
     $("bSetCmd").hidden = constructed;
@@ -43,7 +46,7 @@
     $("bProxy").parentElement.title = window.DECKS?.current() ? "Counts every card as owned, so nothing shows as missing or to buy" : "Save the deck first";
     $("bGuide").hidden = !deck.guide; if (deck.guide) $("bGuide").href = deck.guide;
     $("bNote").textContent = S.cards ? "" : "Checks, the curve and card types need the card database. It downloads once, then stays in this browser.";
-    groups(ch.bad); curve(); renderPt();
+    groups(ch.bad); curve(); makeup(); renderPt();
     window.UPGRADES?.render(deck);
     window.COMBOS?.render(deck);
   }
@@ -54,7 +57,7 @@
     $("bGroups").innerHTML = [...V.TYPES, "Other", "Unknown"].filter(k => by.has(k)).map(k => {
       const items = by.get(k).sort((a, b) => ((a[2]?.v ?? 0) - (b[2]?.v ?? 0)) || a[0].localeCompare(b[0]));
       const n = items.reduce((s, x) => s + x[1], 0);
-      const title = k === "Unknown" ? (S.cards ? "Not found" : "Cards") : k + (k === "Sorcery" ? " cards" : k === "Other" ? "" : "s");
+      const title = k === "Unknown" ? (S.cards ? "Not found" : "Cards") : k === "Sorcery" ? "Sorceries" : k + (k === "Other" ? "" : "s");
       return `<div class="panel group"><header><h3>${title}</h3><span class="sub">${n}</span></header><ul>${items.map(([nm, q, c]) => {
         // PRX: covered by proxies (the deck's "Complete with proxies", or proxies you marked in the collection)
         const basic = V.BASICS.has(norm(nm)), have = basic ? q : V.ownedQty(nm), ok = deck.proxied || have >= q, proxy = ok && !basic && V.realQty(nm) < q;
@@ -74,6 +77,30 @@
     counts.forEach((v, i) => { const h = v / max * ih, x = pl + i * bw + bw * .2, w = bw * .6, y = ptop + ih - h; if (v) s += `<rect class="bar" x="${x}" y="${y}" width="${w}" height="${h}" rx="2"/><text x="${x + w / 2}" y="${y - 4}" text-anchor="middle">${v}</text>`; s += `<text x="${x + w / 2}" y="${H - pb + 15}" text-anchor="middle">${i === 7 ? "7+" : i}</text>`; });
     s += `<text x="${pl + iw / 2}" y="${H - 4}" text-anchor="middle">MANA VALUE${n ? " · AVERAGE " + (sum / n).toFixed(2) : ""}</text>`;
     svg.innerHTML = s;
+  }
+
+  // What the deck is made of: how many cards of each type, and for a Commander deck how
+  // many do each of the jobs a deck needs, next to the number most decks aim for.
+  const JOBS = [["ramp", "Ramp", 10], ["draw", "Card draw", 10], ["removal", "Removal", 8], ["wipe", "Board wipes", 2]];
+  const LANDS = 36;
+  function makeup() {
+    $("bMakeup").hidden = !S.cards;
+    if (!S.cards) return;
+    const all = [...V.cmds(deck).map(n => [n, 1]), ...deck.list], types = new Map(), jobs = new Map(); let total = 0, lands = 0;
+    for (const [n, q] of all) {
+      const c = V.lookup(n), k = V.typeOf(c); types.set(k, (types.get(k) || 0) + q); total += q;
+      if (isLand(n)) lands += q;   // every land, as the test hand counts them (an artifact land too)
+      if (c) for (const [key] of JOBS) if (V.ROLEF[key](c)) jobs.set(key, (jobs.get(key) || 0) + q);
+    }
+    const most = Math.max(1, ...types.values());
+    const row = (label, n, share, note, tone) => `<div class="mk-row${tone ? " " + tone : ""}"><span>${label}</span><b>${n}</b><span class="mk-meter" aria-hidden="true"><i style="width:${Math.round(Math.min(1, share) * 100)}%"></i></span>${note ? `<small>${note}</small>` : ""}</div>`;
+    $("bTypes").innerHTML = [...V.TYPES, "Other", "Unknown"].filter(k => types.get(k)).map(k =>
+      row(k === "Unknown" ? "Not found" : k === "Sorcery" ? "Sorceries" : k === "Other" ? "Other" : k + "s", types.get(k), types.get(k) / most)).join("");
+    $("bMakeSub").textContent = `${total} card${total === 1 ? "" : "s"}`;
+    $("bJobsBox").hidden = constructed;
+    if (constructed) return;
+    $("bJobs").innerHTML = row("Lands", lands, lands / LANDS, `of about ${LANDS}`, lands >= LANDS - 2 ? "ok" : "low")
+      + JOBS.map(([key, label, aim]) => { const n = jobs.get(key) || 0; return row(label, n, n / aim, `of ${aim}`, n >= aim ? "ok" : "low"); }).join("");
   }
 
   // ---------- editing ----------
@@ -156,7 +183,14 @@
     $("ptMull").disabled = false; $("ptDraw").disabled = !pt.lib.length;
     const lands = pt.hand.filter(isLand).length;
     $("ptInfo").textContent = `${pt.hand.length} cards · ${lands} lands${pt.mulls ? ` · mulligan ${pt.mulls}: put ${pt.mulls} on the bottom` : ""}${pt.drawn ? ` · turn ${pt.drawn + 1}` : ""}`;
-    $("ptHand").innerHTML = pt.hand.map((n, i) => { const c = V.lookup(n); return `<button class="hcard${isLand(n) ? " land" : ""}" data-pti="${i}" aria-pressed="${pt.bottom.has(i)}" title="${pt.mulls ? "Tap to put it on the bottom" : esc(c ? c.o : "")}"><b>${esc(n)}</b><span class="t">${c ? V.mana(c.m) + " " + esc(c.t.split(" // ")[0]) : ""}</span></button>`; }).join("");
+    // Each card as its picture (the deck check knows them), or its name and type until then.
+    const pics = pt.hand.map(n => window.DECKS?.picture?.(n) || "");
+    $("ptHand").classList.toggle("pics", pics.some(Boolean));
+    $("ptHand").innerHTML = pt.hand.map((n, i) => {
+      const c = V.lookup(n), tip = pt.mulls ? "Tap to put it on the bottom" : esc(c ? c.o : ""), on = `data-pti="${i}" aria-pressed="${pt.bottom.has(i)}"`;
+      if (pics[i]) return `<button class="hcard pic" ${on} title="${esc(n)}${tip ? ": " + tip : ""}"><img src="${esc(pics[i].replace("version=grid", "version=thumb"))}" srcset="${esc(pics[i].replace("version=grid", "version=thumb"))} 146w, ${esc(pics[i])} 488w" sizes="(max-width: 640px) 23vw, 140px" alt="${esc(n)}"></button>`;
+      return `<button class="hcard${isLand(n) ? " land" : ""}" ${on} title="${tip}"><b>${esc(n)}</b><span class="t">${c ? V.mana(c.m) + " " + esc(c.t.split(" // ")[0]) : ""}</span></button>`;
+    }).join("");
     $("ptBottom").textContent = pt.mulls ? (pt.bottom.size === pt.mulls ? "Ready. Those go to the bottom when you draw." : `Choose ${pt.mulls - pt.bottom.size} more to put on the bottom.`) : "";
   }
   $("ptNew").onclick = () => ptStart(0);
@@ -172,10 +206,11 @@
   // ---------- start ----------
   $("deckText").addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { pt = null; render(); }, 300); });
   document.addEventListener("deck-opened", () => { pt = null; render(); });
+  document.addEventListener("deck-checked", () => { if (pt) renderPt(); });   // the hand's pictures arrived
   (async () => {
     await Promise.all([V.loadPrices().catch(() => null), V.loadOwned().catch(() => null)]);
-    render();
+    render(); window.DECKS?.refresh?.();   // the shelf of decks can now say what you own
     await V.loadCards(msg => { $("bNote").textContent = msg; });
-    render();
+    render(); window.DECKS?.refresh?.();   // and each deck's colors
   })();
 })();

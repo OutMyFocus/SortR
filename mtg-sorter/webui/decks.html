@@ -43,6 +43,144 @@
   <script src="/static/shell.js"></script>
 
   <main class="coll decks">
+    <section class="panel shelf" aria-labelledby="shelfTitle">
+      <div class="panel-head"><h3 id="shelfTitle">Your decks</h3><button class="btn ghost small-btn" id="newDeck"><svg><use href="#i-plus" /></svg>New deck</button></div>
+      <div class="shelf-grid" id="savedDecks"></div>
+    </section>
+
+    <section class="deck-open builder vault" id="deckOpen" aria-label="The open deck">
+      <div class="panel deck-hero" id="deckHero">
+        <div class="hero-top">
+          <input id="deckName" class="deck-name" placeholder="Deck name" maxlength="80" aria-label="Deck name">
+          <button class="btn primary small-btn" id="heroSave" hidden>Save</button>
+        </div>
+        <div class="hero-meta" id="deckMeta"></div>
+        <div class="hero-stats" id="heroStats" hidden>
+          <div class="hstat"><span class="label">Complete</span><b id="rPercent">0%</b><div class="progress"><span id="rBar"></span></div></div>
+          <div class="hstat"><span class="label">You have</span><b id="rHave">0</b><small class="sub" id="rHaveSub"></small></div>
+          <div class="hstat"><span class="label">Missing</span><b id="rMissing">0</b><small class="sub" id="rMissingSub"></small></div>
+          <div class="hstat"><span class="label">Cost to finish</span><b id="rCost">$0.00</b><small class="sub" id="rCostSub"></small></div>
+        </div>
+      </div>
+      <p class="warn-line" id="rUnknown" hidden></p>
+
+      <div class="seg deck-tabs" id="deckTabs" role="group" aria-label="Parts of this deck" hidden>
+        <button data-tab="cards" aria-pressed="true">Cards</button><button data-tab="checks" aria-pressed="false">Checks</button><button data-tab="upgrades" aria-pressed="false">Upgrades</button><button data-tab="test" aria-pressed="false">Test hand</button><button data-tab="list" aria-pressed="false">Text</button>
+      </div>
+
+      <div class="deck-pane" data-pane="cards" hidden>
+        <div class="panel browse">
+          <div class="toolbar">
+            <div class="seg small" id="viewSeg" aria-label="Show as">
+              <button data-v="pics" aria-pressed="true">Pictures</button><button data-v="list" aria-pressed="false">List</button><button data-v="type" aria-pressed="false">By type</button>
+            </div>
+            <div class="seg small" id="showSeg" aria-label="Which cards">
+              <button data-v="all" aria-pressed="true">All</button><button data-v="missing" aria-pressed="false">Missing</button><button data-v="have" aria-pressed="false">Have</button>
+            </div>
+            <div class="actions" id="missActs" hidden>
+              <button class="btn ghost" id="copyMissing" title="One line per card, like 2 Lightning Bolt. Pastes into TCGplayer Mass Entry, Card Kingdom, Moxfield and most shops"><svg><use href="#i-copy" /></svg>Copy missing</button>
+              <button class="btn ghost" id="bShop" title="The cards to buy, each with its price and the total">Copy with prices</button>
+              <button class="btn ghost" id="wishMissing" title="Add each missing card to the Wishlist page">Missing to wishlist</button>
+            </div>
+          </div>
+          <div class="toolbar deck-add" id="deckAdd" hidden>
+            <div class="add-card"><input class="field" id="bAdd" placeholder="Add a card: type a name, press Enter" autocomplete="off" spellcheck="false" aria-label="Add a card"><ul class="suggest" id="bSug" role="listbox" hidden></ul></div>
+            <button class="btn ghost" id="bSetCmd" title="Type the commander's name in the box first">Set commander</button>
+          </div>
+          <p class="sub" id="bNote"></p>
+          <div class="deck-pics" id="rPics" hidden></div>
+          <div class="table-wrap" id="rTable">
+            <table class="list deck-table">
+              <thead><tr><th>Card</th><th class="num">Need</th><th class="num">Have</th><th class="hide-sm">Where it is</th><th class="num hide-sm">Each</th><th class="num">To buy</th></tr></thead>
+              <tbody id="rRows"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="groups" id="bGroups" hidden></div>
+        <p class="hint center">Your cards are matched by name, so any printing counts. A card needed in both the main deck and sideboard uses your copies once.</p>
+      </div>
+
+      <div class="deck-pane" data-pane="checks" hidden>
+        <div class="builder-head">
+          <div class="panel">
+            <div class="panel-head"><h3 id="bTitle">Commander checks</h3><span class="sub" id="bCmd"></span></div>
+            <div class="checks" id="bChecks"></div>
+            <div class="deck-flags">
+              <label class="switch" title="Counts every card as owned, so nothing shows as missing or to buy"><input type="checkbox" id="bProxy"><span></span>Complete with proxies</label>
+              <a id="bGuide" href="#" hidden>Read the deck guide</a>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>Mana curve and cost</h3><span class="sub" id="bBracket"></span></div>
+            <svg class="curve" id="bCurve" viewBox="0 0 420 170" role="img" aria-label="Mana curve of the nonland cards"></svg>
+            <div class="money-line" id="bMoney"></div>
+          </div>
+        </div>
+        <div class="panel makeup" id="bMakeup" hidden>
+          <div class="panel-head"><h3>What it's made of</h3><span class="sub" id="bMakeSub"></span></div>
+          <div class="mk-cols">
+            <div><h4>Card types</h4><div class="mk-rows" id="bTypes"></div></div>
+            <div id="bJobsBox"><h4>Jobs in the deck</h4><div class="mk-rows" id="bJobs"></div>
+              <p class="sub">Counted from each card's text, so take it as a rough guide. The second number is what most Commander decks aim for.</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="deck-pane" data-pane="upgrades" hidden>
+        <div class="panel upg" id="upg" hidden>
+          <div class="panel-head"><h3>Upgrade path</h3><span class="sub" id="uSrc"></span></div>
+          <p class="sub upg-intro">How to make this the best version of the deck, a few swaps at a time. Cards you already own are free, so they get picked sooner.</p>
+          <div class="toolbar">
+            <label class="sub">Most per card <select id="uBudget" aria-label="Most to spend per card">
+              <option value="">Any price</option><option value="1">$1</option><option value="3">$3</option><option value="5">$5</option><option value="10">$10</option><option value="25">$25</option><option value="50">$50</option>
+            </select></label>
+            <label class="switch" title="Game Changers push a deck to Bracket 3 or higher"><input type="checkbox" id="uNoGc" checked><span></span>No new Game Changers</label>
+          </div>
+          <div id="uFit"></div>
+          <div id="uNotes"></div>
+          <div id="uSteps"></div>
+        </div>
+        <div class="panel combos" id="cmb" hidden>
+          <div class="panel-head"><h3>Combos</h3><span class="sub" id="cmbSrc"></span></div>
+          <p class="sub cmb-intro">Card combinations that win the game or go on forever: the ones this deck already holds, and the ones a single card would finish.</p>
+          <div id="cmbBody" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <div class="deck-pane" data-pane="test" hidden>
+        <div class="panel" style="padding: var(--pad)">
+          <div class="panel-head"><h3>Draw a test hand</h3><span class="sub" id="ptOdds"></span></div>
+          <div class="toolbar"><button class="btn primary" id="ptNew">New hand</button><button class="btn ghost" id="ptMull">Mulligan</button><button class="btn ghost" id="ptDraw">Draw a card</button><span class="sub" id="ptInfo"></span></div>
+          <div class="hand" id="ptHand"></div>
+          <p class="sub" id="ptBottom"></p>
+        </div>
+      </div>
+
+      <div class="deck-pane" data-pane="list">
+        <div class="panel deck-edit">
+          <textarea id="deckText" spellcheck="false" aria-label="The decklist" placeholder="Paste a decklist, one card per line:
+
+4 Lightning Bolt
+1 Sol Ring (C21) 263
+2x Counterspell
+
+Sideboard
+2 Duress
+
+Works with lists copied from Moxfield, Archidekt, MTG Arena, MTGO and most websites.
+For a Commander deck, put the commander under a Commander line."></textarea>
+          <div class="deck-acts">
+            <span class="sub" id="lineCount"></span>
+            <button class="btn ghost danger" id="deleteDeck" hidden><svg><use href="#i-trash" /></svg>Delete</button>
+            <button class="btn ghost" id="pullDeck" data-needs="machine" title="The sorter puts this deck's cards into their own bin while it sorts your bulk (set it up on the Bins page)">Pull from my bulk</button>
+            <button class="btn ghost" id="bCopy" title="The list tidied up: commander first, one line per card"><svg><use href="#i-copy" /></svg>Copy list</button>
+            <button class="btn ghost" id="saveDeck">Save deck</button>
+            <button class="btn primary" id="checkDeck">Check my collection <kbd>Ctrl+Enter</kbd></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="panel ideas" id="ideas" aria-labelledby="ideasTitle">
       <div class="ideas-head">
         <div class="ideas-title">
@@ -66,36 +204,6 @@
       </div>
     </section>
 
-    <section class="deck-layout">
-      <aside class="panel deck-list">
-        <div class="panel-head"><h3>Your decks</h3><button class="btn ghost small-btn" id="newDeck"><svg><use href="#i-plus" /></svg>New</button></div>
-        <div id="savedDecks"></div>
-      </aside>
-
-      <div class="panel deck-edit">
-        <input id="deckName" class="deck-name" placeholder="Deck name" maxlength="80" aria-label="Deck name">
-        <textarea id="deckText" spellcheck="false" placeholder="Paste a decklist, one card per line:
-
-4 Lightning Bolt
-1 Sol Ring (C21) 263
-2x Counterspell
-
-Sideboard
-2 Duress
-
-Works with lists copied from Moxfield, Archidekt, MTG Arena, MTGO and most websites.
-For a Commander deck, put the commander under a Commander line.
-The deck builder (checks, mana curve, test hands) appears below for any deck of 40 cards or more."></textarea>
-        <div class="deck-acts">
-          <span class="sub" id="lineCount"></span>
-          <button class="btn ghost danger" id="deleteDeck" hidden><svg><use href="#i-trash" /></svg>Delete</button>
-          <button class="btn ghost" id="pullDeck" title="The sorter puts this deck's cards into their own bin while it sorts your bulk (set it up on the Bins page)">Pull from my bulk</button>
-          <button class="btn ghost" id="saveDeck">Save deck</button>
-          <button class="btn primary" id="checkDeck">Check my collection <kbd>Ctrl+Enter</kbd></button>
-        </div>
-      </div>
-    </section>
-
     <section class="panel alloc" id="alloc" hidden aria-labelledby="allocTitle">
       <div class="panel-head">
         <div><h3 id="allocTitle">Cards your decks share</h3><p class="sub" id="allocSub"></p></div>
@@ -107,90 +215,6 @@ The deck builder (checks, mana curve, test hands) appears below for any deck of 
       <div class="alloc-list" id="allocList"></div>
       <div class="alloc-foot"><button class="btn ghost" id="allocCopy" hidden><svg><use href="#i-copy" /></svg>Copy the list to buy</button><button class="btn ghost" id="allocMore" hidden>Show all</button></div>
     </section>
-
-    <section class="builder vault" id="builder" hidden>
-      <div class="builder-head">
-        <div class="panel">
-          <div class="panel-head"><h3 id="bTitle">Commander checks</h3><span class="sub" id="bCmd"></span></div>
-          <div class="checks" id="bChecks"></div>
-          <div class="deck-flags">
-            <label class="switch" title="Counts every card as owned, so nothing shows as missing or to buy"><input type="checkbox" id="bProxy"><span></span>Complete with proxies</label>
-            <a id="bGuide" href="#" hidden>Read the deck guide</a>
-          </div>
-        </div>
-        <div class="panel">
-          <div class="panel-head"><h3>Mana curve and cost</h3><span class="sub" id="bBracket"></span></div>
-          <svg class="curve" id="bCurve" viewBox="0 0 420 170" role="img" aria-label="Mana curve of the nonland cards"></svg>
-          <div class="money-line" id="bMoney"></div>
-        </div>
-      </div>
-      <div class="panel" style="padding: var(--pad)">
-        <div class="toolbar">
-          <div class="add-card"><input class="field" id="bAdd" placeholder="Add a card: type a name, press Enter" autocomplete="off" spellcheck="false" aria-label="Add a card"><ul class="suggest" id="bSug" role="listbox" hidden></ul></div>
-          <button class="btn ghost" id="bSetCmd" title="Type the commander's name in the box first">Set commander</button>
-          <button class="btn ghost" id="bCopy">Copy list</button>
-          <button class="btn ghost" id="bShop">Copy shopping list</button>
-        </div>
-        <p class="sub" id="bNote" style="margin: 10px 0 0"></p>
-      </div>
-      <div class="panel upg" id="upg" hidden>
-        <div class="panel-head"><h3>Upgrade path</h3><span class="sub" id="uSrc"></span></div>
-        <p class="sub upg-intro">How to make this the best version of the deck, a few swaps at a time. Step 1 is the few swaps that help the most; each step after adds more, up to the best version. Cards you already own are free, so they get picked sooner.</p>
-        <div class="toolbar">
-          <label class="sub">Most per card <select id="uBudget" aria-label="Most to spend per card">
-            <option value="">Any price</option><option value="1">$1</option><option value="3">$3</option><option value="5">$5</option><option value="10">$10</option><option value="25">$25</option><option value="50">$50</option>
-          </select></label>
-          <label class="switch" title="Game Changers push a deck to Bracket 3 or higher"><input type="checkbox" id="uNoGc" checked><span></span>No new Game Changers</label>
-        </div>
-        <div id="uFit"></div>
-        <div id="uNotes"></div>
-        <div id="uSteps"></div>
-      </div>
-      <div class="panel combos" id="cmb" hidden>
-        <div class="panel-head"><h3>Combos</h3><span class="sub" id="cmbSrc"></span></div>
-        <p class="sub cmb-intro">Card combinations that win the game or go on forever. The ones this deck already holds, and the ones a single card would finish: cards you own come first.</p>
-        <div id="cmbBody" aria-live="polite"></div>
-      </div>
-      <div class="groups" id="bGroups"></div>
-      <div class="panel" style="padding: var(--pad)">
-        <div class="panel-head"><h3>Playtest: draw a test hand</h3><span class="sub" id="ptOdds"></span></div>
-        <div class="toolbar"><button class="btn primary" id="ptNew">New hand</button><button class="btn ghost" id="ptMull">Mulligan</button><button class="btn ghost" id="ptDraw">Draw a card</button><span class="sub" id="ptInfo"></span></div>
-        <div class="hand" id="ptHand"></div>
-        <p class="sub" id="ptBottom"></p>
-      </div>
-    </section>
-
-    <section id="result" hidden>
-      <div class="tiles">
-        <div class="stat panel"><span class="label">Complete</span><b id="rPercent">0%</b><div class="progress"><span id="rBar"></span></div></div>
-        <div class="stat panel"><span class="label">You have</span><b id="rHave">0</b><small class="sub" id="rHaveSub"></small></div>
-        <div class="stat panel"><span class="label">Missing</span><b id="rMissing">0</b><small class="sub" id="rMissingSub"></small></div>
-        <div class="stat panel"><span class="label">Cost to finish</span><b id="rCost">$0.00</b><small class="sub" id="rCostSub"></small></div>
-      </div>
-      <p class="warn-line" id="rUnknown" hidden></p>
-      <div class="panel browse">
-        <div class="toolbar">
-          <div class="seg small" id="showSeg">
-            <button data-v="all" aria-pressed="true">All</button><button data-v="missing" aria-pressed="false">Missing</button><button data-v="have" aria-pressed="false">Have</button>
-          </div>
-          <div class="seg small" id="viewSeg" aria-label="Show as">
-            <button data-v="list" aria-pressed="true">List</button><button data-v="pics" aria-pressed="false">Pictures</button>
-          </div>
-          <div class="actions">
-            <button class="btn ghost" id="copyMissing" title="One line per card, like 2 Lightning Bolt. Pastes into TCGplayer Mass Entry, Card Kingdom, Moxfield and most shops"><svg><use href="#i-copy" /></svg>Copy the missing cards</button>
-            <button class="btn ghost" id="wishMissing" title="Add each missing card to the Wishlist page">Add the missing cards to my wishlist</button>
-          </div>
-        </div>
-        <div class="deck-pics" id="rPics" hidden></div>
-        <div class="table-wrap" id="rTable">
-          <table class="list deck-table">
-            <thead><tr><th>Card</th><th class="num">Need</th><th class="num">Have</th><th class="hide-sm">Where it is</th><th class="num hide-sm">Each</th><th class="num">To buy</th></tr></thead>
-            <tbody id="rRows"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-    <p class="hint center">Your cards are matched by name, so any printing counts. A card needed in both the main deck and sideboard uses your copies once.</p>
   </main>
 
   <div class="modal idea-modal" id="idea" hidden>

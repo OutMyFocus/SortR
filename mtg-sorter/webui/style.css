@@ -115,6 +115,27 @@
 :root.no-motion *, :root.no-motion *::before, :root.no-motion *::after { animation: none !important; transition: none !important; }
 :root.no-finder .finder, :root.no-stats .stats, :root.no-source .opt-source, :root.no-match .opt-match,
 :root.no-time .opt-time, :root.no-keys kbd { display: none !important; }
+/* What an account can't use stays out of its way: prefs.js marks the permissions it lacks,
+   and anything marked data-needs="machine" (or scan, edit, admin) is left out for it.
+   data-lacks is the other way round: only for accounts without that permission. */
+:root.lacks-scan [data-needs~="scan"], :root.lacks-edit [data-needs~="edit"],
+:root.lacks-machine [data-needs~="machine"], :root.lacks-admin [data-needs~="admin"],
+:root:not(.lacks-scan) [data-lacks~="scan"], :root:not(.lacks-machine) [data-lacks~="machine"] { display: none !important; }
+/* A longer explanation, folded under one line until it's wanted. */
+details.how { margin: 8px 0 0; }
+details.how > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: .9rem; width: fit-content; list-style: none; }
+details.how > summary::-webkit-details-marker { display: none; }
+details.how > summary::after { content: " ▾"; }
+details.how[open] > summary::after { content: " ▴"; }
+details.how > .sub, details.how > p { margin: 8px 0 0; }
+/* A whole panel that stays shut until its title is pressed (a rarely used tool). */
+details.fold > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; cursor: pointer; list-style: none; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h3 { margin: 0; }
+details.fold > summary::after { content: "▾"; margin-left: auto; color: var(--muted); }
+details.fold[open] > summary::after { content: "▴"; }
+details.fold[open] > summary { margin-bottom: 10px; }
+:root.signed-in label.who { display: none; }   /* the Scanner's "Scanning as": the account already says who */
 
 * { box-sizing: border-box; }
 html { font-size: 15px; }
@@ -871,7 +892,7 @@ main:not(.home) > .welcome { margin-bottom: var(--gap); }
 @media (max-width: 700px) {
   .has-shell body { padding-left: 0; }
   .side { display: none; }
-  .tab-bar { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 39; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  .tab-bar { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 39; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
     padding: 6px; background: color-mix(in oklab, var(--panel-solid) 88%, transparent); border: 1px solid var(--line-strong); border-radius: 22px;
     backdrop-filter: blur(20px) saturate(170%); -webkit-backdrop-filter: blur(20px) saturate(170%); box-shadow: 0 14px 40px -12px rgba(0, 0, 0, .45); }
   .tab-bar a, .tab-bar button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 4px; border: 0; background: none;

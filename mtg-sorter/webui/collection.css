@@ -320,7 +320,9 @@ label.paid input { width: 6.5em; border: 1px solid var(--line); background: var(
   .toolbar.second { margin: 10px 0 12px; }
   .toolbar.second .actions { width: 100%; }
   .toolbar.second .actions .btn { flex: 1 1 auto; }
-  .toolbar.second #exportBtn, .toolbar.second #refreshBtn { flex: 1 1 40%; }
+  /* Add, Refresh prices and Export share one row (words only), so the cards start a row higher */
+  .toolbar.second #addBtn, .toolbar.second #refreshBtn, .toolbar.second #exportBtn { padding: 8px 10px; }
+  .toolbar.second #addBtn svg, .toolbar.second #refreshBtn svg, .toolbar.second #exportBtn svg { display: none; }
   .binder { padding: 10px; }
   .binder-page { gap: 7px; padding: 10px 10px 22px; }
   .binder-wrap { gap: 0; }
@@ -381,4 +383,23 @@ html.viewing .member-bar { border-color: var(--accent, currentColor); }
   .ic-fate { grid-column: 2; justify-self: start; }
   .ic-kind li { grid-template-columns: 5.2em minmax(0, 1fr); }
   .ic-why { grid-column: 1 / -1; }
+}
+
+/* Nothing saved yet: the first steps, in place of zeros and empty charts. */
+.coll-empty { padding: calc(var(--pad) * 1.4) var(--pad); text-align: center; display: grid; gap: 10px; justify-items: center; }
+.coll-empty[hidden] { display: none; }
+.coll-empty h2 { margin: 0; font-size: 1.3rem; letter-spacing: -.01em; }
+.coll-empty .sub { margin: 0; max-width: 56ch; }
+.coll-empty .acts { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 6px; }
+.coll-empty .theirs, :root.viewing .coll-empty .mine { display: none; }
+:root.viewing .coll-empty .theirs { display: block; }
+.coll.no-cards > .tiles, .coll.no-cards > .charts, .coll.no-cards > .charts-fold, .coll.no-cards > .top-cards, .coll.no-cards > .browse, .coll.no-cards > .hint { display: none; }
+/* The charts fold away on a phone, so the cards come first. */
+.charts-fold { display: none; }
+@media (max-width: 700px) {
+  .charts-fold { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 12px var(--pad); }
+  .charts-fold .chev { transition: transform var(--speed) var(--ease); }
+  .charts-fold[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .coll:not(.charts-open) > .charts, .coll:not(.charts-open) > .top-cards { display: none; }
+  .coll-empty .acts .btn { flex: 1 1 100%; }
 }

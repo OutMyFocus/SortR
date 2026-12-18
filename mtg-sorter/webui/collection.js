@@ -48,6 +48,10 @@
 
   function setData(js) {
     data = js;
+    // Nothing saved yet: the first steps stand in for the numbers, charts and the empty list.
+    const none = !(js.cards || []).length;
+    document.querySelector("main.coll").classList.toggle("no-cards", none);
+    $("collEmpty").hidden = !none;
     // [code, name] pairs from the server, in their order (best condition first)
     data.condOrder = js.conditions || []; data.conditions = Object.fromEntries(data.condOrder);
     data.langOrder = js.languages || []; data.languages = Object.fromEntries(data.langOrder);
@@ -925,6 +929,22 @@
     // Home links here with one filter set (/collection?color=U, ?bin=3); applied once the lists are filled.
     var linked = { fColor: ps.get("color"), fBin: ps.get("bin"), fRarity: ps.get("rarity"), fSet: ps.get("set"), fFoil: ps.get("foil"),
       fTag: ps.get("tag"), fPlace: ps.get("place"), fCond: ps.get("cond"), fLang: ps.get("lang"), fProxy: ps.get("proxy") }; }
+  // On a phone the charts and the top cards fold away, so the cards come first (remembered).
+  const FOLD_KEY = "mtg-coll-charts";
+  function showCharts(open) {
+    document.querySelector("main.coll").classList.toggle("charts-open", open);
+    $("chartsFold").setAttribute("aria-expanded", open);
+    if (open && data) { renderLine(); renderBars(); }   // drawn to the width they have now
+  }
+  $("chartsFold").onclick = () => {
+    const open = $("chartsFold").getAttribute("aria-expanded") !== "true";
+    try { localStorage.setItem(FOLD_KEY, open ? "open" : "closed"); } catch (e) {}
+    showCharts(open);
+  };
+  try { showCharts(localStorage.getItem(FOLD_KEY) === "open"); } catch (e) {}
+  $("emptyAdd").onclick = () => openAdd();
+  $("emptyImport").onclick = () => $("sources").scrollIntoView({ behavior: "smooth", block: "start" });
+
   // The search palette's "Export the collection" and "Add a card" land here as #export / #add.
   load().then(() => {
     let changed = false;
@@ -933,6 +953,7 @@
     else renderChips();
     if (location.hash === "#export" && data) openExport();
     else if (location.hash === "#add" && !readOnly()) openAdd();
+    else if (location.hash === "#import") $("sources").scrollIntoView({ block: "start" });   // Home's "Bring a list from another app"
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
     syncUrl();   // drops any filter that didn't match (a set no longer in the collection)
   });

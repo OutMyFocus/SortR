@@ -48,10 +48,12 @@
         <button type="button" data-mode="piles" aria-pressed="false">My scanning piles</button>
       </div>
       <h3 id="binsTitle">What goes in each bin</h3>
-      <p class="sub"><span id="trayNote"></span><span data-w="Build a rule for anything: lands, tokens, a color, a price, the cards in your decks, extra copies, a format, words in the rules text. Rules are checked from the top and a card goes into the {w} of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all {w}. The counts show how your collection would be split, so you can try things before saving.">Build a rule for anything: lands, tokens, a color, a price, the cards in your decks,
-        extra copies, a format, words in the rules text. Rules are checked from the top and a card goes into the bin
-        of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all bin. The counts show
-        how your collection would be split, so you can try things before saving.</span></p>
+      <p class="sub"><span id="trayNote"></span><span data-w="Build a rule for anything: lands, tokens, a color, a price, the cards in your decks. A card goes into the {w} of the first rule it fits.">Build a rule for anything: lands, tokens, a color, a price, the cards in your decks. A card goes into the bin of the first rule it fits.</span></p>
+      <details class="how">
+        <summary>How the rules work</summary>
+        <p class="sub" data-lacks="machine">Your piles sort the cards you scan by hand, with a phone or a computer's camera. The sorting machine keeps its own bins.</p>
+        <p class="sub" data-w="Rules are checked from the top, and a card goes into the {w} of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all {w}. A rule can also look at extra copies, a format, or words in the rules text. The counts show how your collection would be split, so you can try things before saving.">Rules are checked from the top, and a card goes into the bin of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all bin. A rule can also look at extra copies, a format, or words in the rules text. The counts show how your collection would be split, so you can try things before saving.</p>
+      </details>
       <div class="sub preset-head">Start from a ready-made setup</div>
       <div class="presets" id="presets"></div>
     </section>

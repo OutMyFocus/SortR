@@ -69,7 +69,20 @@
       <div class="stat panel"><span class="label">Sets</span><b id="tSets">0</b><small class="sub" id="tSetsSub"></small></div>
     </section>
 
-    <!-- charts -->
+    <!-- nothing saved yet: what to do first, instead of empty charts -->
+    <section class="panel coll-empty" id="collEmpty" hidden>
+      <h2>No cards here yet</h2>
+      <p class="sub mine">Scan them with a camera, type one in by name, or bring a list from another app. They show up here with their prices.</p>
+      <p class="sub theirs">This member hasn't added any cards yet.</p>
+      <div class="acts mine">
+        <a class="btn primary" href="/scan" data-needs="scan">Scan cards</a>
+        <button class="btn" id="emptyAdd" data-needs="edit">Add a card by name</button>
+        <button class="btn" id="emptyImport" data-needs="edit">Bring a list from another app</button>
+      </div>
+    </section>
+
+    <!-- charts (on a phone they fold away, so the cards come first) -->
+    <button class="btn ghost charts-fold" id="chartsFold" aria-expanded="false">Charts and top cards<span class="chev" aria-hidden="true">▾</span></button>
     <section class="charts">
       <div class="panel chart-panel">
         <div class="panel-head"><h3>Value over time</h3><span class="sub" id="histNote"></span></div>
@@ -163,7 +176,7 @@
       </div>
       <div class="more"><button class="btn ghost" id="moreBtn" hidden>Show more</button></div>
     </section>
-    <section class="panel vault sources-panel" style="padding: var(--pad)">
+    <section class="panel vault sources-panel" id="sources" style="padding: var(--pad)">
       <div class="panel-head"><h3>Sources and imports</h3><span class="sub">Where your cards came from. Removing a source deletes its cards.</span></div>
       <div class="toolbar">
         <input type="file" id="mbFile" accept=".csv,.txt,text/csv,text/plain" aria-label="A file exported from another app">
@@ -184,7 +197,7 @@
       </div>
       <div id="sourceList"></div>
     </section>
-    <p class="hint center">Everything here is <code>data/collection.csv</code>, the file ManaBox and Moxfield also read. Shortcuts: <kbd>/</kbd> search, <kbd>G</kbd>/<kbd>L</kbd>/<kbd>B</kbd> pictures, list or binder, <kbd>S</kbd> select, <kbd>N</kbd> add a card, <kbd>E</kbd> export, <kbd>←</kbd>/<kbd>→</kbd> turn the page or go to the next card.</p>
+    <p class="hint center"><span data-needs="admin">Everything here is <code>data/collection.csv</code>, the file ManaBox and Moxfield also read. </span>Shortcuts: <kbd>/</kbd> search, <kbd>G</kbd>/<kbd>L</kbd>/<kbd>B</kbd> pictures, list or binder, <kbd>S</kbd> select, <kbd>N</kbd> add a card, <kbd>E</kbd> export, <kbd>←</kbd>/<kbd>→</kbd> turn the page or go to the next card.</p>
   </main>
 
   <!-- one card -->

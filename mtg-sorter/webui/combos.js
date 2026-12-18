@@ -56,7 +56,7 @@ window.COMBOS = (() => {
         ${adds.length ? shown.map(a => `<details class="cmb-add"><summary>
             <span class="own ${a.own ? "y" : "n"}">${a.own ? "OWN" : "BUY"}</span>
             <span class="cmb-name"><b>${link(a.n)}</b><small>finishes ${a.list.length} combo${a.list.length > 1 ? "s" : ""}</small></span>
-            <span class="cmb-price">${a.own ? "" : V.money(a.price)}</span>
+            <span class="cmb-price">${a.own || !a.price ? "" : V.money(a.price)}</span>
             <button class="btn ghost small-btn" data-cadd="${esc(a.n)}" title="Add ${esc(a.n)} to the deck">Add</button></summary>
             <div class="cmb-inner">${a.list.map(c => combo(c, out.site, norm(a.n))).join("")}</div></details>`).join("")
           + (adds.length > shown.length ? `<button class="btn ghost small-btn" data-call>Show all ${adds.length}</button>` : "")

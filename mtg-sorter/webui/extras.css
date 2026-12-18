@@ -2,6 +2,8 @@
 
 /* history */
 .day-chart { position: relative; height: 170px; }
+.day-chart.empty { height: auto; }
+.day-chart .none { margin: 4px 0; color: var(--muted); }
 .day-chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .day-chart .bar { fill: var(--accent); }
 .day-chart .hit:hover + .bar, .day-chart .bar:hover { fill: color-mix(in oklab, var(--accent) 80%, white); }

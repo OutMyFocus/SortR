@@ -19,7 +19,7 @@ from pathlib import Path
 
 from flask import jsonify, request
 
-from . import accounts, assets, region
+from . import accounts, assets, demo, region
 from .decks import write_json
 
 FILE = "prefs.json"
@@ -76,10 +76,19 @@ def change(changes: dict, username: str | None = None) -> dict:
     return {"values": values, "saved": True, "updated": data["updated"]}
 
 
+def lacks() -> list[str]:
+    """The permissions this request's account doesn't have (none while accounts are off).
+    The pages leave out what it can't use: prefs.js marks the page, style.css hides anything
+    with data-needs for a permission on this list."""
+    if demo.ON:
+        return ["machine", "admin"]   # the demo shows no machine or server pages (demo.py)
+    return [p for p in accounts.PERMS if not accounts.can(p)]
+
+
 def _snippet() -> bytes:
     me = accounts.current()
     data = load()
-    boot = {"user": me or "", "values": data["values"], "saved": data["saved"]}
+    boot = {"user": me or "", "values": data["values"], "saved": data["saved"], "lacks": lacks()}
     text = json.dumps(boot, separators=(",", ":")).replace("<", "\\u003c")
     place = json.dumps(region.boot(), separators=(",", ":")).replace("<", "\\u003c")
     return (b'<script>window.SORTR_PREFS=' + text.encode() + b';</script><script>window.SORTR_PLACE=' + place.encode() + b';</script>'

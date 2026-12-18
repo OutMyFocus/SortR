@@ -212,6 +212,10 @@ Then open **http://localhost:5000** in your browser. You get:
   check them again later. **Add the missing cards to my wishlist** puts them on your wishlist.
   **Pictures** shows the deck as card pictures, with the cards you still need dimmed and
   marked. Basic lands always count as owned and are never on the shopping list.
+  Your saved decks sit at the top of the page as picture tiles, each with its colors, its
+  format and how much of it you own. The open deck shows its name and numbers, then one tab
+  at a time: **Cards** (as pictures, a list, or by type, where cards are added and removed),
+  **Checks**, **Upgrades**, **Test hand** and **Text** (the list itself, to paste or edit).
   A 60-card deck (40 or more, no commander) gets the deck builder too, with its own checks: deck
   size, sideboard of 15 at most, 4 copies at most, and which formats (Standard, Pioneer, Modern,
   Legacy, Vintage, Pauper) every card is legal in.
@@ -219,6 +223,9 @@ Then open **http://localhost:5000** in your browser. You get:
   deck checks (size, singleton, color identity, lands, ramp, draw, removal), the mana curve,
   Canadian prices, which cards you own, need to buy or proxy, suggestions that fit, a playtest
   hand, a game guide when there is one, and **Copy shopping list**.
+  **What it's made of** counts the deck's card types, and for a Commander deck its lands, ramp,
+  card draw, removal and board wipes next to the number most decks aim for. The test hand
+  shows the cards' pictures.
   Its **Upgrade path** shows how to make the deck the best version of itself, in four steps
   from the fewest swaps to the most (3, then 7, 10 and 20 more). Each swap names the card to
   cut and the card to add, why, and its Canadian price; cards you already own are free and come
@@ -226,7 +233,7 @@ Then open **http://localhost:5000** in your browser. You get:
   Pi for a week, in data/edhrec/), or with the most played Commander cards when EDHREC can't be
   reached. Set a most-per-card budget, keep Game Changers out, and press **Swap** or **Make
   these swaps** to change the deck.
-  **Build a deck from your cards** (top of the Decks page) suggests Commander decks your
+  **Build a deck from your cards** (on the Decks page, under the open deck) suggests Commander decks your
   collection can make, best first: for each commander you own, and the most played ones you
   don't, it picks your cards that fit its colors and theme (a creature type like Goblins, go wide
   with tokens, +1/+1 counters, the graveyard...), covers ramp, card draw, removal and board wipes,
@@ -394,7 +401,9 @@ and scans from their phone land in their own collection. Pick a role or tick per
 | Machine | run the sorting machine (Machine, Lights, Bins, the machine's camera, training); the machine saves into the cards of whoever is using it |
 | Admin | everything, plus Maintenance, price checks and the accounts |
 
-Member = Scan + Edit, Viewer = look only. The card database, prices, bins and the machine
+Member = Scan + Edit, Viewer = look only. Each account sees only what it can use: a member
+gets no sorter status, training tab or machine buttons, and a viewer gets no scanning pages.
+The card database, prices, bins and the machine
 are shared. Requests from the Pi or server itself always count as the owner. Locked out?
 Delete `data/users.json` and the login is gone (everyone's cards stay; turn accounts on
 again to get them back). `data/users.json.bak` next to it is a copy from the last save,

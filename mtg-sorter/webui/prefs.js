@@ -32,6 +32,16 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", signs); else signs();
 })();
 
+// What this account can't use stays out of its way. The server says which permissions it
+// lacks, and style.css leaves out anything marked for one of them: data-needs="machine"
+// on the sorter's buttons, data-needs="scan" on the scanning ones, and so on.
+(function () {
+  "use strict";
+  for (const p of (window.SORTR_PREFS || {}).lacks || []) document.documentElement.classList.add("lacks-" + p);
+  // Logged in to an account: the pages needn't ask who is scanning.
+  if ((window.SORTR_PREFS || {}).user) document.documentElement.classList.add("signed-in");
+})();
+
 (function () {
   "use strict";
   const boot = window.SORTR_PREFS;

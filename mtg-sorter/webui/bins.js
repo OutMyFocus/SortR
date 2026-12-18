@@ -100,7 +100,7 @@
   function trayIntro() {
     const t = trays(), list = t.length > 1 ? `${t.slice(0, -1).join(", ")} and ${t[t.length - 1]}` : `${t[0]}`;
     $("trayNote").textContent = piles()
-      ? "These piles are yours: they sort the cards you scan by hand, with a phone or a computer's camera. The Scanner tells you the pile for each card. The sorting machine keeps its own bins. "
+      ? "These piles are yours: the Scanner tells you which pile each card you scan goes on. "
       : `The sorter has ${t.length} bin${t.length === 1 ? "" : "s"}: ${list}. `;
     $("binsTitle").textContent = piles() ? "What goes in each of your piles" : "What goes in each bin";
     for (const el of document.querySelectorAll("[data-w]")) el.textContent = el.dataset.w.replace(/\{w\}/g, W());
@@ -441,7 +441,7 @@
   // ---------- where each bin is (the Mault sorter, seen from above) ----------
   // Nic (2026-12-14): "a visual representation of what number is the bins". The machine
   // says which model it is and which bins its built modules have (/api/machine).
-  api("/api/machine").then(js => { machineInfo = js; if (draft) render(); }).catch(() => {});
+  if (!document.documentElement.classList.contains("lacks-machine")) api("/api/machine").then(js => { machineInfo = js; if (draft) render(); }).catch(() => {});
   const SIDES = { 1: [1, "left"], 2: [1, "right"], 3: [2, "left"], 4: [2, "right"], 5: [null, "end"] };
   function renderMap() {
     const box = $("binMap"), m = machineInfo;

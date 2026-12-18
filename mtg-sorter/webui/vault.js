@@ -226,7 +226,8 @@ window.VAULT = (() => {
 
   // ---------- card helpers ----------
   const TYPES = ["Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment", "Land"];
-  function typeOf(c) { if (!c) return "Unknown"; const f = c.t.split(" // ")[0]; for (const t of TYPES) if (f.includes(t)) return t; return "Other"; }
+  // A land that is something else too (an artifact land, an enchantment land) goes with the lands, as it is played.
+  function typeOf(c) { if (!c) return "Unknown"; const f = c.t.split(" // ")[0]; if (f.includes("Land")) return "Land"; for (const t of TYPES) if (f.includes(t)) return t; return "Other"; }
   const isCommander = c => (/Legendary/.test(c.t) && /Creature/.test(c.t.split(" // ")[0])) || /can be your commander/i.test(c.o);
   function pips(ci) { return ci ? [...ci].map(c => `<span class="pip ${c}">${c}</span>`).join("") : '<span class="pip C">C</span>'; }
   function mana(m) { return esc(m || "").replace(/\{([^}]+)\}/g, (_, s) => { const cls = /^[WUBRG]$/.test(s) ? s : (/^[WUBRG]\/P$/.test(s) ? s[0] : "C"); return `<span class="pip ${cls}" title="${esc(s)}">${esc(s.length > 2 ? s.replace("/", "")[0] : s)}</span>`; }); }

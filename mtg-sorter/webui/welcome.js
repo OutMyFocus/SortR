@@ -5,7 +5,7 @@
 // /api/system/cards, which answers nobody else), and gone once the cards are there.
 (() => {
   const main = document.querySelector("main");
-  if (!main) return;
+  if (!main || document.documentElement.classList.contains("lacks-admin")) return;   // only admins can start the download
   let box = null, timer = null, began = false;   // began: the download was seen running from this page
 
   const get = async (method) => {

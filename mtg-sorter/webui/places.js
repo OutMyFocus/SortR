@@ -19,9 +19,9 @@
         <div class="wait-top"><span class="wait-bin"><svg><use href="#i-box" /></svg></span>
           <span><b>${esc(w.bin)}</b><span class="sub">${cards(n)} to put away</span></span></div>
         ${both ? `<div class="seg small" role="group" aria-label="Which cards"><button data-only="last" aria-pressed="${mode === "last"}">Last session (${w.last})</button><button data-only="all" aria-pressed="${mode === "all"}">All of them (${w.cards})</button></div>` : ""}
-        <form class="wait-go"><svg><use href="#i-arrow" /></svg><input class="field" list="placeList" placeholder="Which box did it go into?" maxlength="40" aria-label="Where ${esc(w.bin)} went"><button class="btn primary">Put away</button></form>
+        <form class="wait-go"><svg><use href="#i-arrow" /></svg><input class="field" list="placeList" placeholder="Which box?" maxlength="40" aria-label="Where ${esc(w.bin)} went"><button class="btn primary">Put away</button></form>
       </div>`;
-    }).join("") : `<p class="wait-none">${data.cards ? "Every card from the bins has a place. Sorted cards show up here after the next run." : "Nothing to put away yet. Cards show up here once you've scanned or sorted some."}</p>`;
+    }).join("") : `<p class="wait-none">${data.cards ? "Every card has a place. New ones show up here after you scan or sort some more." : "Nothing to put away yet. Cards show up here once you've scanned or sorted some."}</p>`;
     // the places
     const tiles = data.places.map(p => `<div class="place">
         <a class="open" href="/collection?place=${encodeURIComponent(p.name)}"><svg class="ico"><use href="#${ICON[p.kind] || "i-box"}" /></svg><b>${esc(p.name)}</b><span class="n">${p.cards.toLocaleString()}</span><span class="sub">card${p.cards === 1 ? "" : "s"}</span></a>
