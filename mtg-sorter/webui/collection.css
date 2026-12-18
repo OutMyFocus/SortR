@@ -354,3 +354,30 @@ html.viewing .member-bar { border-color: var(--accent, currentColor); }
 .paste-box { margin: 8px 0; }
 .paste-box summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
 .paste-box textarea { width: 100%; margin-top: 8px; font-family: ui-monospace, monospace; font-size: .86rem; resize: vertical; }
+
+/* The export box: what the price switch does for the chosen format */
+.export-note { margin: -8px 0 0; }
+.export-body .switch:has(input:disabled) { opacity: .55; cursor: default; }
+
+/* An import's preview: every row that can't come in the way it's written, by kind of trouble */
+.import-check { margin: 10px 0 14px; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; }
+.ic-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.ic-kind { border-top: 1px solid var(--line); padding-top: 8px; }
+.ic-kind summary { cursor: pointer; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; list-style: none; }
+.ic-kind summary::before { content: "▸"; color: var(--muted); }
+.ic-kind[open] summary::before { content: "▾"; }
+.ic-kind summary::-webkit-details-marker { display: none; }
+.ic-count { color: var(--muted); font-size: .9rem; font-weight: 400; margin-left: 6px; white-space: nowrap; }
+.ic-fate { font-size: .82rem; padding: 2px 9px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.ic-kind.is-out .ic-fate { background: color-mix(in srgb, #d9534f 22%, transparent); }
+.ic-kind ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow-y: auto; }
+.ic-kind li { display: grid; grid-template-columns: 5.6em minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px; font-size: .9rem; padding: 3px 0; }
+.ic-line { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ic-text { font-weight: 600; overflow-wrap: anywhere; }
+.ic-why { color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .ic-kind summary { grid-template-columns: auto minmax(0, 1fr); }
+  .ic-fate { grid-column: 2; justify-self: start; }
+  .ic-kind li { grid-template-columns: 5.2em minmax(0, 1fr); }
+  .ic-why { grid-column: 1 / -1; }
+}

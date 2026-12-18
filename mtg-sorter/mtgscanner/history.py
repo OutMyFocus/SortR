@@ -145,7 +145,7 @@ def add_history_routes(app, scanner, web_dir):
             rows = [r for r in read_rows(accounts.collection_csv()) if _in(r, start, end)]
         items = holdings(rows, scanner.matcher, scanner.vault, getattr(scanner, "live", None))
         try:
-            text, name, mime = export(items, str(js.get("format", "manabox")))
+            text, name, mime = export(items, str(js.get("format", "manabox")), js.get("prices") is True)
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         name = name.replace("collection-", f"session-{start:%Y-%m-%d-%H%M}-")

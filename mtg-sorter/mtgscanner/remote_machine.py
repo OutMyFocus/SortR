@@ -246,6 +246,13 @@ class RemoteMachine:
         except RuntimeError:
             return None
 
+    def sort_run_add(self, run_id, body: dict) -> dict:
+        """Have the Pi add a kept run's unsaved cards to its collection (run_add.py); they
+        come here with the cards it saves (pi_sync.py)."""
+        if not re.fullmatch(r"\d{8}-\d{6}", str(run_id)):
+            raise ValueError("No such run is kept")
+        return self._call(f"/api/machine/sort/runs/{run_id}/add", body, timeout=(2, 60))
+
     def sort_run_picture(self, run_id, name) -> bytes | None:
         if not re.fullmatch(r"\d{8}-\d{6}", str(run_id)) or not re.fullmatch(r"\d{1,4}(-raw)?\.jpg", str(name)):
             return None

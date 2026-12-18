@@ -29,7 +29,7 @@ from . import accounts, config, montreal, region
 from .collection import COLLECTION_LOCK, COLUMNS, add_card, extra_columns, read_text, replace_csv
 from .database import Card
 from . import sort_rules
-from .sorting import bin_for, card_price
+from .sorting import bin_for, card_price, card_price_dated
 
 HISTORY_FILE_NAME = "price_history.json"
 CARD_PRICES_FILE_NAME = "card_prices.json"
@@ -210,17 +210,18 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
         if card is None:
             card = Card(card_id, last.get("Name", ""), last.get("Set code", ""), last.get("Set name", ""),
                         last.get("Collector number", ""), last.get("Rarity", ""), None, None, None)
-        price, source = card_price(card, foil, vault, live, place)
+        price, source, price_date = card_price_dated(card, foil, vault, live, place)
         scanned_price = round(g["paid_sum"] / g["paid_n"], 2) if g["paid_n"] else None
+        times = [r.get("Scanned at", "") for r in g["rows"] if r.get("Scanned at")]
         if price is None and scanned_price is not None:
             price, source = scanned_price, "Price when it was scanned"
+            price_date = max(times)[:10] if times else ""
         copy = None
         if counting:   # which copy the first in this group is, counting the groups before it
             k = sort_rules.name_key(card.name)
             copy = seen.get(k, 0) + 1
             seen[k] = seen.get(k, 0) + g["qty"]
         bin_no, bin_label = bin_for(card, foil, price, rules, copy, live)
-        times = [r.get("Scanned at", "") for r in g["rows"] if r.get("Scanned at")]
         set_code = card.set_code.upper()
         paid = round(g["bought_sum"] / g["bought_n"], 2) if g["bought_n"] else None
         conds = sorted(g["cond"].items(), key=lambda kv: (-kv[1], list(CONDITIONS).index(kv[0])))
@@ -241,6 +242,10 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
             "qty": g["qty"],
             "price": price,
             "price_source": source,
+            # The day that price is from (2026-12-14, "" when nobody noted it) and its money: they
+            # go into the exports, so a price in a spreadsheet says how old it is
+            "price_date": price_date if price is not None else "",
+            "currency": place["currency"],
             "mtl": montreal.first(vault, card.name, foil, set_code, card.collector_number or ""),  # a Montreal store, this printing
             "value": 0.0 if proxy else None if price is None else round(price * g["qty"], 2),
             "scanned_price": scanned_price,
@@ -680,11 +685,30 @@ def set_printing(path: Path, key: str, card: Card, price: tuple[float | None, st
 
 # --- Exports ------------------------------------------------------------------------------
 
-def _csv(header: list[str], lines: list[list]) -> str:
+# Today's price of each card, the money it's in and the day it's from. In a site's file they
+# go at the END, after the site's own columns, and only when asked for (the export box's
+# "Add today's prices" switch): the sites read their columns by name, so three more at the
+# end don't get in the way, but none of them promises that. So a site's file is exactly
+# what the site describes unless you ask for more. The spreadsheet always has them.
+PRICE_COLUMNS = ["Price", "Price currency", "Price date"]
+
+
+def _price_cells(i) -> list[str]:
+    if i.get("price") is None:
+        return ["", "", ""]
+    return [f"{i['price']:.2f}", i.get("currency") or "", i.get("price_date") or ""]
+
+
+def _csv(header: list[str], lines: list[list], priced: list[dict] | None = None) -> str:
+    """`priced`: the cards the lines are for, when each line gets PRICE_COLUMNS after it."""
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
-    w.writerow(header)
-    w.writerows(lines)
+    if priced is None:
+        w.writerow(header)
+        w.writerows(lines)
+    else:
+        w.writerow(header + PRICE_COLUMNS)
+        w.writerows(line + _price_cells(i) for line, i in zip(lines, priced))
     return out.getvalue()
 
 
@@ -708,39 +732,40 @@ DECKBOX_CONDITIONS = {"NM": "Near Mint", "LP": "Good (Lightly Played)", "MP": "P
 ARCHIDEKT_CONDITIONS = {"NM": "NM", "LP": "LP", "MP": "MP", "HP": "HP", "DMG": "D"}
 
 
-def export_manabox(items):
+def export_manabox(items, prices=False):
     return _csv(["Name", "Set code", "Set name", "Collector number", "Foil", "Rarity", "Quantity", "Scryfall ID",
                  "Condition", "Language", "Purchase price", "Purchase price currency"],
                 [[i["name"], i["set"], i["set_name"], i["number"], "foil" if i["foil"] else "normal",
                   i["rarity"], i["qty"], i["id"] if i["known"] or len(i["id"]) == 36 else "",
                   MANABOX_CONDITIONS[_cond(i)], _lang(i).lower(),
-                  "" if i.get("paid") is None else f"{i['paid']:.2f}", "" if i.get("paid") is None else "CAD"]
-                 for i in items])
+                  "" if i.get("paid") is None else f"{i['paid']:.2f}",
+                  "" if i.get("paid") is None else i.get("currency") or "CAD"]
+                 for i in items], items if prices else None)
 
 
-def export_moxfield(items):
+def export_moxfield(items, prices=False):
     return _csv(["Count", "Tradelist Count", "Name", "Edition", "Condition", "Language", "Foil", "Tags",
                  "Last Modified", "Collector Number", "Alter", "Proxy", "Purchase Price"],
                 [[i["qty"], 0, i["name"], i["set"].lower(), CONDITIONS[_cond(i)], LANGUAGES[_lang(i)],
                   "foil" if i["foil"] else "", ", ".join(i.get("tags") or []), "", i["number"], "False",
                   "True" if i.get("proxy") else "False",
-                  _bought(i)] for i in items])
+                  _bought(i)] for i in items], items if prices else None)
 
 
-def export_archidekt(items):
+def export_archidekt(items, prices=False):
     return _csv(["Quantity", "Name", "Finish", "Condition", "Language", "Edition Name", "Edition Code",
                  "Collector Number", "Scryfall ID", "Purchase Price", "Tags"],
                 [[i["qty"], i["name"], "Foil" if i["foil"] else "Normal", ARCHIDEKT_CONDITIONS[_cond(i)], _lang(i),
                   i["set_name"], i["set"].lower(), i["number"], i["id"] if len(i["id"]) == 36 else "",
-                  _bought(i), ", ".join(i.get("tags") or [])] for i in items])
+                  _bought(i), ", ".join(i.get("tags") or [])] for i in items], items if prices else None)
 
 
-def export_deckbox(items):
+def export_deckbox(items, prices=False):
     return _csv(["Count", "Tradelist Count", "Name", "Edition", "Card Number", "Condition", "Language", "Foil",
                  "Signed", "Artist Proof", "Altered Art", "Misprint", "Promo", "Textless", "My Price"],
                 [[i["qty"], 0, i["name"], i["set_name"], i["number"], DECKBOX_CONDITIONS[_cond(i)],
                   LANGUAGES[_lang(i)], "foil" if i["foil"] else "", "", "", "", "", "", "",
-                  "" if i["price"] is None else f"${i['price']:.2f}"] for i in items])
+                  "" if i["price"] is None else f"${i['price']:.2f}"] for i in items], items if prices else None)
 
 
 def export_tcgplayer(items):
@@ -760,16 +785,18 @@ def export_names(items):
 
 
 def export_prices(items):
-    """A spreadsheet of everything with today's prices (opens in Excel or Google Sheets)."""
+    """A spreadsheet of everything with today's prices (opens in Excel or Google Sheets).
+    New columns go at the end, so the letters of the ones before them never move."""
     money = lambda v: "" if v is None else f"{v:.2f}"   # noqa: E731
     cur = region.current()["currency"]   # the account's own money (CAD in Canada)
     return _csv(["Name", "Set", "Set name", "Number", "Rarity", "Foil", "Quantity", f"Price {cur}", f"Value {cur}",
                  "Price when scanned", "Paid each", "Gain on what you paid", "Condition", "Language", "Tags",
-                 "Price source", "Bin now", "First scanned", "Proxy"],
+                 "Price source", "Bin now", "First scanned", "Proxy", "Price currency", "Price date"],
                 [[i["name"], i["set"], i["set_name"], i["number"], i["rarity"], "yes" if i["foil"] else "",
                   i["qty"], money(i["price"]), money(i["value"]), money(i["scanned_price"]),
                   money(i.get("paid")), money(i.get("gain")), _cond(i), _lang(i), ", ".join(i.get("tags") or []),
-                  i["price_source"], i["bin_label"], i["first"], "yes" if i.get("proxy") else ""] for i in items])
+                  i["price_source"], i["bin_label"], i["first"], "yes" if i.get("proxy") else "",
+                  *_price_cells(i)[1:]] for i in items])
 
 
 # id: (what the menu says, what it's for, file extension, function)
@@ -785,16 +812,23 @@ EXPORTS = {
     "names": ("Names only", "One line per card name with how many you have", "txt", export_names),
     "prices": ("Spreadsheet with prices", "Opens in Excel or Google Sheets", "csv", export_prices),
 }
+# The sites' files that can carry PRICE_COLUMNS. (The three lists to paste can't: a price
+# on the line would stop the paste working. The spreadsheet has its prices already.)
+PRICED = ("moxfield", "archidekt", "deckbox", "manabox")
+BOM = "\ufeff"     # tells Excel the file is UTF-8, or it shows Lim-Dûl's Vault as Lim-DÃ»l's Vault
 
 
-def export(items: list[dict], fmt: str) -> tuple[str, str, str]:
-    """Returns (text, file name, mime type)."""
+def export(items: list[dict], fmt: str, prices: bool = False) -> tuple[str, str, str]:
+    """Returns (text, file name, mime type). `prices`: add PRICE_COLUMNS to a site's file."""
     if fmt not in EXPORTS:
         raise ValueError(f"Unknown export format: {fmt}")
     _, _, ext, fn = EXPORTS[fmt]
     items = sorted(items, key=lambda i: (i["name"].lower(), i["set"], i["number"], i["foil"]))
     mime = "text/csv" if ext == "csv" else "text/plain"
-    return fn(items), f"collection-{fmt}-{date.today().isoformat()}.{ext}", mime
+    text = fn(items, prices=True) if prices and fmt in PRICED else fn(items)
+    if fmt == "prices":
+        text = BOM + text     # (only the file made for spreadsheets: a site may not expect the mark)
+    return text, f"collection-{fmt}-{date.today().isoformat()}.{ext}", mime
 
 
 # --- Finding a card by id ----------------------------------------------------------------
@@ -842,7 +876,7 @@ def add_collection_routes(app, scanner, web_dir):
             "refresh": dict(refresh),
             "prices": region.prices_line(f"Commander Vault prices, {scanner.vault.date}" if scanner.vault else
                                          f"Scryfall {'live ' if live else ''}prices, US$1 = CA${config.USD_TO_CAD:.4f}"),
-            "exports": [{"id": k, "label": v[0], "hint": v[1]} for k, v in EXPORTS.items()],
+            "exports": [{"id": k, "label": v[0], "hint": v[1], "prices": k in PRICED} for k, v in EXPORTS.items()],
             "bins": [{"bin": int(n), "label": label} for n, label in sort_rules.names().items()],
             # As [code, name] lists: jsonify would put a dict's keys in A-Z order
             "conditions": list(CONDITIONS.items()),
@@ -1073,15 +1107,17 @@ def add_collection_routes(app, scanner, web_dir):
     @app.route("/api/collection/export", methods=["GET", "POST"])
     def collection_export():
         """Download the collection in another site's format. POST {format, keys} exports
-        only those cards (what the page's filters show)."""
+        only those cards (what the page's filters show); "prices": true adds today's price,
+        its money and its day to a site's file (PRICE_COLUMNS)."""
         js = body() if request.method == "POST" else {}
         fmt = str(js.get("format") or request.args.get("format", "moxfield"))
+        prices = js.get("prices") is True or request.args.get("prices") in ("1", "true", "yes")
         items = current()
         if isinstance(js.get("keys"), list):
             keep = set(map(str, js["keys"]))
             items = [i for i in items if i["key"] in keep]
         try:
-            text, name, mime = export(items, fmt)
+            text, name, mime = export(items, fmt, prices)
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         return Response(text, mimetype=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})

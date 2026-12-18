@@ -415,6 +415,29 @@ class Matcher:
             return self.conn.execute("SELECT upper(set_code), max(set_name), count(*) FROM cards "
                                      "GROUP BY upper(set_code)").fetchall()
 
+    def names(self) -> list[str]:
+        """Every card name in the database, once each."""
+        with self._lock:
+            return [r[0] for r in self.conn.execute("SELECT DISTINCT name FROM cards")]
+
+    def only(self, sets) -> "Matcher":
+        """This matcher knowing the cards of these sets and no others (set codes, any case):
+        see SetView. With no sets, the matcher itself. Views are kept and made again by
+        themselves when cards were added or learned since."""
+        key = frozenset(code for code in (str(s).strip().lower() for s in (sets or ())) if code)
+        if not key:
+            return self
+        with _VIEWS_LOCK:       # scanners on other threads ask too
+            views = self.__dict__.setdefault("_views", {})
+            view = views.get(key)
+            if view is None or view._source is not self._table:
+                view = SetView(self, key)
+                views.pop(key, None)
+                while len(views) >= VIEWS_KEPT:
+                    views.pop(next(iter(views)))
+                views[key] = view
+            return view
+
     def set_numbers(self) -> dict[str, set[str]]:
         """{SET: every collector number the database has for it}, in one query."""
         out: dict[str, set[str]] = {}
@@ -456,3 +479,81 @@ class Matcher:
     def _card_row(self, card_id: str):
         return (self.conn.execute(f"SELECT {_COLUMNS} FROM cards WHERE id = ?", (card_id,)).fetchone()
                 or self.conn.execute(f"SELECT {_COLUMNS} FROM extra_cards WHERE id = ?", (card_id,)).fetchone())
+
+
+VIEWS_KEPT = 4      # set views kept per database (each scanner can have a pile of its own)
+_VIEWS_LOCK = threading.Lock()
+
+
+class SetView(Matcher):
+    """The card database as a pile sees it: only the cards of the sets the pile holds.
+
+    Most cards have been printed many times, often with the same art, and across every set
+    there are more than 100,000 printings to tell apart. A pile that is known to hold one
+    set (a box of boosters, a precon, bulk sorted by set) needs none of that: compared with
+    a few hundred cards a glaring or dim picture still has one clear answer, the printing
+    is that set's, and a look takes a fraction of the time. Store machines ask for the
+    sets of a pile for the same reason.
+
+    It shares the database's connection and stock pictures, and reads like a Matcher:
+    rank, lookalikes and the distances only know its sets' cards (and what was taught for
+    them); looking a card up by its id or name still finds any card."""
+
+    def __init__(self, base: Matcher, sets: frozenset):
+        self.base, self.set_codes = base, frozenset(sets)
+        self.conn, self._lock = base.conn, base._lock
+        self._source = None
+        self.reload()
+
+    @property
+    def pictures(self):
+        return self.base.pictures
+
+    def only(self, sets) -> Matcher:
+        return self.base.only(sets)
+
+    def reload(self):
+        """Take the pile's cards out of the database's table as it is now."""
+        base = self.base
+        table = ids, hashes, names = base._table
+        cards, stock = min(base.card_count, len(ids)), min(base._stock, len(ids))
+        codes = sorted(self.set_codes)
+        marks = ",".join("?" * len(codes))
+        with self._lock:
+            mine = {r[0] for r in self.conn.execute(
+                f"SELECT id FROM cards WHERE lower(set_code) IN ({marks}) "
+                f"UNION SELECT id FROM extra_cards WHERE lower(set_code) IN ({marks})", codes * 2)}
+        keep = np.fromiter((i in mine for i in ids), dtype=bool, count=len(ids))
+        kept = [ids[int(i)] for i in np.flatnonzero(keep)]
+        n_cards, n_stock = int(keep[:cards].sum()), int(keep[:stock].sum())
+        self.card_count, self.back_count, self.learned_count = n_cards, n_stock - n_cards, len(kept) - n_stock
+        self._stock = n_stock
+        self._name_numbers = base._name_numbers
+        whole, art, has_art = (h[keep] for h in hashes)
+        self.old_count = int((~has_art[:n_cards]).sum())
+        self._rows = {card_id: i for i, card_id in reversed(list(enumerate(kept[:n_cards])))}
+        self._backs = {card_id: n_cards + k for k, card_id in enumerate(kept[n_cards:n_stock])}
+        self._table = kept, (whole, art, has_art), names[keep]
+        self._source = table
+
+    def add_learned(self, scan: str, card_id: str, fp: bytes):
+        self.base.add_learned(scan, card_id, fp)     # the next only() makes the view again
+
+    def face_distances(self, card_id: str, fp: bytes) -> tuple[int | None, int | None]:
+        """A card of another set (one named by hand, say) is still measured."""
+        front, back = super().face_distances(card_id, fp)
+        if front is None and back is None:
+            return self.base.face_distances(card_id, fp)
+        return front, back
+
+    def names(self) -> list[str]:
+        codes = sorted(self.set_codes)
+        with self._lock:
+            return [r[0] for r in self.conn.execute(
+                f"SELECT DISTINCT name FROM cards WHERE lower(set_code) IN ({','.join('?' * len(codes))})", codes)]
+
+    def printings(self, name: str) -> list[Card]:
+        """The pile's printings of this name; every printing when the pile has none of it."""
+        every = self.base.printings(name)
+        mine = [c for c in every if c.set_code.lower() in self.set_codes]
+        return mine or every

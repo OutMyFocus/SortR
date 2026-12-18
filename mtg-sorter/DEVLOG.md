@@ -403,6 +403,17 @@ def number_match(shown, wanted) -> int:
   - A new install shows a first-time guide with the one button that has to be pressed.
   - Ready for Scryfall's picture change on 1 January 2027, and the Commander bracket
     estimate follows the rules of 14 December 2026.
+- Three improvements picked from what users of other card apps ask for in their forums and
+  reviews:
+  - **Sets in this pile**: tell the scanner which sets a pile holds and every card is read
+    as one of those sets' printings. A card of another set is still read and marked, and
+    a sort run can send those to a bin of their own.
+  - A run that sorted without saving keeps what it read, so its cards can be added to the
+    collection afterwards, all at once or one tick at a time.
+  - Exports carry each card's price, the money it's in and the day the price is from, and
+    every export format has a test that reads the file back. An import lists every row it
+    can't take as written before anything is added, and gives the rows it leaves out back
+    as a file to fix.
 
 **Challenges and how I solved them**
 
@@ -445,8 +456,8 @@ assert "the reason nobody could find" in terminal.getvalue()
 
 **Next week**
 
-- A set filter for a pile or a run, keeping every sort run so it can be added to the
-  collection later, and a preview that shows each bad row before an import.
+- Sort a real booster box with **Sets in this pile** on and compare the printings it picks
+  with a run without it, and bring my old ManaBox file through the new import preview.
 
 ---
 

@@ -274,6 +274,7 @@
       $("cardWanted").hidden = !why; $("cardWanted").textContent = why;
       $("cardWanted").title = c.needed?.length ? `Still missing from: ${c.needed.join(", ")}` : "";
       $("cardView").classList.toggle("looked-for", !!why);
+      $("cardOther").hidden = !sel.other_set;      // a card of another set than the pile's (Sets in this pile)
       m.textContent = c.match == null ? "You picked this" : c.match === "good" ? "Good match" : "Fair match: check the set";
     } else { shownId = null; window.Montreal?.show($("cardMontreal"), null); $("cardView").classList.remove("looked-for"); }
 
@@ -289,7 +290,7 @@
         : x.card ? `<span class="pill bin-${x.card.bin}">${x.card.bin}</span><button class="mini" data-save="${x.track}" title="Save this card"><svg><use href="#i-check"/></svg></button>` : "";
       return `<div class="tcard s-${x.status}${x.saved ? " saved" : ""}${x.track === selected ? " sel" : ""}${lookingFor(x.card) ? " wanted" : ""}" data-track="${x.track}"${lookingFor(x.card) ? ` title="${esc(lookingFor(x.card))}"` : ""}>
         <span class="num">${x.number}</span><span class="thumb">${thumb}</span>
-        <span class="info"><b>${name}</b><small>${sub}</small></span>${end}</div>`;
+        <span class="info"><b>${name}${x.other_set ? '<span class="other-tag small" title="Not one of the sets chosen for this pile">other set</span>' : ""}</b><small>${sub}</small></span>${end}</div>`;
     }).join(""));
 
     const save = $("saveBtn");
@@ -301,6 +302,7 @@
       : guess ? "Save this guess <kbd>Space</kbd>"
       : ready > 1 ? `Save all ${ready} cards <kbd>Space</kbd>` : "Save card <kbd>Space</kbd>";
     $("learnSwitch").checked = s.learn;
+    showSets(s);
     showSorter(s);
     $("foilBtn").setAttribute("aria-pressed", s.foil);
     $("proxyBtn").setAttribute("aria-pressed", !!s.proxy);
@@ -1053,11 +1055,17 @@
     el.textContent = mode === "off" ? "Saving: OFF. Cards are sorted, not added to your collection."
       : mode === "proxy" ? "Saving: ON, as proxies (Proxy is on)."
       : "Saving: ON. Cards are added to your collection.";
+    // ...and so are the sets picked for the pile: a forgotten pick is no surprise either
+    const mine = running && Array.isArray(sortRun.sets);
+    const sets = mine ? sortRun.sets : (state?.sets || []), others = mine ? sortRun.sets_bin : state?.sets_bin;
+    $("sortSets").textContent = sets.length
+      ? `Sets: only ${setsShort(sets)}. A card of another set goes to ${others ? `bin ${others}` : "the unread bin"}.` : "";
   }
   window.showSaving = showSaving;
   function showSortRun(d) {
     sortRun = d;
     showSaving();
+    showSortAsk(d);
     const btn = $("sortBtn"), running = !!d?.running;
     btn.classList.toggle("running", running);
     // While the machine sorts, the cards it reads show in the line under the button; the
@@ -1074,9 +1082,10 @@
     }
     const last = cards[cards.length - 1];
     const tally = (d.tally || []).map(t => `bin ${t.bin}: ${t.cards}`).join(", ");
-    const now = running ? (last?.name ? `Last: <b>${esc(last.name)}</b> ${cash(last.price)} → bin ${esc(last.bin)}${last.wanted ? " (wanted)" : ""}.` : "Working…")
+    const now = running ? (last?.name ? `Last: <b>${esc(last.name)}</b> ${cash(last.price)} → bin ${esc(last.bin)}${last.wanted ? " (wanted)" : ""}${last.other_set ? " (other set)" : ""}.` : "Working…")
       : `Done: ${esc(d.done || "")}.`;
-    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${d.warning ? ` · <b>${esc(d.warning)}</b>` : ""}`;
+    const others = cards.filter(k => k.other_set).length;
+    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${others ? ` · ${others} from other sets` : ""}${d.warning ? ` · <b>${esc(d.warning)}</b>` : ""}`;
     const w = running && d.waiting;
     $("sortWait").hidden = !w;
     if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;
@@ -1110,6 +1119,96 @@
   };
   // The run's answers carry their own "error" text (409 when one is already going, 503
   // when the machine can't), which is worth showing: so no throwing on those statuses.
+  // After a run that sorted without saving: its cards can still be added to the collection
+  // (run_add.py). Asked here when the run ends; the Machine page's past runs keep the button.
+  const unsavedOf = run => (!run || run.error || run.save !== false || run.saved_before) ? []
+    : (run.cards || []).filter(k => k.status === "saved" && k.resort && !k.added);
+  function showSortAsk(d) {
+    const loose = (!d || d.running || !d.id || d.left) ? [] : unsavedOf(d);
+    $("sortAsk").hidden = !loose.length;
+    if (!loose.length) return;
+    const one = loose.length === 1;
+    $("sortAsk").dataset.run = d.id;
+    $("sortAskText").textContent = `Sort only: ${loose.length} card${one ? " was" : "s were"} read and not saved. Add ${one ? "it" : "them"} to your collection?`;
+    $("sortAskAll").textContent = one ? "Add it" : `Add all ${loose.length}`;
+  }
+  async function addRun(id, cards) {
+    let out;
+    try { out = await sortApi(`/api/machine/sort/runs/${id}/add`, cards ? { cards } : {}); }
+    catch (e) { out = { error: "Couldn't reach the sorter. Nothing was added" }; }
+    if (out.error) { toast(out.error); return null; }
+    const lost = (out.missing || []).length;
+    toast(`${out.added} card${out.added === 1 ? "" : "s"} added to your collection${out.added && out.value ? ` (${cash(out.value)})` : ""}${lost ? `. ${lost} not in the card database any more` : ""}`);
+    pollSortRun();
+    return out;
+  }
+  const once = (button, work) => async () => {     // one press at a time
+    if (button.disabled) return;
+    button.disabled = true;
+    try { await work(); } finally { button.disabled = false; }
+  };
+  $("sortAskAll").onclick = once($("sortAskAll"), () => addRun($("sortAsk").dataset.run));
+  $("sortAskReview").onclick = () => openRun($("sortAsk").dataset.run);
+  $("sortAskLeave").onclick = once($("sortAskLeave"), async () => {
+    let out;
+    try { out = await sortApi(`/api/machine/sort/runs/${$("sortAsk").dataset.run}/add`, { leave: true }); }
+    catch (e) { out = { error: "Couldn't reach the sorter" }; }
+    if (out.error) return toast(out.error);
+    toast("Left out. The run keeps its Add button under Past runs on the Machine page");
+    pollSortRun();
+  });
+
+  // The review list: a run's unsaved cards, each with a tick
+  let runShown = null, runTicks = new Set();
+  function closeRun() { $("runPick").hidden = true; runShown = null; }
+  function renderRun() {
+    const cards = runShown.cards;
+    $("runTools").hidden = cards.length < 2;
+    $("runList").innerHTML = cards.map(k => `<button class="set-row" data-n="${esc(k.n)}" aria-pressed="${runTicks.has(k.n)}">
+        <i></i><code>${esc(String(k.set || "").toUpperCase())} ${esc(k.number ?? "")}</code><span>${esc(k.name || "?")}${k.foil ? '<em class="foil-tag">foil</em>' : ""}</span><small>${k.price == null ? "" : cash(k.price)}${k.bin == null ? "" : ` · bin ${esc(k.bin)}`}</small></button>`).join("");
+    const ticked = cards.filter(k => runTicks.has(k.n));
+    $("runSum").textContent = cards.length ? `${ticked.length} of ${cards.length} ticked · ${cash(ticked.reduce((t, k) => t + (k.price || 0), 0))}` : "";
+    $("runAdd").hidden = !cards.length;
+    $("runAdd").disabled = !ticked.length;
+    $("runAdd").textContent = ticked.length === 1 ? "Add 1 card" : `Add ${ticked.length} cards`;
+    $("runCancel").textContent = cards.length ? "Not now" : "Close";
+  }
+  async function openRun(id) {
+    if (!/^\d{8}-\d{6}$/.test(String(id || ""))) return;
+    let run;
+    try { run = await sortApi(`/api/machine/sort/runs/${id}`); } catch (e) { run = null; }
+    if (!run || run.error) return toast(run?.error || "Couldn't load that run");
+    const cards = unsavedOf(run);
+    runShown = { id, cards };
+    runTicks = new Set(cards.map(k => k.n));
+    const when = run.started_at ? new Date(run.started_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : id;
+    const before = (run.cards || []).filter(k => k.added).length, one = cards.length === 1;
+    $("runWhy").textContent = cards.length
+      ? `The run of ${when} read ${cards.length} card${one ? "" : "s"} and didn't save ${one ? "it" : "them"} (sort only). Untick what shouldn't go in, then add the rest.${before ? ` ${before} of its cards were added before.` : ""}`
+      : before ? `Every card the run of ${when} read is in your collection: ${before} added afterwards.`
+      : `The run of ${when} has no cards to add: it saved them as it sorted, or read none.`;
+    $("runPick").hidden = false;
+    renderRun();
+  }
+  $("runClose").onclick = $("runCancel").onclick = closeRun;
+  $("runPick").onclick = e => { if (e.target === $("runPick")) closeRun(); };
+  $("runAll").onclick = () => { runTicks = new Set(runShown.cards.map(k => k.n)); renderRun(); };
+  $("runNone").onclick = () => { runTicks = new Set(); renderRun(); };
+  $("runList").onclick = e => {
+    const b = e.target.closest(".set-row"); if (!b) return;
+    const n = Number(b.dataset.n);
+    if (runTicks.has(n)) runTicks.delete(n); else runTicks.add(n);
+    renderRun();
+  };
+  $("runAdd").onclick = once($("runAdd"), async () => {
+    const id = runShown.id, all = runTicks.size === runShown.cards.length;
+    const out = await addRun(id, all ? null : runShown.cards.filter(k => runTicks.has(k.n)).map(k => k.n));
+    if (out) closeRun();
+  });
+  // The Machine page's past runs link here: /scan?run=<the run>
+  const askedRun = new URLSearchParams(location.search).get("run");
+  if (askedRun) { history.replaceState(null, "", location.pathname); setTimeout(() => openRun(askedRun), 0); }
+
   const sortApi = async (path, body) => (await fetch(path, body === undefined ? { headers: scannerHeaders() }
     : { method: "POST", headers: { "Content-Type": "application/json", ...scannerHeaders() }, body: JSON.stringify(body) })).json();
   async function pollSortRun() {
@@ -1131,8 +1230,8 @@
     try {
       if (sortRun?.running) showSortRun(await sortApi("/api/machine/sort/stop", {}));
       else {
-        // the Proxy and Foil switches of this page count for the run's cards
-        const d = await sortApi("/api/machine/sort", { proxy: !!state.proxy, foil: !!state.foil });
+        // the Proxy and Foil switches of this page count for the run's cards, and so do the sets of its pile
+        const d = await sortApi("/api/machine/sort", { proxy: !!state.proxy, foil: !!state.foil, sets: state.sets || [], sets_bin: state.sets_bin ?? null });
         if (d.error) toast(d.error); else { showSortRun(d); toast("Sorting. Keep your hands out of the machine."); }
       }
     } catch (e) { toast("Couldn't reach the sorter."); }
@@ -1162,10 +1261,12 @@
 
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && !$("pick").hidden) return closePicker();
+    if (e.key === "Escape" && !$("setsPick").hidden) return closeSets();
+    if (e.key === "Escape" && !$("runPick").hidden) return closeRun();
     if (e.key === "Escape" && drawerOpen()) return setDrawer(false);
     if (e.key === "Escape" && editing) return setEditing(false);
     if (e.key === "Escape" && cropping) return setCropping(false);
-    if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey || drawerOpen() || !$("pick").hidden || window.MTGMenu?.isOpen()) return;
+    if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey || drawerOpen() || !$("pick").hidden || !$("setsPick").hidden || !$("runPick").hidden || window.MTGMenu?.isOpen()) return;
     if (e.key === "c" || e.key === "C") return setDrawer(true);
     if (e.key === "m" || e.key === "M") return window.MTGMenu?.toggle();
     if ($("tab-live").hidden) return;
@@ -1239,6 +1340,93 @@
       renderTraining(await api("/api/label?" + trainQuery(), { crop: target.crop, id: b.dataset.id }));
       toast(`Labeled as ${b.dataset.name}`);
     }
+  };
+
+  // ---------- the sets of a pile ----------
+  // A pile that holds only some sets (a box of boosters, a precon, bulk sorted by set) is
+  // read as those sets' printings: quicker, and the printing is right (pile.py). The sets
+  // are ticked here, kept by the scanner, and sent along when a sort run starts.
+  let allSets = null, setsDraft = [];
+  const SETS_SHOWN = 60;
+  function setsShort(sets) { return sets.length > 4 ? `${sets.slice(0, 4).join(", ")} +${sets.length - 4} more` : sets.join(", "); }
+  const setName = code => allSets?.find(x => x.set === code)?.name || "";
+  function showSets(s) {
+    const sets = s.sets || [], on = sets.length > 0;
+    $("setsBtn").setAttribute("aria-pressed", on);
+    $("setsTitle").textContent = on ? `Only ${setsShort(sets)}` : "Sets in this pile";
+    $("setsInfo").textContent = on ? "Other sets' cards are still read, and marked" : "Any set. Tap to pick a pile's sets";
+  }
+  function closeSets() { $("setsPick").hidden = true; }
+  let sorterBins = null;
+  function showSetsBins(picked) {
+    const bins = sorterBins || Object.keys(BIN_NAMES).map(Number).filter(b => b > 0).sort((a, b) => a - b);
+    if (picked && !bins.includes(Number(picked))) bins.push(Number(picked));     // the one picked stays in the list
+    $("setsBin").innerHTML = '<option value="">the unread bin</option>'
+      + bins.map(b => `<option value="${b}">bin ${b}${BIN_NAMES[b] ? ` · ${esc(BIN_NAMES[b])}` : ""}</option>`).join("");
+    $("setsBin").value = picked || "";
+  }
+  function renderSets() {
+    setHTML($("setsChosen"), setsDraft.map(code => `<button class="set-chip" data-set="${esc(code)}" title="Take it out of the pile">${esc(code)}${setName(code) ? ` · ${esc(setName(code))}` : ""}<svg><use href="#i-close"/></svg></button>`).join(""));
+    if (!allSets) return;
+    const q = $("setsInput").value.trim().toLowerCase();
+    // With nothing typed: the sets of the cards scanned lately first (a pile is often more of the same)
+    const lately = [...new Set((state?.session || []).map(r => r.set))];
+    const rows = q
+      ? [...allSets.filter(x => x.set.toLowerCase() === q),
+         ...allSets.filter(x => x.set.toLowerCase() !== q && (x.set.toLowerCase().startsWith(q) || x.name.toLowerCase().includes(q)))]
+      : [...allSets.filter(x => lately.includes(x.set)), ...allSets.filter(x => !lately.includes(x.set))];
+    const more = rows.length - SETS_SHOWN;
+    $("setsList").innerHTML = rows.length ? rows.slice(0, SETS_SHOWN).map(x => `<button class="set-row" data-set="${esc(x.set)}" aria-pressed="${setsDraft.includes(x.set)}">
+        <i></i><code>${esc(x.set)}</code><span>${esc(x.name)}</span><small>${Number(x.cards).toLocaleString()} cards</small></button>`).join("")
+        + (more > 0 ? `<p class="pick-hint">and ${more.toLocaleString()} more: type a set's name or code</p>` : "")
+      : `<p class="pick-hint">${allSets.length ? "No set by that name or code in the card database" : "The card database has no sets yet"}</p>`;
+  }
+  async function openSets() {
+    setsDraft = [...(state?.sets || [])];
+    $("setsInput").value = "";
+    $("setsBinRow").hidden = !state?.sorter;
+    showSetsBins(state?.sets_bin ? String(state.sets_bin) : "");
+    if (state?.sorter && !sorterBins) {     // the bins this sorter really has (one module: 1, 2 and the end bin)
+      fetch("/api/machine").then(r => r.json()).then(m => {
+        if (!m.model || !Array.isArray(m.bins) || !m.bins.length) return;
+        sorterBins = m.bins.map(Number).filter(b => b > 0).sort((a, b) => a - b);
+        if (!$("setsPick").hidden) showSetsBins($("setsBin").value);
+      }).catch(() => {});
+    }
+    $("setsPick").hidden = false;
+    renderSets();
+    if (!allSets) {
+      $("setsList").innerHTML = '<p class="pick-hint">Loading the sets…</p>';
+      try { allSets = (await api("/api/pile/sets")).sets || []; }
+      catch (e) { $("setsList").innerHTML = '<p class="pick-hint">Couldn\'t load the sets. Close this and try again</p>'; return; }
+      renderSets();
+    }
+    if (!isPhone) $("setsInput").focus();
+  }
+  async function saveSets(sets) {
+    const bin = $("setsBin").value ? Number($("setsBin").value) : null;
+    closeSets();
+    render(await api("/api/settings", { sets, sets_bin: bin }));
+    toast(sets.length ? `This pile is read as ${setsShort(sets)} only` : "Any set: every card is looked up among all sets");
+  }
+  $("setsBtn").onclick = openSets;
+  $("setsClose").onclick = closeSets;
+  $("setsPick").onclick = e => { if (e.target === $("setsPick")) closeSets(); };
+  $("setsInput").oninput = renderSets;
+  $("setsInput").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("setsList").querySelector(".set-row")?.click(); } };
+  $("setsDone").onclick = () => saveSets(setsDraft);
+  $("setsClear").onclick = () => saveSets([]);
+  $("setsChosen").onclick = e => {
+    const b = e.target.closest(".set-chip"); if (!b) return;
+    setsDraft = setsDraft.filter(code => code !== b.dataset.set); renderSets();
+  };
+  $("setsList").onclick = e => {
+    const b = e.target.closest(".set-row"); if (!b) return;
+    const code = b.dataset.set;
+    setsDraft = setsDraft.includes(code) ? setsDraft.filter(x => x !== code) : [...setsDraft, code];
+    if ($("setsInput").value) { $("setsInput").value = ""; }    // ticked: back to the whole list for the next one
+    renderSets();
+    if (!isPhone) $("setsInput").focus();
   };
 
   // ---------- train tab ----------

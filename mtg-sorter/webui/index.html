@@ -439,6 +439,7 @@
               </button>
               <label class="sort-only" title="For cards that are in your collection already: they're read and dropped into their bins, and not saved a second time. Stays on until you untick it"><input type="checkbox" id="sortOnly"> Already in my collection (sort only)</label>
               <div class="sort-saving" id="sortSaving" role="status"></div>
+              <div class="sort-saving" id="sortSets" data-mode="sets" role="status"></div>
               <small id="sortInfo">Feeds every card, reads it, saves it and drops it into the bin your <a href="/bins">Bins</a> rules give it.</small>
               <div class="sort-wait" id="sortWait" hidden>
                 <small id="sortWaitText"></small>
@@ -454,6 +455,13 @@
                   <img alt="What the sorter's camera saw of this card">
                   <small>What the camera saw. A box is what it took for a card: red not read, orange a guess, green read, yellow tried. The thin blue line is what changed when the card came.</small>
                 </a>
+              </div>
+              <!-- After a run that sorted without saving: its cards can still be added (run_add.py) -->
+              <div class="sort-wait sort-ask" id="sortAsk" hidden>
+                <small id="sortAskText"></small>
+                <button class="btn" id="sortAskReview">Review first</button>
+                <button class="btn" id="sortAskAll">Add them all</button>
+                <button class="btn ghost" id="sortAskLeave">Leave them out</button>
               </div>
             </div>
             <div class="table-head">
@@ -483,6 +491,7 @@
                   <a class="bin" id="cardBin" href="/bins" title="Change what goes where"></a>
                   <span class="match opt-match" id="cardMatch"></span>
                   <span class="wanted-tag" id="cardWanted" hidden>On your wishlist</span>
+                  <span class="other-tag" id="cardOther" title="You chose the sets this pile holds, and this card is from another set. It is read and saved like any card. Change the sets under Sets in this pile" hidden>Not in this pile's sets</span>
                 </div>
                 <div class="fix-links">
                   <button class="link-btn" id="wrongBtn">
@@ -511,6 +520,14 @@
                   <svg><use href="#i-proxy" /></svg>Proxies <kbd>X</kbd>
                 </button>
               </div>
+              <button class="collect pile-btn" id="setsBtn" aria-pressed="false"
+                title="For a pile that holds only some sets (a box of boosters, a precon, bulk sorted by set): its cards are read as those sets' printings, which is quicker and gets the printing right. A card of another set is still read, and marked">
+                <svg><use href="#i-stack" /></svg>
+                <span class="collect-text"
+                  ><b id="setsTitle">Sets in this pile</b
+                  ><small id="setsInfo">Any set. Tap to pick a pile's sets</small></span
+                >
+              </button>
               <div id="scanForWrap" hidden>
                 <label class="scan-for" id="scanForRow" hidden>
                   <span>Cards go into</span>
@@ -837,6 +854,58 @@
       </div>
     </div>
 
+    <!-- THE SETS OF A PILE -->
+    <div class="modal" id="setsPick" hidden>
+      <div class="modal-box sets-box" role="dialog" aria-modal="true" aria-label="Sets in this pile">
+        <div class="modal-head">
+          <svg><use href="#i-search" /></svg>
+          <input id="setsInput" type="search" placeholder="Set name or code" aria-label="Which sets are in this pile? Type a set's name or code" autocomplete="off" spellcheck="false" />
+          <button class="icon-btn" id="setsClose" aria-label="Close">
+            <svg><use href="#i-close" /></svg>
+          </button>
+        </div>
+        <div class="sets-body">
+          <p class="sets-why">Tick the sets this pile holds. Its cards are then read as those sets' printings: quicker, and the printing is right. A card of another set is still read, and marked.</p>
+          <div class="sets-chosen" id="setsChosen"></div>
+          <div class="sets-list" id="setsList"></div>
+        </div>
+        <div class="sets-foot">
+          <label class="sets-bin" id="setsBinRow" hidden>While sorting, other sets' cards go to
+            <select id="setsBin" aria-label="The bin for cards of other sets"></select>
+          </label>
+          <span class="grow"></span>
+          <button class="btn ghost" id="setsClear">Any set</button>
+          <button class="btn primary" id="setsDone">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- A RUN'S CARDS, TO ADD TO THE COLLECTION -->
+    <div class="modal" id="runPick" hidden>
+      <div class="modal-box sets-box" role="dialog" aria-modal="true" aria-labelledby="runTitle">
+        <div class="modal-head">
+          <svg><use href="#i-stack" /></svg>
+          <b class="run-title" id="runTitle">Add this run to my collection</b>
+          <button class="icon-btn" id="runClose" aria-label="Close">
+            <svg><use href="#i-close" /></svg>
+          </button>
+        </div>
+        <div class="sets-body">
+          <p class="sets-why" id="runWhy"></p>
+          <div class="run-tools" id="runTools">
+            <button class="btn ghost" id="runAll">Tick all</button>
+            <button class="btn ghost" id="runNone">Untick all</button>
+          </div>
+          <div class="sets-list" id="runList"></div>
+        </div>
+        <div class="sets-foot">
+          <span class="run-sum" id="runSum"></span>
+          <button class="btn ghost" id="runCancel">Not now</button>
+          <button class="btn primary" id="runAdd">Add</button>
+        </div>
+      </div>
+    </div>
+
     <div class="toast" id="toast" hidden>
       <svg><use href="#i-check" /></svg><span id="toastText"></span>
     </div>
@@ -847,7 +916,7 @@
     <script src="/static/montreal.js"></script>
     <script src="/static/scan_for.js"></script>
     <script src="/static/wake.js?v=2"></script>
-    <script src="/static/app.js?v=wake2"></script>
+    <script src="/static/app.js?v=sets1"></script>
     <script src="/static/welcome.js"></script>
   </body>
 </html>

@@ -96,7 +96,12 @@ Then open **http://localhost:5000** in your browser. You get:
   row to see that card big. **Save all** (Space) saves every recognized card, or save them one
   at a time with the check button. **Foil** (F) and **Auto-save** (A) are toggles: with
   auto-save on, each card is saved as soon as it's recognized. **Proxies** (X) saves every card
-  as a proxy while it's on (handy for a proxy deck). Spread the cards out so they
+  as a proxy while it's on (handy for a proxy deck). **Sets in this pile** is for a pile that
+  holds only some sets (a box of boosters, a precon, bulk sorted by set): tick them and every
+  card is read as one of those sets' printings, which is quicker and gets the printing right.
+  A card of another set is still read, and marked **Not in this pile's sets**; in a sort run
+  those cards go to the unread bin, or to a bin you choose. The pick stays until you press
+  **Any set**. Spread the cards out so they
   don't overlap. Cards in a pile or cut off at the edge of the picture can't be read.
 - **This session**: every card you've saved, with totals per bin, **Undo last**, and
   **Download CSV** for ManaBox or Moxfield.
@@ -159,9 +164,19 @@ Then open **http://localhost:5000** in your browser. You get:
   and Home's **Price changes** shows this week's biggest movers. **Refresh prices** gets today's
   Scryfall price for everything. **Export** downloads (or copies) the collection for Moxfield,
   Archidekt, Deckbox, ManaBox, TCGplayer mass entry, a text list, or a
-  spreadsheet with prices, either all of it or just the cards your filters show.
-  **Sources and imports** (at the bottom) lists where your cards came from. Import a ManaBox
-  CSV as its own source, and remove a bad import with all its cards in one step. **For trade**
+  spreadsheet with prices, either all of it or just the cards your filters show. The
+  spreadsheet has each card's price, the money it's in and the day that price is from (blank
+  for a price that came with the card database, which keeps no day). **Add today's prices**
+  puts the same three columns at the end of a Moxfield, Archidekt, Deckbox or ManaBox file;
+  it is off unless you turn it on, so a site's file stays exactly what that site describes.
+  **Sources and imports** (at the bottom) lists where your cards came from. Import another
+  app's file as its own source, and remove a bad import with all its cards in one step.
+  Before anything is added, the import lists every row it can't take as written: the line
+  it's on, what it says, why, and what happens to it (left out, imported under the card's
+  real name, another printing used). Rows that aren't cards are left out unless you say
+  otherwise, and **Download the rows left out, to fix** gives them back as a file you can
+  correct and import. Each row is looked up in the card database first, so an import works
+  with no internet and doesn't stop half way when Scryfall does. **For trade**
   on a card puts it in your trade binder.
 - **Sets**: how complete each set in the card database is, with a ring and the set's symbol per set. Open a set to
   see every card in collector-number order, the missing ones greyed out, what they'd cost today,
@@ -340,6 +355,11 @@ python scan.py --image card1.jpg card2.jpg --save
   that hold more than one pile go round again. Eight color piles take three runs on four
   bins. Unread cards drop into a bin of their own. From the second run on (or with "already
   in my collection" ticked, also on the Machine page) cards are sorted but not saved twice.
+- **Add a run later**: a run that sorted without saving keeps what it read. When it ends,
+  the page asks whether to add its cards (**Review first**, **Add all** or **Leave them
+  out**), and **Past runs** on the Machine page keeps an **Add to my collection** link for
+  it. The review list shows every card with a tick, so one that isn't yours stays out. A
+  card is never added twice from the same run.
 - **Check scans** (`/review`): cards the scanner saved without being sure (a printing with
   look-alikes it couldn't tell apart, or a match that was only "likely"). Each is shown next
   to the other cards it could be: tap the right one and that copy is fixed and priced again.
@@ -353,7 +373,8 @@ python scan.py --image card1.jpg card2.jpg --save
   their own decks use. One button fills in the trade; nothing is sent until you press Send.
 - **Import from other apps** (Collection, Sources and imports): pick the file ManaBox,
   Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or Helvault exported
-  and SortR works out which one it is, or paste a list like `4 Lightning Bolt`.
+  and SortR works out which one it is, or paste a list like `4 Lightning Bolt`. Every row
+  that can't come in as written is shown first, with its line and the reason.
 
 ## Accounts: everyone has their own cards
 

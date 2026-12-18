@@ -344,8 +344,8 @@ body.modal-open { overflow: hidden; }
   .ideas-tools { gap: 10px 14px; }
   .ideas-search { flex-basis: 100%; }
   .ideas-tools .switch { font-size: .84rem; gap: 8px; }
-  .ideas-tools .switch span { width: 32px; height: 19px; }
-  .ideas-tools .switch span::after { width: 13px; height: 13px; }
+  .ideas-tools .switch input + span { width: 32px; height: 19px; }
+  .ideas-tools .switch input + span::after { width: 13px; height: 13px; }
   .idea-jobs { grid-template-columns: 1fr 1fr; gap: 8px 14px; }
   .idea-job { grid-template-columns: minmax(0, 1fr) 34px; gap: 4px 8px; font-size: .8rem; }
   .idea-job .idea-meter { grid-column: 1 / -1; grid-row: 2; }

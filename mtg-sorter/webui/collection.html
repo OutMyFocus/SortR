@@ -173,7 +173,15 @@
       <details class="paste-box"><summary>Or paste a list of cards</summary>
         <textarea class="field" id="mbPaste" rows="5" spellcheck="false" placeholder="4 Lightning Bolt&#10;1 Sol Ring (C21) 263&#10;2 Counterspell [MH2] *F*" aria-label="A list of cards, one per line"></textarea>
       </details>
-      <p class="sub" id="mbPreview">Pick the file another app exported: ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or Helvault. SortR works out which one it is. Each import becomes its own source here. Everything from Commander Vault comes in from Settings.</p>
+      <p class="sub" id="mbPreview">Pick the file another app exported: ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or Helvault. SortR works out which one it is, and shows every row it can't read before anything is added. Each import becomes its own source here. Everything from Commander Vault comes in from Settings.</p>
+      <div class="import-check" id="mbCheck" hidden>
+        <div class="ic-head">
+          <b id="mbCheckTitle"></b>
+          <button class="btn ghost" id="mbMend" hidden><svg><use href="#i-download" /></svg><span id="mbMendText">Download them to fix</span></button>
+        </div>
+        <label class="switch" id="mbSkipRow" hidden><input type="checkbox" id="mbSkip" checked><span></span><span id="mbSkipText"></span></label>
+        <div id="mbProblems"></div>
+      </div>
       <div id="sourceList"></div>
     </section>
     <p class="hint center">Everything here is <code>data/collection.csv</code>, the file ManaBox and Moxfield also read. Shortcuts: <kbd>/</kbd> search, <kbd>G</kbd>/<kbd>L</kbd>/<kbd>B</kbd> pictures, list or binder, <kbd>S</kbd> select, <kbd>N</kbd> add a card, <kbd>E</kbd> export, <kbd>←</kbd>/<kbd>→</kbd> turn the page or go to the next card.</p>
@@ -288,6 +296,8 @@
       <div class="export-body">
         <div class="formats" id="formats"></div>
         <label class="switch"><input type="checkbox" id="exOnly"><span></span><span id="exOnlyText">Only the cards showing</span></label>
+        <label class="switch"><input type="checkbox" id="exPrices"><span></span><span id="exPricesText">Add today's prices</span></label>
+        <p class="sub export-note" id="exPricesNote"></p>
         <div class="export-acts">
           <button class="btn ghost" id="exCopy"><svg><use href="#i-copy" /></svg>Copy as text</button>
           <button class="btn primary" id="exGo"><svg><use href="#i-download" /></svg>Download</button>

@@ -776,5 +776,5 @@ def test_exports_mark_proxies(client):
     client.post("/api/collection/add", json={"id": "id1", "proxy": True})
     mox = client.get("/api/collection/export?format=moxfield").get_data(as_text=True).splitlines()
     assert mox[1].split(",")[11] == "True"                          # Moxfield's Proxy column
-    sheet = client.get("/api/collection/export?format=prices").get_data(as_text=True).splitlines()
-    assert sheet[0].endswith(",Proxy") and sheet[1].endswith(",yes")
+    sheet = client.get("/api/collection/export?format=prices").get_data(as_text=True).lstrip("\ufeff").splitlines()
+    assert list(csv.DictReader(sheet))[0]["Proxy"] == "yes"        # the spreadsheet's Proxy column

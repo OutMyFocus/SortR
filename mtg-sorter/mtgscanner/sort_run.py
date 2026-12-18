@@ -51,7 +51,7 @@ import numpy as np
 
 from flask import Response, jsonify, request
 
-from . import accounts, config, health, machine_account, passes, push, run_log, sort_rules
+from . import accounts, config, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sort_rules
 from .collection import set_bin
 from .sorting import card_price
 from .machine import SENSORS_OFF, PusherOff, claim, release
@@ -74,6 +74,7 @@ def left_on_module(flaps: bool) -> str:
 LANDED_FROM = 0.45          # a landed card's middle is below this share of the picture's height
 MAX_CARDS = 1000
 KEEP_PICTURES = 12          # what the camera saw is kept for this many unread cards of a run
+RECORD_WAIT = 5.0           # seconds a request waits for a run that just ended to finish writing its record
 
 
 class DoubleFeed(RuntimeError):
@@ -97,17 +98,22 @@ class SortRun:
         self.owned, self.seen = {}, {}   # {name key: copies} before the run, and saved in it
         self.pictures = {}          # {card number: JPEG} what the camera saw of the cards it couldn't read
         self.record = None          # this run's record on disk (run_log.py)
+        # Set once a run's record is whole on disk. The pages see "done" a moment before that
+        # (the last cards are still being written): whoever adds the run's cards waits for it.
+        self.recorded = threading.Event()
+        self.recorded.set()
         self.state = {"running": False, "cards": [], "done": None, "speed": None, "max_cards": 0,
                       "waiting": None}
 
     # --- control ----------------------------------------------------------------
 
-    def start(self, speed=None, max_cards=None, rules=None, save=True, switches=None) -> dict:
+    def start(self, speed=None, max_cards=None, rules=None, save=True, switches=None, saved_before=False) -> dict:
         """`rules`: Bins page rules sent with the start (from the server); else the saved ones.
         `switches`: the Scan page's Proxy and Foil switches where the run was started
         ({"proxy": bool, "foil": bool}); this scanner follows them for the run.
         `save` False: the cards are in the collection already (they're being sorted again,
-        or it's a later pass of sorting in passes), so they're read and dropped, not saved."""
+        or it's a later pass of sorting in passes), so they're read and dropped, not saved.
+        `saved_before`: it is such a later pass, so the run never offers to add its cards."""
         if isinstance(rules, dict):
             rules = sort_rules.clean(rules)
         else:
@@ -144,6 +150,12 @@ class SortRun:
                 if isinstance((switches or {}).get(key), bool) and hasattr(self.scanner, key):
                     self._switches_before[key] = getattr(self.scanner, key)
                     setattr(self.scanner, key, switches[key])
+            # ...and so do the sets chosen for the pile there (pile.py), with the bin for
+            # other sets' cards
+            sets = pile.clean_sets((switches or {}).get("sets")) if "sets" in (switches or {}) else None
+            if sets is not None and hasattr(self.scanner, "sets"):
+                self._switches_before.update(sets=self.scanner.sets, sets_bin=getattr(self.scanner, "sets_bin", None))
+                self.scanner.sets, self.scanner.sets_bin = sets, pile.clean_bin(switches.get("sets_bin"))
             # the scanner's own Auto-save mustn't save them either while this run reads them
             self.scanner.hold_saves = not self.save
             self.scanner.sorting = True     # told to the server's scanner with each picture
@@ -152,14 +164,20 @@ class SortRun:
             self._model_seen = None          # which machine: asked afresh for each run
             self.state = {"running": True, "cards": [], "done": None, "speed": speed,
                           "max_cards": max_cards, "started_at": time.time(), "waiting": None,
-                          "save": self.save, "proxy": bool(getattr(self.scanner, "proxy", False))}
+                          "save": self.save, "proxy": bool(getattr(self.scanner, "proxy", False)),
+                          "sets": [str(code).upper() for code in getattr(self.scanner, "sets", None) or ()],
+                          "sets_bin": getattr(self.scanner, "sets_bin", None)}
+            if saved_before:
+                self.state["saved_before"] = True
             self.record = self._new_record(self.state["started_at"])
             self.state["id"] = getattr(self.record, "id", None)
             self.thread = threading.Thread(target=self._run, args=(speed, max_cards), daemon=True)
             health.event("run", f"Sort run started (speed {speed}" + (f", {max_cards} cards" if max_cards else "") + ")")
+            self.recorded.clear()
             try:
                 self.thread.start()
             except Exception:
+                self.recorded.set()
                 self.state["running"] = False
                 self.scanner.hold_saves = False
                 self.scanner.sorting = False
@@ -413,12 +431,15 @@ class SortRun:
             if hasattr(self.scanner, "note_bare_bed"):
                 self.scanner.note_bare_bed(False)
             release(self.machine, "sort run")    # free before the page sees "done"
-            with self.lock:
-                self.state["running"] = False
-                self.state["waiting"] = None
-                self.state["done"] = reason
-            self._record(final=True)
-            health.run_ended(reason)
+            try:
+                health.run_ended(reason)         # (noted before too: whoever reads "done" finds it said)
+            finally:
+                with self.lock:
+                    self.state["running"] = False
+                    self.state["waiting"] = None
+                    self.state["done"] = reason
+                self._record(final=True)
+                self.recorded.set()
 
     # --- the Mault sorter's card (2026-11-30) -------------------------------------
 
@@ -1038,6 +1059,20 @@ class SortRun:
         card["seconds_reading"] = round(card.get("seconds_reading", 0) + time.monotonic() - started, 1)
         return track
 
+    def _other_set(self, shown) -> bool:
+        ask = getattr(self.scanner, "other_set", None)
+        try:
+            return bool(callable(ask) and ask(shown))
+        except Exception:
+            return False
+
+    def _others_tray(self, fallback: int) -> int:
+        """The tray for cards of sets the pile isn't said to hold: the bin picked for them
+        on the Scan page when this machine has it, else the unread bin."""
+        picked = getattr(self.scanner, "sets_bin", None)
+        bins = self._bins() or sort_rules.trays()
+        return int(picked) if isinstance(picked, int) and picked in bins else int(fallback)
+
     def _details(self, card: dict, track):
         """Before a read card is saved: is it foil, and which printing does its small print
         name (Scanner.card_details)? Nic, 2026-12-15: foils were saved and priced as regular
@@ -1095,15 +1130,24 @@ class SortRun:
                 bin_no, label = sort_rules.pick(shown, foil, 0.0 if proxy else saved.get("price"),
                                                 {**rules, "wanted": {}} if proxy else rules, self.taken, copy,
                                                 getattr(self.scanner, "live", None))
+                if foil:
+                    card["foil"] = True
                 if wanted:
                     self.taken[wanted] = self.taken.get(wanted, 0) + 1
                     card["wanted"] = True
                 real = self.real_bin(bin_no, self._bins())
                 if real != bin_no and not wanted:       # bin 0 → the tray for unread cards
                     real = self.unread_tray({**rules, "fallback": real})
-                card.update({"status": "saved", "name": shown.name, "set": shown.set_code,
+                if not wanted and self._other_set(shown):
+                    # Not one of the sets this pile was said to hold (pile.py): read and
+                    # saved like any card, and dropped where those go, out of the pile's bins.
+                    card["other_set"] = True
+                    real, bin_no = self._others_tray(fallback), None
+                # (its id and finish too: a run that doesn't save can be added later, run_add.py)
+                card.update({"status": "saved", "name": shown.name, "set": shown.set_code, "id": shown.id,
                              "number": shown.collector_number, "price": saved.get("price"),
-                             "bin": real, "bin_label": label if real == bin_no else rules["names"][str(real)]})
+                             "bin": real,
+                             "bin_label": label if real == bin_no else rules["names"].get(str(real), f"Bin {real}")})
                 # The saved row says which bin the card really dropped into (the Places page
                 # asks "which box did bin 2 go into"): the scan was saved with the bin of the
                 # saved rules, and this run's rules, a wanted list or bin 0 can mean another.
@@ -1177,11 +1221,16 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
             except ValueError as e:
                 return jsonify(error=str(e)), 400
             rules = sort_rules.resolve(step_rules or sort_rules.machine_rules(), accounts.collection_csv(who))
-            body = {k: v for k, v in body.items() if k != "pass"} | {"save": save}
+            later = passes.later_step(body)
+            body = {k: v for k, v in body.items() if k != "pass"} | {"save": save} | ({"saved_before": True} if later else {})
             # the Proxy and Foil switches of the Scan page here, unless the page sent its own
             for key in ("proxy", "foil"):
                 if not isinstance(body.get(key), bool):
                     body[key] = bool(getattr(scanner, key, False))
+            # ...and the sets chosen for the pile there, with the bin for other sets' cards
+            if pile.clean_sets(body.get("sets")) is None or "sets" not in body:
+                body["sets"] = list(getattr(scanner, "sets", None) or ())
+                body["sets_bin"] = getattr(scanner, "sets_bin", None)
 
             def start_on_the_pi():
                 out = machine.sort_start({**body, "rules": rules, "account": machine_account.header_value()})
@@ -1199,8 +1248,11 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
             return jsonify(error=str(e)), 400
 
         def start_here():
-            out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules") or step_rules, save,
-                            {k: body[k] for k in ("proxy", "foil") if isinstance(body.get(k), bool)})
+            switches = {k: body[k] for k in ("proxy", "foil") if isinstance(body.get(k), bool)}
+            if pile.clean_sets(body.get("sets")) is not None and "sets" in body:
+                switches |= {"sets": body["sets"], "sets_bin": body.get("sets_bin")}
+            out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules") or step_rules, save, switches,
+                            body.get("saved_before") is True or passes.later_step(body))
             if "account" not in body:   # (a run the server started is followed from there)
                 push.watch_run(run.status)
             return out
@@ -1246,10 +1298,14 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
     @app.get("/api/machine/sort/runs")
     def sort_runs():
         """The sort runs kept on the sorter (run_log.py), newest first."""
+        if run is not None and not run.state.get("running"):
+            run.recorded.wait(RECORD_WAIT)       # a run that just ended is listed whole
         return answer(lambda: {"runs": machine.sort_runs() if run is None else run_log.runs()})
 
     @app.get("/api/machine/sort/runs/<run_id>")
     def sort_run_record(run_id):
+        if run is not None and run.state.get("id") == run_id and not run.state.get("running"):
+            run.recorded.wait(RECORD_WAIT)       # just ended: its last cards are still being written
         found = machine.sort_run_record(run_id) if run is None else run_log.read(run_id)
         return jsonify(found) if found else (jsonify(error="No such run is kept"), 404)
 
@@ -1259,6 +1315,56 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
         if not jpeg:
             return jsonify(error="No such picture is kept"), 404
         return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.post("/api/machine/sort/runs/<run_id>/add")
+    def sort_run_add(run_id):
+        """Add the cards of a kept run that sorted without saving to the collection
+        (run_add.py): all of them, or {"cards": [their numbers]}. {"leave": true}: leave
+        them out, so the pages stop asking (they can still be added later)."""
+        body = request.get_json(silent=True) or {}
+        if run is None:
+            def on_the_pi():
+                out = machine.sort_run_add(run_id, body | {"account": machine_account.header_value()})
+                pi_sync.poke()      # the cards it added come over now, not at the next turn
+                return out
+            return answer(on_the_pi)
+        if "account" in body:   # asked through the server: whose account its cards are for
+            machine_account.heard(body.get("account"))
+        only = body.get("cards")
+        if only is not None and not (isinstance(only, list)
+                                     and all(isinstance(n, int) and not isinstance(n, bool) for n in only)):
+            return jsonify(error="cards must be a list of card numbers, like [1, 2, 5]"), 400
+        with run.lock:
+            this = run.state.get("id") == run_id
+            going = this and bool(run.state.get("running"))
+        if going:
+            return jsonify(error="That run is still going. Stop it or wait until it ends, then add its cards."), 409
+        # It has only just ended: its last cards are still being written to its record. Adding
+        # from the half-written one would miss them, and lose the note of what was added.
+        if this and not run.recorded.wait(RECORD_WAIT):
+            return jsonify(error="That run's record is still being written. Try again in a moment."), 409
+        try:
+            if body.get("leave") is True:
+                run_add.leave(run_id)
+                out = {"added": 0, "numbers": [], "left": True}
+            else:
+                out = run_add.add(run_id, scanner, only)
+        except LookupError as e:
+            return jsonify(error=str(e)), 404
+        except OSError:
+            log.exception("Couldn't add the cards of run %s", run_id)
+            return jsonify(error="Couldn't write to the collection file. Nothing was added."), 500
+        with run.lock:          # the run still shown on the pages knows too
+            if run.state.get("id") == run_id:
+                done = set(out["numbers"])
+                for c in run.state.get("cards") or []:
+                    if c.get("n") in done:
+                        c["added"] = out.get("at")
+                if out.get("left"):
+                    run.state["left"] = True
+                elif out["added"]:
+                    run.state.pop("left", None)
+        return jsonify(out | {"run": run_add.review(run_log.read(run_id) or {})})
 
     @app.post("/api/machine/sort/decide")
     def sort_decide():
