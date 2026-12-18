@@ -43,7 +43,9 @@
   }
   const picture = (id, size) => /^[0-9a-f-]{36}$/.test(id || "") ? `https://cards.scryfall.io/${size}/front/${id[0]}/${id[1]}/${id}.webp` : "";
   const cardUrl = h => `https://scryfall.com/card/${encodeURIComponent(h.set.toLowerCase())}/${encodeURIComponent(h.number)}`;
-  const symbol = code => /^[a-z0-9]{2,6}$/i.test(code) ? `--sym: url('https://svgs.scryfall.io/sets/${code.toLowerCase()}.svg')` : "";
+  // Token (TFRC), substitute card (SMID) and promo (PCLB) sets have no symbol of their own: their main set's.
+  const symCode = code => { const c = code.toLowerCase(); return /^[tsp][a-z0-9]{3}$/.test(c) ? c.slice(1) : c; };
+  const symbol = code => /^[a-z0-9]{2,6}$/i.test(code) ? `--sym: url('https://svgs.scryfall.io/sets/${symCode(code)}.svg')` : "";
   const ext = '<svg aria-hidden="true"><use href="#i-ext" /></svg>';
 
   // ---------- load ----------

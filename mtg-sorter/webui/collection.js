@@ -157,7 +157,7 @@
     const fmt = n => prefs.measure === "value" ? money(n) : n.toLocaleString();
     const none = prefs.breakdown === "tag" ? "No tags yet. Open a card and add one, or tag many with Select." : "Nothing to show yet";
     $("bars").innerHTML = rows.length ? rows.map((r, i) => `<div class="bar-row" data-i="${i}" title="Show only ${esc(r.label)}">
-        <span class="name"><i style="background:${r.swatch}"></i>${esc(r.label)}</span>
+        <span class="name"><i style="background:${r.swatch}"></i><span>${esc(r.label)}</span></span>
         <span class="track"><span class="fill" style="width:${(100 * r.n / max).toFixed(1)}%;background:${r.swatch}"></span></span>
         <span class="n">${fmt(r.n)}</span></div>`).join("") : `<p class="none">${none}</p>`;
     $("bars").onclick = e => {
