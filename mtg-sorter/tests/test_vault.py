@@ -792,6 +792,115 @@ def test_partner_commanders_share_their_colors(tmp_path):
     assert got["text"].startswith("Commander\n1 Thrasios, Triton Hero\n1 Tymna the Weaver\n")
 
 
+MANA_CARDS = """
+      const S = V.S, card = (n, t, m = "", o = "") => ({ n, t, m, o, ci: "", v: 2 });
+      S.cards = [
+        card("Plains", "Basic Land — Plains", "", "({T}: Add {W}.)"), card("Forest", "Basic Land — Forest", "", "({T}: Add {G}.)"),
+        card("Mountain", "Basic Land — Mountain", "", "({T}: Add {R}.)"),
+        card("Woodland Cemetery", "Land", "", "This land enters tapped unless you control a Swamp or a Forest.\\n{T}: Add {B} or {G}."),
+        card("Overgrown Tomb", "Land — Swamp Forest", "", "({T}: Add {B} or {G}.)"),
+        card("Command Tower", "Land", "", "{T}: Add one mana of any color in your commander's color identity."),
+        card("Reliquary Tower", "Land", "", "You have no maximum hand size.\\n{T}: Add {C}."),
+        card("Polluted Delta", "Land", "", "{T}, Pay 1 life, Sacrifice this land: Search your library for an Island or Swamp card, put it onto the battlefield, then shuffle."),
+        card("Evolving Wilds", "Land", "", "{T}, Sacrifice this land: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle."),
+        card("Nykthos, Shrine to Nyx", "Legendary Land", "", "{T}: Add {C}.\\n{2}, {T}: Choose a color. Add an amount of mana of that color equal to your devotion to that color."),
+        card("Valgavoth's Lair", "Enchantment Land", "", "Hexproof\\nThis land enters tapped. As it enters, choose a color.\\n{T}: Add one mana of the chosen color."),
+        card("Dryad Arbor", "Land Creature — Forest Dryad", "", "(This land isn't a spell. It's affected by summoning sickness.)"),
+        card("Agadeem's Awakening // Agadeem, the Undercrypt", "Sorcery // Legendary Land", "{X}{B}{B}{B}", "Agadeem's Awakening {X}{B}{B}{B}\\nSorcery\\nReturn creature cards.\\n//\\nAgadeem, the Undercrypt\\nLegendary Land\\n{T}: Add {B}."),
+        card("Llanowar Elves", "Creature — Elf Druid", "{G}", "{T}: Add {G}."),
+        card("Arcane Signet", "Artifact", "{2}", "{T}: Add one mana of any color in your commander's color identity."),
+        card("Sol Ring", "Artifact", "{1}", "{T}: Add {C}{C}."),
+        card("Dark Ritual", "Instant", "{B}", "Add {B}{B}{B}."),
+        card("Goldspan Dragon", "Creature — Dragon", "{3}{R}{R}", "Whenever this creature attacks, create a Treasure token. (It's an artifact with \\"{T}, Sacrifice this token: Add one mana of any color.\\")"),
+        card("Akki Rockspeaker", "Creature — Goblin", "{1}{R}", "When this creature enters, add {R}."),
+        card("Serra Angel", "Creature — Angel", "{3}{W}{W}"), card("Savannah Lions", "Creature — Cat", "{W}"),
+        card("Grizzly Bears", "Creature — Bear", "{1}{G}"), card("Counterspell", "Instant", "{U}{U}"),
+        card("Kitchen Finks", "Creature — Ouphe", "{1}{G/W}{G/W}"), card("Gitaxian Probe", "Sorcery", "{U/P}"),
+        card("Spectral Procession", "Sorcery", "{2/W}{2/W}{2/W}"), card("Fire // Ice", "Instant // Instant", "{1}{R} // {1}{U}"),
+      ];
+      S.byName = new Map(S.cards.flatMap(c => [[V.norm(c.n), c], [V.norm(c.n.split(" // ")[0]), c]]));   // by its front name too
+      const made = (n, all = "WUBRG") => [...V.manaColors(V.lookup(n), [...all])].sort().join("");
+"""
+
+
+def test_a_costs_color_symbols_say_what_can_pay_for_them(tmp_path):
+    got = run_vault_js(tmp_path, MANA_CARDS + """
+      const cost = n => V.costSymbols(V.lookup(n));
+      console.log(JSON.stringify({ angel: cost("Serra Angel"), finks: cost("Kitchen Finks"), probe: cost("Gitaxian Probe"),
+        procession: cost("Spectral Procession"), fire: cost("Fire // Ice"), ring: cost("Sol Ring"), agadeem: cost("Agadeem's Awakening") }));""")
+    assert got["angel"] == [[["W"], False]] * 2 and got["ring"] == []
+    assert got["finks"] == [[["G", "W"], False]] * 2         # green or white, twice
+    assert got["probe"] == [[["U"], True]]                   # blue, or 2 life
+    assert got["procession"] == [[["W"], True]] * 3          # each is white, or 2 of anything
+    assert got["fire"] == [[["R"], False]] and got["agadeem"] == [[["B"], False]] * 3     # the front side's cost
+
+
+def test_the_colors_a_card_makes_come_from_its_types_abilities_and_fetches(tmp_path):
+    got = run_vault_js(tmp_path, MANA_CARDS + """
+      console.log(JSON.stringify(Object.fromEntries(S.cards.map(c => [c.n.split(" // ")[0], made(c.n)])
+        .concat([["tower in two colors", made("Command Tower", "WB")], ["wilds in two colors", made("Evolving Wilds", "RG")]]))));""")
+    assert got["Plains"] == "W" and got["Forest"] == "G"
+    assert got["Woodland Cemetery"] == "BG" and got["Overgrown Tomb"] == "BG"     # by its text, by its land types
+    assert got["Command Tower"] == "BGRUW" and got["tower in two colors"] == "BW"
+    assert got["Reliquary Tower"] == "" and got["Sol Ring"] == ""                 # colorless only
+    assert got["Polluted Delta"] == "BU"                                          # the lands it fetches
+    assert got["Evolving Wilds"] == "BGRUW" and got["wilds in two colors"] == "GR"
+    assert got["Nykthos, Shrine to Nyx"] == "BGRUW" and got["Valgavoth's Lair"] == "BGRUW"
+    assert got["Dryad Arbor"] == "G"
+    assert got["Agadeem's Awakening"] == "B"                                      # a land on the back
+    assert got["Llanowar Elves"] == "G" and got["Arcane Signet"] == "BGRUW"
+    assert got["Dark Ritual"] == ""                                               # spent once
+    assert got["Goldspan Dragon"] == ""                                           # a Treasure's reminder text
+    assert got["Akki Rockspeaker"] == ""                                          # once, when it enters
+    assert got["Serra Angel"] == ""
+
+
+def test_mana_by_color_says_which_color_is_short(tmp_path):
+    got = run_vault_js(tmp_path, MANA_CARDS + """
+      const by = t => V.manaByColor(V.parseDeck(t));
+      console.log(JSON.stringify({
+        lopsided: by("6 Serra Angel\\n2 Llanowar Elves\\n4 Plains\\n14 Forest\\n1 Reliquary Tower"),
+        even: by("4 Serra Angel\\n4 Savannah Lions\\n6 Grizzly Bears\\n10 Plains\\n6 Forest\\n1 Command Tower"),
+        missing: by("4 Counterspell\\n4 Grizzly Bears\\n10 Forest"),
+        one: by("4 Grizzly Bears\\n10 Forest"),
+      }));""")
+    white, green = got["lopsided"]["colors"]
+    assert (white["color"], white["symbols"], white["sources"]) == ("W", 12, 4)
+    assert (green["color"], green["symbols"], green["sources"]) == ("G", 2, 16)      # 14 Forests and the 2 Elves
+    assert (white["tone"], white["gap"]) == ("low", 13) and (green["tone"], green["gap"]) == ("spare", 13)
+    assert got["lopsided"]["makers"] == 20 and got["lopsided"]["plain"] == 1         # the Tower makes neither color
+    assert [c["tone"] for c in got["even"]["colors"]] == ["ok", "ok"]
+    assert got["even"]["colors"][0]["sources"] == 11                                 # the Command Tower counts for both
+    blue = got["missing"]["colors"][0]
+    assert (blue["color"], blue["sources"], blue["tone"]) == ("U", 0, "bad")
+    assert [c["color"] for c in got["one"]["colors"]] == ["G"]                       # one color: nothing to balance
+
+
+def test_a_symbol_with_a_choice_follows_the_colors_the_deck_plays(tmp_path):
+    got = run_vault_js(tmp_path, MANA_CARDS + """
+      const asks = t => Object.fromEntries(V.manaByColor(V.parseDeck(t)).colors.map(c => [c.color, c.symbols]));
+      console.log(JSON.stringify({
+        green_only: asks("4 Kitchen Finks\\n4 Grizzly Bears\\n10 Forest"),
+        both: asks("4 Kitchen Finks\\n4 Savannah Lions\\n4 Grizzly Bears\\n6 Plains\\n6 Forest"),
+        life: asks("4 Gitaxian Probe\\n4 Grizzly Bears\\n10 Forest"),
+        blue: asks("4 Gitaxian Probe\\n4 Counterspell\\n4 Grizzly Bears\\n10 Forest"),
+        procession: asks("4 Spectral Procession\\n4 Savannah Lions\\n4 Grizzly Bears\\n6 Plains\\n6 Forest"),
+        other_side: asks("4 Fire // Ice\\n4 Grizzly Bears\\n6 Mountain\\n6 Forest"),
+      }));""")
+    assert got["green_only"] == {"G": 12}            # a green deck pays its green-or-white symbols with green
+    assert got["both"] == {"W": 8, "G": 8}           # a deck of both splits them
+    assert got["life"] == {"G": 4}                   # a Phyrexian symbol of a color the deck doesn't play is paid with life
+    assert got["blue"] == {"U": 10, "G": 4}          # in a blue deck it is half a blue symbol
+    assert got["procession"] == {"W": 10, "G": 4}    # white, or two of anything: half each
+    assert got["other_side"] == {"R": 4, "G": 4}     # only the front side of a split card is counted
+
+
+def test_a_land_with_another_type_is_listed_with_the_lands(tmp_path):
+    got = run_vault_js(tmp_path, MANA_CARDS + """
+      console.log(JSON.stringify(["Valgavoth's Lair", "Dryad Arbor", "Llanowar Elves", "Agadeem's Awakening", "Sol Ring"].map(n => V.typeOf(V.lookup(n)))));""")
+    assert got == ["Land", "Land", "Creature", "Sorcery", "Artifact"]
+
+
 def test_bracket_estimate_follows_the_december_2026_rules(tmp_path):
     """Bracket 3 takes up to three Game Changers and no fast-mana ones; Bracket 4 up to six,
     three of them fast mana at most; more is Bracket 5 (Wizards, 14 December 2026)."""

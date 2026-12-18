@@ -341,5 +341,69 @@ window.VAULT = (() => {
     return { count, own, cost, value, need };
   }
 
-  return { S, norm, BASICS, STORES, cad, loadCards, lookup, loadPrices, caRec, priceInfo, priceOf, money, trend, storeTable, loadOwned, ownedQty, realQty, copiesOf, parseDeck, deckToText, editDeckText, cmds, cmdCI, loadDecks, deckIndex, TYPES, typeOf, isCommander, pips, mana, ROLES, ROLEF, deckChecks, constructedChecks, deckStats };
+  // ---------- mana by color ----------
+  // What a deck's spells ask for in each color, next to the cards that make that color.
+  const COLORS = ["W", "U", "B", "R", "G"], LAND_COLOR = { Plains: "W", Island: "U", Swamp: "B", Mountain: "R", Forest: "G" };
+  // The colored symbols in a card's front cost, one entry each: the colors that can pay for
+  // it, and whether something else can too (2 life for a Phyrexian symbol, two mana of any kind).
+  function costSymbols(c) {
+    const out = [];
+    for (const m of (c.m || "").split(" // ")[0].matchAll(/\{([^}]+)\}/g)) {
+      const parts = m[1].split("/"), pay = parts.filter(x => COLORS.includes(x));
+      if (pay.length) out.push([pay, pay.length < parts.length]);
+    }
+    return out;
+  }
+  // The colors a card can make mana of: a land's basic types, what an ability adds, or the
+  // lands a land fetches. `all` is the deck's colors, for "any color". A spell that adds mana
+  // once isn't a source (unless its other side is a land), and reminder text doesn't count
+  // (a Treasure's "any color").
+  function manaColors(c, all) {
+    const faces = c.t.split(" // "), land = faces.some(f => /Land/.test(f)), out = new Set();   // a land on the back counts
+    if (!land && /Instant|Sorcery/.test(faces[0])) return out;
+    const text = (c.o || "").replace(/\([^)]*\)/g, "");
+    for (const f of faces) if (/Land/.test(f)) for (const [k, x] of Object.entries(LAND_COLOR)) if (f.includes(k)) out.add(x);
+    for (const line of text.split("\n")) {                  // one ability a line: "cost: ... add ..."
+      const at = line.search(/:.*?\badd\b/i); if (at < 0) continue;
+      const part = line.slice(at);
+      if (/any (one )?color|any type|(chosen|that|circled) color|different colors|color identity|combination of colors/i.test(part)) all.forEach(x => out.add(x));
+      for (const sym of part.slice(part.search(/\badd\b/i)).matchAll(/\{([WUBRG])\}/g)) out.add(sym[1]);
+    }
+    const fetch = land && text.match(/search your library for ([^.]*)/i);
+    if (fetch) {
+      if (/basic land/i.test(fetch[1])) all.forEach(x => out.add(x));
+      for (const [k, x] of Object.entries(LAND_COLOR)) if (fetch[1].includes(k)) out.add(x);
+    }
+    return out;
+  }
+  // For each color the deck's spells use: its share of their color symbols, its share of the
+  // mana sources, and whether the two are in step ("low": about `gap` more sources would
+  // even it out, "spare": about `gap` could go to another color, "bad": nothing makes it).
+  function manaByColor(d) {
+    const cards = [...cmds(d).map(n => [n, 1]), ...d.list].map(([n, q]) => [lookup(n), q]).filter(x => x[0]);
+    const isLand = c => /Land/.test(c.t.split(" // ")[0]), need = {}, made = {}, loose = [];
+    const ask = (x, v) => { need[x] = (need[x] || 0) + v; };
+    for (const [c, q] of cards) if (!isLand(c)) for (const [pay, other] of costSymbols(c)) pay.length === 1 && !other ? ask(pay[0], q) : loose.push([pay, other, q]);
+    // A symbol with a choice goes to the colors the deck plays anyway. One that life or any
+    // mana can pay counts as half, and as nothing for a color the deck doesn't play.
+    const firm = Object.keys(need);
+    for (const [pay, other, q] of loose) {
+      let to = pay.filter(x => firm.includes(x));
+      if (!to.length) { if (other) continue; to = pay; }
+      for (const x of to) ask(x, q * (other ? .5 : 1) / to.length);
+    }
+    const used = COLORS.filter(x => need[x] > 0); let makers = 0, plain = 0;
+    for (const [c, q] of cards) {
+      const m = [...manaColors(c, used)].filter(x => used.includes(x));
+      if (m.length) { makers += q; for (const x of m) made[x] = (made[x] || 0) + q; } else if (isLand(c)) plain += q;
+    }
+    const P = used.reduce((s, x) => s + need[x], 0), M = used.reduce((s, x) => s + (made[x] || 0), 0);
+    return { makers, plain, colors: used.map(x => {
+      const sources = made[x] || 0, needs = need[x] / P, makes = M ? sources / M : 0, want = needs * M;
+      const tone = !sources ? "bad" : makes < needs * .8 && want - sources >= 1.5 ? "low" : makes > needs * 1.25 && sources - want >= 2 ? "spare" : "ok";
+      return { color: x, symbols: need[x], sources, needs, makes, tone, gap: tone === "low" || tone === "spare" ? Math.abs(Math.round(want - sources)) : 0 };
+    }) };
+  }
+
+  return { S, norm, BASICS, STORES, cad, loadCards, lookup, loadPrices, caRec, priceInfo, priceOf, money, trend, storeTable, loadOwned, ownedQty, realQty, copiesOf, parseDeck, deckToText, editDeckText, cmds, cmdCI, loadDecks, deckIndex, TYPES, typeOf, isCommander, pips, mana, ROLES, ROLEF, deckChecks, constructedChecks, deckStats, costSymbols, manaColors, manaByColor };
 })();
