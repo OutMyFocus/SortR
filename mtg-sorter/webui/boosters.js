@@ -3,11 +3,15 @@
 // store's price of the pack. The server does the fetching and the maths (mtgscanner/boosters.py).
 (() => {
   const { $, esc, api, toast, money } = window.MTG;
-  const SORT = "mtg-boosters-sort", STOCK = "mtg-boosters-stock";
+  const SORT = "mtg-boosters-sort", STOCK = "mtg-boosters-stock", CARDS = "mtg-boosters-cards";
   const saved = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
   const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
   let data = null, sort = saved(SORT) || "top", stock = saved(STOCK) || "stock", timer = 0, loading = false;
   const open = new Set(), full = {};      // packs showing all their cards, and those cards
+  // The page is a short list: one row a pack, opened by a tap. "Show cards" opens them all.
+  let showCards = saved(CARDS) === "all";
+  const flipped = new Set();              // packs opened (or, with every pack open, folded) by hand
+  const unfolded = p => p.ready && showCards !== flipped.has(p.key);
   let drawn = "";                         // the packs as last drawn
   let showing = "all";                    // "stock": only packs the store has, "all": every pack
 
@@ -121,6 +125,7 @@
     $("sortBy").querySelectorAll("option[data-store]").forEach(o => { o.hidden = o.disabled = !d.store; });
     if (!ORDER[sort] || (!d.store && ["value", "beat", "price"].includes(sort))) sort = "top";
     $("sortBy").value = sort;
+    syncCards();
 
     // While the server works this runs every few seconds: only redraw the packs that changed.
     const now = JSON.stringify([d.packs, d.store && d.store.name, !!b, showing]);
@@ -176,9 +181,9 @@
     } else if (!data.store && link) {
       buy = `<div class="pack-buy"><a class="btn ghost" href="${esc(link[1])}" target="_blank" rel="noopener noreferrer">The pack on ${esc(link[0])}${ext}</a></div>`;
     }
+    const fold = `<button class="icon-btn pack-fold" data-fold="${esc(p.key)}" aria-expanded="true" aria-label="Hide the cards of ${esc(p.name)}" title="Hide its cards"><svg aria-hidden="true"><use href="#i-down" /></svg></button>`;
     const head = `<header class="pack-head"><span class="rank">${n}</span><i class="set-sym" style="${symbol(p.set)}" aria-hidden="true"></i>
-      <div class="pack-name"><h3>${esc(p.name)}</h3><small>${p.edition ? esc(p.edition) + " " : ""}Collector Booster${p.released ? " · " + month(p.released) : ""}</small></div>${buy}</header>`;
-    if (!p.ready) return `<article class="panel pack waiting" data-key="${esc(p.key)}">${head}<p class="sub pack-wait">${data.building ? "Its cards are being read…" : "No card prices for this pack yet."}</p></article>`;
+      <div class="pack-name"><h3>${esc(p.name)}</h3><small>${p.edition ? esc(p.edition) + " " : ""}Collector Booster${p.released ? " · " + month(p.released) : ""}</small></div>${buy}${fold}</header>`;
     const chips = [`<span class="chip-stat" title="What the cards of one pack are worth together, averaged over many packs."><b>${cash(p.average)}</b> a pack on average${s && s.price ? ` <em>${Math.round(100 * p.average / s.price)}% of its price</em>` : ""}</span>`];
     if (p.typical != null) chips.push(`<span class="chip-stat" title="The middle pack: half of all packs hold less than this, half hold more. A few big cards pull the average up."><b>${cash(p.typical)}</b> in a typical pack <em>half hold less</em></span>`);
     if (p.beat != null) {
@@ -188,19 +193,65 @@
     if (p.numbered_count) chips.push(`<span class="chip-stat" title="Numbered cards (1 of 500 and the like) are not counted in the average or the ranking."><b>${plural(p.numbered_count, "numbered card")}</b> too</span>`);
     if (p.priced < 0.95) chips.push(`<span class="chip-stat warn"><b>${Math.round(p.priced * 100)}%</b> of the pack has a price</span>`);
     const isOpen = open.has(p.key);
-    return `<article class="panel pack" data-key="${esc(p.key)}">${head}
+    return `<article class="panel pack" data-key="${esc(p.key)}" data-n="${n}">${head}
       <div class="hit-row">${p.hits.map(hitTile).join("")}</div>
       <div class="pack-foot"><div class="chip-stats">${chips.join("")}</div>
         <button class="btn ghost more-btn" data-more="${esc(p.key)}" aria-expanded="${isOpen}">${isOpen ? "Fewer cards" : "All its top cards"}<svg aria-hidden="true"><use href="#i-down" /></svg></button></div>
       <div class="pack-more" id="more-${esc(p.key)}"${isOpen ? "" : " hidden"}>${isOpen ? fullHtml(p.key) : ""}</div></article>`;
   }
 
+  // The number a folded pack shows first: the one the list is sorted by.
+  function headline(p) {
+    const cost = price(p);
+    if (sort === "average") return ["average", cash(p.average), "average pack"];
+    if (sort === "typical" && p.typical != null) return ["typical", cash(p.typical), "typical pack"];
+    if (sort === "value" && cost) return ["value", `${Math.round(100 * p.average / cost)}%`, "of its price"];
+    if (sort === "beat" && p.beat != null) return ["beat", p.beat >= 0.995 ? "Every pack" : p.beat >= 0.01 ? `${Math.round(p.beat * 100)} in 100` : p.beat > 0 ? "Under 1 in 100" : "No pack", p.beat >= 0.995 ? "beats its price" : "beat the price"];
+    return ["top", p.hits.length ? cash(p.hits[0].price) : "", "biggest hit"];
+  }
+  const words = p => `${p.name} ${p.set} ${p.edition || ""}`.toLowerCase();
+  const mini = h => { const pic = picture(h.id, "thumb"); return `<i>${pic ? `<img src="${pic}" alt="" loading="lazy">` : ""}</i>`; };
+  // A folded pack: its rank, its best cards in small, its name and price, and its numbers
+  // (on a phone only the one the list is sorted by).
+  function rowHtml(p, n) {
+    const s = p.store, q = $("packQ").value.trim().toLowerCase();
+    const buy = s && s.price ? `${cash(s.price)} · <i class="${s.available ? "in" : "out"}">${s.available ? "In stock" : "Sold out"}</i>` : s && s.absent ? `Not at ${esc(data.store.name)}` : "";
+    let when = [p.edition, month(p.released)].filter(Boolean).map(esc).join(" · "), peek = "", also = "", found = null;
+    let big = `<small>${data.building ? "Being read…" : "No prices yet"}</small>`;
+    if (p.ready) {
+      // Looking for a card: the row shows that card, its price and its odds in this pack.
+      found = q && !words(p).includes(q) ? p.hits.find(h => h.name.toLowerCase().includes(q)) : null;
+      const [key, num, word] = found ? ["card", cash(found.price), odds(found.odds)] : headline(p);
+      if (found) when = esc(found.name);
+      else also = [["top", p.hits.length ? cash(p.hits[0].price) : "", "biggest hit"], ["average", cash(p.average), "average pack"], ["typical", p.typical != null ? cash(p.typical) : "", "typical pack"]]
+        .filter(x => x[0] !== key && x[1]).slice(0, 2).map(x => `<span><b>${x[1]}</b><small>${x[2]}</small></span>`).join("");
+      peek = (found ? [found, ...p.hits.filter(h => h !== found)] : p.hits).slice(0, 5).map(mini).join("");
+      if (num) big = `<b>${num}</b><small>${word}</small>`;
+    }
+    return `<article class="panel pack folded${p.ready ? "" : " waiting"}" data-key="${esc(p.key)}" data-n="${n}">
+      <button class="pack-row${buy ? "" : " no-buy"}${found ? " found" : ""}" data-fold="${esc(p.key)}" aria-expanded="false"${p.ready ? "" : " disabled"}>
+        <span class="rank">${n}</span><i class="set-sym" style="${symbol(p.set)}" aria-hidden="true"></i>
+        <span class="pack-name"><b>${esc(p.name)}</b><small>${when ? `<span class="when">${when}</span>` : ""}${buy ? `<span class="buy">${buy}</span>` : ""}</small></span>
+        <span class="pack-also">${also}</span>
+        <span class="peek" aria-hidden="true">${peek}</span>
+        <span class="pack-big">${big}</span>
+        <svg class="row-arrow" aria-hidden="true">${p.ready ? '<use href="#i-down" />' : ""}</svg>
+      </button></article>`;
+  }
+  const drawPack = (p, n) => unfolded(p) ? packHtml(p, n) : rowHtml(p, n);
+  function syncCards() {
+    const b = $("cardsBtn");
+    b.setAttribute("aria-pressed", String(showCards));
+    b.firstChild.textContent = showCards ? "Hide cards" : "Show cards";
+    b.title = showCards ? "Fold every pack to one row" : "Show every pack's cards, odds and numbers";
+  }
+
   function renderPacks() {
     const q = $("packQ").value.trim().toLowerCase();
     let list = data.packs.filter(p => showing === "all" || (p.store && p.store.available));
-    if (q) list = list.filter(p => `${p.name} ${p.set} ${p.edition} ${(p.hits || []).map(h => h.name).join(" ")}`.toLowerCase().includes(q));
+    if (q) list = list.filter(p => words(p).includes(q) || (p.hits || []).some(h => h.name.toLowerCase().includes(q)));
     list = list.slice().sort((a, b) => ORDER[sort](a, b) || ORDER.top(a, b) || a.name.localeCompare(b.name));
-    $("packs").innerHTML = list.length ? list.map((p, i) => packHtml(p, i + 1)).join("")
+    $("packs").innerHTML = list.length ? list.map((p, i) => drawPack(p, i + 1)).join("")
       : data.packs.length ? `<p class="empty-state">${q ? "No pack matches that." : "No pack is in stock right now. Look at <b>All packs</b>."}</p>` : "";
   }
 
@@ -232,6 +283,19 @@
   }
 
   $("packs").onclick = e => {
+    const fold = e.target.closest("[data-fold]");
+    if (fold) {
+      const key = fold.dataset.fold, el = fold.closest(".pack"), p = data.packs.find(x => x.key === key);
+      if (!p || !el) return;
+      if (flipped.has(key)) flipped.delete(key); else flipped.add(key);
+      const box = document.createElement("div");
+      box.innerHTML = drawPack(p, el.dataset.n);
+      const made = box.firstElementChild;
+      el.replaceWith(made);                           // only this pack is redrawn: the page stays where it is
+      const again = made.querySelector("[data-fold]"); if (again) again.focus({ preventScroll: true });
+      if (unfolded(p) && open.has(key) && (!full[key] || full[key].error)) fetchFull(key);
+      return;
+    }
     const btn = e.target.closest("[data-more]");
     if (!btn) return;
     const key = btn.dataset.more, box = document.getElementById("more-" + key);
@@ -250,6 +314,7 @@
     renderPacks();
   };
   $("sortBy").onchange = () => { sort = $("sortBy").value; save(SORT, sort); renderPacks(); };
+  $("cardsBtn").onclick = () => { showCards = !showCards; flipped.clear(); save(CARDS, showCards ? "all" : ""); syncCards(); renderPacks(); };
   $("packQ").oninput = () => renderPacks();
   // A picture that doesn't load leaves its grey card shape, not a broken-picture sign.
   $("packs").addEventListener("error", e => { if (e.target.tagName === "IMG") e.target.remove(); }, true);

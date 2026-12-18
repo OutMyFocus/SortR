@@ -425,6 +425,10 @@ def number_match(shown, wanted) -> int:
     and lands on the back of a spell all count, a Treasure's reminder text doesn't. A
     green-or-white symbol follows the colors the deck already plays, so a green deck gets
     no warning about white.
+  - The Boosters page was 20 phone screens long, because every pack showed its five best
+    cards in full. Each pack is now one row that opens on a tap, and the whole ranking fits
+    in under 4 screens. **Show cards** still opens them all, and that choice stays on the
+    device it was made on, so a phone doesn't get the long page a computer asked for.
   - Each account sees only what it can use. A member gets no sorter status, training tab or
     machine buttons, and an account that only looks gets no scanning pages.
   - An empty collection starts with three first steps instead of empty charts, and on a

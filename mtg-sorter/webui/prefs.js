@@ -51,8 +51,9 @@
   window.__sortrPrefs = true;
 
   // Kept on this device only: which camera and its view, whose cards this device scans into,
-  // the name typed on this scanner, the Play page's full-screen table, the card database copy.
-  const DEVICE_ONLY = /^(mtg-cam-|mtg-scanner-who$|mtg-scan-for$|mtg-life-table$|sortr-prefs-)/;
+  // the name typed on this scanner, the Play page's full-screen table, the Boosters page with
+  // every pack open (fine on a computer, 20 screens long on a phone), the card database copy.
+  const DEVICE_ONLY = /^(mtg-cam-|mtg-scanner-who$|mtg-scan-for$|mtg-life-table$|mtg-boosters-cards$|sortr-prefs-)/;
   const synced = k => typeof k === "string" && /^(mtg-|sortr-)/.test(k) && !DEVICE_ONLY.test(k);
   const USER_KEY = "sortr-prefs-user";
 

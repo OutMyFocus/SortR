@@ -825,6 +825,16 @@ def test_page_follows_the_shared_layout(client):
     assert len(used) > 10 and used <= set(ids)      # every element the script reaches for is on the page
 
 
+def test_the_page_is_a_short_list_that_opens_pack_by_pack():
+    """Each pack is one row until it is opened. Opening them all is kept on the device it was
+    asked on, so a phone doesn't get the long page a computer asked for."""
+    js = (WEB / "boosters.js").read_text(encoding="utf-8")
+    assert "data-fold=" in js and 'aria-expanded="false"' in js and 'aria-expanded="true"' in js
+    kept = re.search(r"const DEVICE_ONLY = /(.+)/;", (WEB / "prefs.js").read_text(encoding="utf-8"))
+    assert kept and re.match(kept.group(1), "mtg-boosters-cards")
+    assert not re.match(kept.group(1), "mtg-boosters-sort")     # the way to sort still follows the account
+
+
 def test_members_see_it_in_their_own_money(app, tmp_path, web, store):  # noqa: F811
     nic, sam = turn_on(app, tmp_path)
     b = app.extensions["boosters"] = Boosters(online=True, fetch_gz=web.gz, download=web.download, shop=store, pause=0)
