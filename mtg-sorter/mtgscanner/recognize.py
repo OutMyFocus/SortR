@@ -33,6 +33,7 @@ class Match:
     printing_lead: float = 0.0          # how clearly their details chose this one (0: the fingerprint chose)
     verified: float = 0.0               # how alike its art is to the stock picture's, when that made it sure (verify)
     printing_pending: bool = False      # look-alikes not told apart yet: their stock pictures are still on their way
+    other_set: bool = False             # read for sure as a card of a set the pile isn't said to hold (identify_outlines' pile)
 
 
 def confidence_of(distance: int, margin: int) -> str | None:
@@ -332,7 +333,7 @@ def search_edges(matcher: Matcher, frame, corners: np.ndarray) -> tuple[np.ndarr
 
 def identify_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refine: bool = True,
                       wait: float = printings.LIVE_WAIT, printing: bool | None = None,
-                      deadline: float | None = None) -> Match:
+                      deadline: float | None = None, pile: Matcher | None = None) -> Match:
     """Recognize one card from its outlines.
 
     With refine, an outline that reads as a card but not surely is nudged onto the card's
@@ -341,7 +342,37 @@ def identify_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refin
     printings.py; `wait` is how long that may wait for stock pictures it hasn't got yet).
     Past `deadline` (time.monotonic()) no further outline is tried: the best so far gets
     its second looks and is the answer. A sort run sets one, so a picture that reads as
-    nothing (the card still moving, glare) doesn't keep the camera from the next one."""
+    nothing (the card still moving, glare) doesn't keep the camera from the next one.
+
+    `pile` (matcher.only(sets)): the card comes from a pile said to hold only those sets.
+    It is read as one of the pile's cards first: among a few hundred cards a dim or glaring
+    picture still has one clear answer, and the printing is the pile's. Only when that
+    isn't sure is it looked up among every card, to catch a card of another set that got
+    into the pile: read for sure as one, it is that card, with other_set set (a sort run
+    drops it into the bin for those). Read by both looks as the same card, about as close
+    to the pile's printing as to the other (the same art, printed in another set too), it
+    is the pile's printing for sure: the fingerprint can't tell those apart, the pile can."""
+    if pile is None or pile is matcher:
+        return _read_outlines(matcher, frame, outlines, refine, wait, printing, deadline)
+    match = _read_outlines(pile, frame, outlines, refine, wait, printing, deadline)
+    if match.card is not None and match.confidence == "sure":
+        return match
+    wide = _read_outlines(matcher, frame, outlines, refine, wait, printing, deadline)
+    if wide.card is None or wide.confidence != "sure":
+        return match            # nothing says it is another set's card: the pile's sets it is
+    if wide.card.set_code.lower() in getattr(pile, "set_codes", ()):
+        return wide
+    if (match.card is not None and _name_key(match.card.name) == _name_key(wide.card.name)
+            and match.distance <= wide.distance + printings.WINDOW):
+        match.confidence = "sure"
+        return match
+    wide.other_set = True
+    return wide
+
+
+def _read_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refine: bool, wait: float,
+                   printing: bool | None, deadline: float | None) -> Match:
+    """identify_outlines among the cards one matcher knows."""
     if printing is None:
         printing = refine
     best: tuple[np.ndarray, Hit | None] = (outlines[0], None)

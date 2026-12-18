@@ -819,27 +819,44 @@
     const count = (exportPicked ? pickedCards() : shown).reduce((n, c) => n + c.qty, 0).toLocaleString();
     $("exOnly").checked = active; $("exOnly").disabled = !active;
     $("exOnlyText").textContent = exportPicked ? `Only the ${count} cards you picked` : active ? `Only the ${count} cards showing` : "Only the cards showing (set filters first)";
+    showExportPrices();
     openModal("export");
   }
   $("exportBtn").onclick = () => openExport(false);
+  // Today's price, its currency and its day: always in the spreadsheet, three more columns at the end of a site's
+  // file when this is on (off unless you ask: the site's file is then exactly what the site describes), and never
+  // in a list to paste.
+  function showExportPrices() {
+    const f = data.exports.find(x => x.id === prefs.format) || {};
+    const always = f.id === "prices";
+    $("exPrices").disabled = !f.prices;
+    $("exPrices").checked = always || (!!f.prices && !!prefs.exportPrices);
+    $("exPricesNote").textContent = always ? "The spreadsheet always has each card's price, its currency and the day the price is from."
+      : f.prices ? "Three more columns at the end of the file: price, currency and the day the price is from. Leave it off if the other site won't take the file."
+        : "A list to paste has no room for prices. Pick a CSV or the spreadsheet for those.";
+  }
+  $("exPrices").onchange = () => { prefs.exportPrices = $("exPrices").checked; savePrefs(); };
   $("formats").onclick = e => {
     const b = e.target.closest(".format"); if (!b) return;
     prefs.format = b.dataset.id; savePrefs();
     for (const x of $("formats").children) x.setAttribute("aria-pressed", x === b);
+    showExportPrices();
   };
   async function exportFile() {
     const body = { format: prefs.format };
     if ($("exOnly").checked) body.keys = exportPicked ? [...picked] : shown.map(c => c.key);
+    if ($("exPrices").checked && !$("exPrices").disabled) body.prices = true;
     const r = await fetch("/api/collection/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error("Export failed");
     const name = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "collection.csv";
-    return { name, text: await r.text() };
+    const file = await r.blob();    // the file as it was sent: the spreadsheet starts with a mark Excel needs
+    return { name, file, text: await file.text() };
   }
   $("exGo").onclick = async () => {
     try {
-      const { name, text } = await exportFile();
+      const { name, file } = await exportFile();
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([text], { type: name.endsWith(".csv") ? "text/csv" : "text/plain" }));
+      a.href = URL.createObjectURL(file);
       a.download = name; document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       toast(`Downloaded ${name}`);

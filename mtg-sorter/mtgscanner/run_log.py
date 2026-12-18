@@ -10,6 +10,10 @@ config.SORT_RUNS_KEPT runs are kept in <data folder>/sort_runs/<start time>/:
     run.json     what GET /api/machine/sort answered at the end (written every few cards too)
     12.jpg       card 12 wasn't read: what the scanner saw and the outlines it tried
     12-raw.jpg   ...and the camera's picture as it was
+
+A run that sorted without saving (sort only) can still be added to the collection later
+from its record (run_add.py): the cards added get "added" (when), a run nobody wants
+added gets "left".
 """
 
 import json
@@ -101,9 +105,35 @@ def read(run_id: str) -> dict | None:
     return run
 
 
+def unsaved(run: dict) -> list[dict]:
+    """The cards of a run that were read and dropped in their bins but not saved (sort
+    only), and not added to the collection since. None for a later step of sorting in
+    passes: step 1 saved those cards."""
+    if run.get("saved_before"):
+        return []
+    return [c for c in run.get("cards") or []
+            if isinstance(c, dict) and c.get("status") == "saved" and c.get("resort") and not c.get("added")]
+
+
+def rewrite(run_id: str, run: dict) -> bool:
+    """Write a kept run's record again (cards marked as added). False when it couldn't."""
+    if not _ID.match(str(run_id)):
+        return False
+    path = folder() / run_id
+    try:
+        tmp = path / "run.json.tmp"
+        tmp.write_text(json.dumps({k: v for k, v in run.items() if k != "pictures"}, default=str))
+        tmp.replace(path / "run.json")
+        return True
+    except OSError:
+        log.exception("Couldn't write the record of run %s again", run_id)
+        return False
+
+
 def runs() -> list[dict]:
     """The runs kept, newest first: when, how many cards, how many saved and unread, how
-    long it took and why it ended."""
+    long it took and why it ended; and for a run that didn't save its cards, how many
+    could still be added (to_add) and how many were (added)."""
     out = []
     try:
         ids = sorted((p.name for p in folder().iterdir() if p.is_dir() and _ID.match(p.name)), reverse=True)
@@ -119,7 +149,9 @@ def runs() -> list[dict]:
         out.append({"id": run_id, "started_at": run.get("started_at"), "cards": len(cards), "saved": saved,
                     "unread": sum(1 for c in cards if c.get("status") in ("unknown", "unsure")),
                     "seconds": seconds, "done": run.get("done"), "running": bool(run.get("running")),
-                    "version": run.get("version"), "pictures": len(run.get("pictures") or [])})
+                    "version": run.get("version"), "pictures": len(run.get("pictures") or []),
+                    "save": run.get("save"), "to_add": len(unsaved(run)),
+                    "added": sum(1 for c in cards if c.get("added")), "left": bool(run.get("left"))})
     return out
 
 

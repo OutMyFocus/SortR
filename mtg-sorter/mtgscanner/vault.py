@@ -12,21 +12,23 @@ prices. Everything it did now lives here, on the Pi:
 """
 
 import csv
+import difflib
 import io
 import json
 import logging
 import re
 import threading
 import time
+import unicodedata
 from datetime import datetime
 from urllib.parse import quote
 from pathlib import Path
 
-from flask import jsonify, request, send_from_directory
+from flask import Response, jsonify, request, send_from_directory
 
-from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, system, wishlist
+from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, region, system, wishlist
 from .collection import COLLECTION_LOCK, append_rows, ensure_columns
-from .library import condition_code, language_code, read_rows, write_rows
+from .library import MAX_TAGS, clean_tag, condition_code, language_code, read_rows, write_rows
 from .live import API, card_from_scryfall
 from .montreal import add_montreal_routes
 from .sorting import card_price
@@ -73,15 +75,20 @@ def reload_prices(scanner) -> None:
 
 # --- Cards to add: turning Vault and ManaBox rows into collection.csv rows ------------------
 
-def resolve(live, cards: list[dict]) -> dict:
+def _key(c: dict) -> tuple:
+    return (c["n"], (c.get("set") or "").upper(), str(c.get("cn") or ""))
+
+
+def resolve(live, cards: list[dict], asked: set | None = None) -> dict:
     """Scryfall's card for each {n, set, cn}, 75 per request. Returns {(name, set, cn): card json};
-    cards it can't find (or everything, offline) are left out."""
+    cards it can't find (or everything, offline) are left out. `asked` gets the key of every
+    card Scryfall did answer about, found or not: a card in neither wasn't looked up at all
+    (no internet, or Scryfall stopped answering part way)."""
     found: dict = {}
+    asked = set() if asked is None else asked
     if not live:
         return found
-    def key(c):
-        return (c["n"], (c.get("set") or "").upper(), str(c.get("cn") or ""))
-
+    key = _key
     by_id = [c for c in cards if c.get("sid")]
     rest = [c for c in cards if not c.get("sid")]
     for start in range(0, len(by_id), 75):          # the exact printing, when the file names it
@@ -93,6 +100,7 @@ def resolve(live, cards: list[dict]) -> dict:
         for c in chunk:
             if js := got.get(c["sid"]):
                 found[key(c)] = js
+                asked.add(key(c))
             else:
                 rest.append(c)
     exact = [c for c in rest if c.get("set") and c.get("cn")]
@@ -109,6 +117,7 @@ def resolve(live, cards: list[dict]) -> dict:
             js = got.get((c["set"].upper(), str(c["cn"])))
             if js:
                 found[key(c)] = js
+                asked.add(key(c))
             else:
                 by_name.append(c)
     for start in range(0, len(by_name), 75):
@@ -121,32 +130,291 @@ def resolve(live, cards: list[dict]) -> dict:
             got[js["name"].lower()] = js
             got.setdefault(js["name"].split(" // ")[0].lower(), js)
         for c in chunk:
+            asked.add(key(c))
             if js := got.get(c["n"].lower()) or got.get(c["n"].split(" // ")[0].lower()):
                 found[key(c)] = js
     return found
 
 
-def to_rows(scanner, cards: list[dict], source: str, added: str) -> list[dict]:
-    """collection.csv rows for imported cards ({n, q, set, cn, f, pr}), filled in from
-    Scryfall when it's reachable (so they get pictures, rarity and colors)."""
+# --- Which card each imported row is --------------------------------------------------------
+#
+# The card database settles most rows by itself: the Scryfall ID in the row, or its set and
+# collector number. That needs no internet, so an import of thousands of cards takes seconds
+# and doesn't stop half way when Scryfall does. Scryfall is asked only about what the
+# database doesn't have (a set newer than it, a name it doesn't know), and for the usual
+# printing of a card given by its name alone.
+#
+# Every row that can't come in the way it's written is noted (Notes), for the list the
+# Collection page shows BEFORE anything is added: the line, what it says, why, and what
+# happens to it.
+
+ASK_MOST = 150        # rows a preview asks Scryfall about (two requests); more wait for the import itself
+SUGGEST_MOST = 15     # unknown names that get "Closest name: ..." (finding one takes a moment each)
+PROBLEMS_SHOWN = 400  # rows the preview lists; the counts are always of every row
+KEEP_INDEX = 600      # seconds the card index is kept after a preview, for the import that usually follows
+NO_PRICE = {"n/a", "na", "-", "--", "—", "none", "null", "?", "tbd"}   # how a spreadsheet says "no price"
+
+# The kinds of trouble and what the preview calls each, in the order it shows them.
+KINDS = {
+    "empty": "No card name",
+    "none": "A quantity of 0",
+    "unknown": "Not a card",
+    "unchecked": "Not in the card database",
+    "mixed": "The name and the number are two different cards",
+    "id": "The Scryfall ID is another card",
+    "printing": "Another printing is used",
+    "renamed": "Called something else in the file",
+    "quantity": "A quantity that isn't a number",
+    "price": "A price that isn't a number",
+    "currency": "A price paid in other money",
+}
+
+
+class Notes(list):
+    """What an import can't take as it's written, one entry a row: {line, text (what the
+    row says), kind (a key of KINDS), why, left_out (never added, whatever is chosen)}.
+    Rows of the kind "unknown" are left out too when the import is told to skip them."""
+
+    def __init__(self):
+        super().__init__()
+        self.head: list[str] | None = None   # a table's column names as written (None: a list of cards)
+        self.sep = ","                        # what's between its columns
+        self.said = False                     # its first line was "sep=;" (kept in the file of rows to mend)
+        self.raw: dict[int, object] = {}      # line -> the row's cells (a table) or its text (a list)
+
+    def add(self, line, text, kind: str, why: str, left_out: bool = False):
+        self.append({"line": int(line or 0), "text": " ".join(str(text).split())[:90], "kind": kind,
+                     "why": why, "left_out": bool(left_out)})
+
+
+def _fold(text) -> str:
+    """A name as two files' spellings of it are compared: lowercase, no accents, no
+    punctuation ("Lim-Dûl's Vault" and "Lim-Dul's Vault", "Fire // Ice" and "Fire / Ice")."""
+    plain = str(text or "").replace("Æ", "Ae").replace("æ", "ae")
+    plain = unicodedata.normalize("NFKD", plain).encode("ascii", "ignore").decode().lower()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", plain).split())
+
+
+def card_index(matcher) -> dict:
+    """What the card database knows, laid out for checking thousands of rows fast: every
+    card name (each face of a two-faced card too), every set by its code and by its name,
+    the card at every set and number, and every printing of every name. Kept on the matcher
+    until cards are added (forget_index() lets go of it after an import)."""
+    with matcher._lock:
+        stamp = tuple(matcher.conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("cards", "extra_cards"))
+        kept = matcher.__dict__.get("_import_index")
+        if kept is not None and kept["stamp"] == stamp:
+            return kept
+        rows = matcher.conn.execute(
+            "SELECT id, name, upper(set_code), set_name, collector_number, price_usd FROM cards UNION ALL "
+            "SELECT id, name, upper(set_code), set_name, collector_number, price_usd FROM extra_cards").fetchall()
+    ix: dict = {"stamp": stamp, "at": {}, "names": {}, "of": {}, "sets": {}, "set_names": {}, "lengths": {}}
+    for card_id, name, code, set_name, number, usd in rows:
+        printings = ix["of"].setdefault(name, [])
+        name = printings[0][4] if printings else name       # one text for a name, however many printings
+        printings.append((card_id, code, str(number or ""), usd, name))
+        ix["at"].setdefault((code, str(number or "").lower()), (card_id, name))
+        if set_name or code not in ix["sets"]:
+            ix["sets"][code] = set_name or ""
+    for name in ix["of"]:                                    # whole names first: a face never hides one
+        ix["names"].setdefault(_fold(name) or name.lower(), name)
+    for name in ix["of"]:
+        if " // " in name:
+            for face in name.split(" // "):
+                ix["names"].setdefault(_fold(face) or face.lower(), name)
+    for code, set_name in ix["sets"].items():
+        if set_name:
+            ix["set_names"].setdefault(_fold(set_name), code)
+    for k in ix["names"]:
+        ix["lengths"].setdefault(len(k), []).append(k)
+    matcher.__dict__["_import_index"] = ix
+    return ix
+
+
+def forget_index(matcher) -> None:
+    matcher.__dict__.pop("_import_index", None)
+    if timer := matcher.__dict__.pop("_import_index_timer", None):
+        timer.cancel()
+
+
+def forget_index_later(matcher, seconds: float | None = None) -> None:
+    """Let go of the index a while after a preview: it is tens of megabytes on every card,
+    and only the import that usually follows a preview needs it again."""
+    if timer := matcher.__dict__.pop("_import_index_timer", None):
+        timer.cancel()
+    timer = threading.Timer(KEEP_INDEX if seconds is None else seconds, forget_index, args=(matcher,))
+    timer.daemon = True
+    matcher.__dict__["_import_index_timer"] = timer
+    timer.start()
+
+
+def closest_name(ix: dict, name: str) -> str:
+    """The card name a misspelt one most likely means ("" when none is close)."""
+    k = _fold(name)
+    if len(k) < 4:
+        return ""
+    pool = [c for n in range(len(k) - 2, len(k) + 3) for c in ix["lengths"].get(n, ())]
+    close = difflib.get_close_matches(k, pool, n=1, cutoff=0.8)
+    return ix["names"][close[0]] if close else ""
+
+
+def _usual(printings: list[tuple]) -> tuple:
+    """Of a card's printings, the one to take when the file doesn't say which: a regular
+    one (a plain collector number) with a price, the cheapest, so a card given by its name
+    alone is never counted as its most expensive printing."""
+    return min(printings, key=lambda p: (not p[2].isdigit(), p[3] is None, p[3] or 0, p[1], p[2]))
+
+
+def settle(scanner, cards: list[dict], notes: Notes | None = None, ask: str = "import") -> tuple[list, set]:
+    """(the database Card each imported card is, or None for one nobody knows; the places
+    in `cards` of those Scryfall was asked about and doesn't know either).
+
+    ask: "import" (Scryfall is asked about every row the database can't settle, and for
+    the usual printing of cards given by name alone), "check" (only about the rows in
+    doubt), "preview" (the same, when there are at most ASK_MOST of them: a preview has to
+    come back at once) or "none".
+    A card's set and number in `cards` are put right where the database knows better (a
+    set written as its name becomes its code)."""
+    matcher, live = scanner.matcher, getattr(scanner, "live", None)
+    ix = card_index(matcher)
+    out: list = [None] * len(cards)
+    doubt: list[tuple[int, str, str]] = []    # (place, "name" | "printing" | "any", the printing asked for)
+
+    def say(c, kind, why, left_out=False):
+        if notes is not None:
+            notes.add(c.get("ln", 0), c.get("was") or c["n"], kind, why, left_out)
+
+    for i, c in enumerate(cards):
+        name = str(c["n"])
+        raw = str(c.get("set") or c.get("sn") or "").strip()
+        code = raw.upper() if raw.upper() in ix["sets"] else ix["set_names"].get(_fold(raw), "") if raw else ""
+        if code:
+            c["set"] = code                      # (Deckbox writes the set's name)
+        number = str(c.get("cn") or "").strip()
+        want = " ".join(x for x in (code or raw, f"#{number}" if number else "") if x)
+        canon = ix["names"].get(_fold(name) or name.lower())
+        if c.get("sid") and (card := matcher.find_card(c["sid"])):
+            if canon and canon != card.name:
+                say(c, "id", f"The Scryfall ID on this row is {card.name}, so it comes in as {card.name}")
+            out[i] = card
+            continue
+        there = None
+        if code and number:
+            there = ix["at"].get((code, number.lower())) or ix["at"].get((code, number.lower().lstrip("0")))
+        if there:
+            card_id, its_name = there
+            if canon is None or canon == its_name:
+                if canon is None and c.get("lang", "EN") == "EN":
+                    say(c, "renamed", f"{want} is {its_name}, so it comes in as {its_name}")
+                out[i] = matcher.find_card(card_id)
+                continue
+            # The name is one card and the number another. The name is what a person reads
+            # and checks; a number slips a column or a digit without anyone seeing.
+            mine = [p for p in ix["of"][canon] if p[1] == code]
+            if mine:
+                pick = _usual(mine)
+                say(c, "mixed", f"{want} is {its_name}. This comes in as {canon}, {code} #{pick[2]}")
+                out[i] = matcher.find_card(pick[0])
+                continue
+            say(c, "mixed", f"{want} is {its_name}, and {canon} isn't in {code}. Another printing of {canon} is used")
+            c["set"], c["cn"], raw, code, number = "", "", "", "", ""
+        if canon is None and raw and not number and (whole := ix["names"].get(_fold(f"{name} {raw}"))):
+            # A pasted "Hazmat Suit (Used)": the end of the name was taken for a set
+            c["was"], c["n"], c["set"], canon, raw, code = name, whole, "", whole, "", ""
+        if canon is None:
+            doubt.append((i, "name", want))
+        elif code and not number and (mine := [p for p in ix["of"][canon] if p[1] == code]):
+            out[i] = matcher.find_card(_usual(mine)[0])       # the set is known and the card is in it
+        elif raw:
+            doubt.append((i, "printing", want))
+        else:
+            doubt.append((i, "any", ""))
+
+    found, asked = {}, set()
+    in_doubt = [cards[i] for i, what, _ in doubt if what != "any"]
+    if live and ask == "import":
+        found = resolve(live, [cards[i] for i, _, _ in doubt], asked)
+    elif live and (ask == "check" or (ask == "preview" and len(in_doubt) <= ASK_MOST)):
+        found = resolve(live, in_doubt, asked)
+    later = ask == "preview" and bool(live) and len(in_doubt) > ASK_MOST   # the import itself will ask
+    unknown, suggested = set(), 0
+    for i, what, want in doubt:
+        c = cards[i]
+        name = str(c["n"])
+        canon = ix["names"].get(_fold(name) or name.lower())
+        if js := found.get(_key(c)):
+            card = card_from_scryfall(js)
+            same = _fold(name) in {_fold(card.name), *(_fold(face) for face in card.name.split(" // "))}
+            if canon is not None and not same and ix["names"].get(_fold(card.name)) != canon:
+                # Scryfall's card at that set and number is another card than the one named:
+                # the name is trusted here too, never the number without saying so.
+                code = (c.get("set") or "").upper()
+                pick = _usual([p for p in ix["of"][canon] if p[1] == code] or ix["of"][canon])
+                out[i] = matcher.find_card(pick[0])
+                say(c, "mixed", f"{want} is {card.name}. This comes in as {canon}, {pick[1]} #{pick[2]}")
+                continue
+            out[i] = card
+            matcher.remember(card)
+            live._remember(js)
+            if canon is None and not same and _is_printing(card, c) and c.get("lang", "EN") == "EN":
+                say(c, "renamed", f"{want} is {card.name}, so it comes in as {card.name}")
+            elif want and not _is_printing(card, c):
+                say(c, "printing", f"Scryfall has no {name} at {want}. It comes in as {card.name}, "
+                                   f"{card.set_code.upper()} #{card.collector_number}")
+            continue
+        answered = _key(c) in asked
+        if canon is not None:                    # the database has the card, in other printings
+            pick = _usual(ix["of"][canon])
+            out[i] = matcher.find_card(pick[0])
+            if what == "printing":
+                tail = (", and Scryfall doesn't know it either" if answered else
+                        ". Scryfall is asked when you import" if later else
+                        ", and Scryfall didn't answer" if live and ask != "none" else "")
+                say(c, "printing", f"{want} isn't a printing of {canon} in the card database{tail}. "
+                                   f"{'Otherwise it' if later else 'It'} comes in as {pick[1]} #{pick[2]}")
+            continue
+        near = ""
+        if suggested < SUGGEST_MOST:
+            suggested += 1
+            near = closest_name(ix, name)
+        hint = f". Closest name: {near}" if near else ""
+        if answered:
+            unknown.add(i)
+            say(c, "unknown", f"No card is called this{hint}")
+        else:
+            say(c, "unchecked", "It isn't in the card database" + (
+                ". Scryfall is asked when you import" if later else
+                ", and Scryfall didn't answer" if live and ask != "none" else "") + hint)
+    return out, unknown
+
+
+def _is_printing(card, c: dict) -> bool:
+    """Is this card the printing the row asked for (its set, and its number when it gave one)?"""
+    if (c.get("set") or "").upper() != card.set_code.upper():
+        return False
+    number = str(c.get("cn") or "").strip().lower()
+    return not number or number in (card.collector_number.lower(), card.collector_number.lower().lstrip("0")) \
+        or number.lstrip("0") == card.collector_number.lower()
+
+
+def to_rows(scanner, cards: list[dict], source: str, added: str, found: list | None = None) -> list[dict]:
+    """collection.csv rows for imported cards ({n, q, set, cn, f, pr}), each filled in from
+    the card it is (its picture, rarity and colors come with that). `found`: settle()'s
+    cards for them, when the caller has asked already."""
     live = getattr(scanner, "live", None)
-    found = resolve(live, cards)
+    if found is None:
+        found = settle(scanner, cards)[0]
     when = (added or datetime.now().isoformat(timespec="seconds"))[:19].replace("Z", "")
     if "T" not in when:
         when += "T12:00:00"
     rows = []
-    for c in cards:
-        js = found.get((c["n"], (c.get("set") or "").upper(), str(c.get("cn") or "")))
+    for c, card in zip(cards, found):
         foil = bool(c.get("f"))
         row = {"Name": c["n"], "Quantity": max(1, int(c.get("q") or 1)), "Set code": (c.get("set") or "").upper(),
                "Set name": "", "Collector number": str(c.get("cn") or ""), "Foil": "foil" if foil else "normal",
                "Rarity": "", "Scryfall ID": "", "Price CAD": "", "Price source": "", "Bin": "",
                "Scanned at": when, "Source": source}
-        if js:
-            card = card_from_scryfall(js)
-            scanner.matcher.remember(card)
-            if live:
-                live._remember(js)
+        if card is not None:
             row.update({"Name": card.name, "Set code": card.set_code.upper(), "Set name": card.set_name,
                         "Collector number": card.collector_number, "Rarity": card.rarity, "Scryfall ID": card.id})
             price, how = card_price(card, foil, scanner.vault, live)
@@ -161,6 +429,8 @@ def to_rows(scanner, cards: list[dict], source: str, added: str) -> list[dict]:
             row["Language"] = c["lang"]
         if c.get("px"):
             row["Proxy"] = "yes"
+        if c.get("tags"):
+            row["Tags"] = ", ".join(c["tags"])
         if price is not None:
             row["Price CAD"], row["Price source"] = f"{price:.2f}", how
         rows.append(row)
@@ -183,6 +453,8 @@ APPS = [
     ("ManaBox", {"manabox id"}),
     ("ManaBox", {"binder name", "binder type"}),
     ("SortR", {"scanned at", "set code"}),
+    ("SortR", {"price when scanned", "bin now"}),                 # its own spreadsheet with prices
+    ("ManaBox", {"purchase price currency"}),                     # a ManaBox file made by SortR, or by hand
 ]
 LIST_LINE = re.compile(r"^(?:(\d+)\s*x?\s+)?(.+?)(?:\s+[(\[]([A-Za-z0-9]{2,6})[)\]](?:\s+([A-Za-z0-9★†-]+))?)?"
                        r"(\s+\*[FE]\*)?\s*$")
@@ -198,12 +470,12 @@ def which_app(head: list[str]) -> str:
     return next((name for name, cols in APPS if cols <= have), "")
 
 
-def list_cards(text: str) -> list[dict]:
+def list_cards(text: str, notes: Notes | None = None) -> list[dict]:
     """Cards from a plain list, one per line: "4 Lightning Bolt", "1x Sol Ring (C21) 263",
     "2 Counterspell [MH2] *F*". Section titles and comments are skipped."""
     cards = []
     about = False    # under Arena's "About" title: its "Name ..." line is the deck's name, not a card
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if about and line.lower().startswith("name "):
             continue
@@ -211,10 +483,21 @@ def list_cards(text: str) -> list[dict]:
         if not line or line.startswith(("#", "//")) or line.rstrip(":").lower() in LIST_HEADS:
             continue
         m = LIST_LINE.match(line)
+        if notes is not None:
+            notes.raw[number] = line
         if not m or not m.group(2).strip():
+            if notes is not None:
+                notes.add(number, line, "empty", "This line has no card name", True)
             continue
-        cards.append({"n": m.group(2).strip(), "q": max(1, min(int(m.group(1) or 1), 9999)),
-                      "set": m.group(3) or "", "cn": m.group(4) or "", "f": 1 if m.group(5) else 0})
+        count = int(m.group(1) or 1)
+        if count < 1:
+            if notes is not None:
+                notes.add(number, line, "none", "The quantity is 0, so there is no card to add", True)
+            continue
+        if count > 9999 and notes is not None:
+            notes.add(number, line, "quantity", "The quantity is over 9,999, so it counts as 9,999")
+        cards.append({"n": m.group(2).strip(), "q": min(count, 9999), "set": m.group(3) or "", "cn": m.group(4) or "",
+                      "f": 1 if m.group(5) else 0, "ln": number})
     if not cards:
         raise ValueError("No cards found: use one card per line, like 4 Lightning Bolt")
     return cards
@@ -252,88 +535,201 @@ def _number(text: str) -> float:
     return n
 
 
-def read_import(text: str) -> tuple[list[dict], str]:
+def read_import(text: str, notes: Notes | None = None) -> tuple[list[dict], str]:
     """(cards, where the file came from) for anything the import box is given: a CSV from
     ManaBox, Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens or
     Helvault, or a plain list of cards. The columns may be split by commas, semicolons
-    (a spreadsheet in Europe), tabs or bars."""
+    (a spreadsheet in Europe), tabs or bars. `notes` gets every row that can't be taken as
+    it's written; each card carries the line it's on ("ln")."""
     text = _plain(text)
     if text.startswith("PK\x03\x04"):
         raise ValueError("That is a spreadsheet workbook, not a CSV. Save it as CSV (File > Save as) and import that")
     first = next((ln for ln in text.splitlines() if ln.strip()), "")
     said = re.fullmatch(r'\s*"?sep=(.)"?\s*', first, re.I)       # Dragon Shield's first line names the separator
+    skipped = 0
     if said:
+        skipped = text[:text.index(first)].count("\n")           # so the lines keep the numbers they have in the file
         text = text.split(first, 1)[1]
         first = next((ln for ln in text.splitlines() if ln.strip()), "")
     for sep in dict.fromkeys(([said.group(1)] if said else []) + list(SEPARATORS)):
         head = [h.strip().lower() for h in _cells(first, sep)]
         if NAME_COLUMNS & set(head):
-            return manabox_cards(text, sep), which_app(head) or "a CSV file"
+            if notes is not None:
+                notes.sep, notes.said = sep, bool(said)
+            return manabox_cards(text, sep, notes, skipped), which_app(head) or "a CSV file"
     if re.search(r",\S", first) or "\t" in first or ";" in first:   # a table, not a list of names
         raise ValueError("This file has no Name column, so the cards can't be read")
-    return list_cards(text), "a list of cards"
+    return list_cards(text, notes), "a list of cards"
 
 
-def manabox_cards(text: str, sep: str = ",") -> list[dict]:
+def manabox_cards(text: str, sep: str = ",", notes: Notes | None = None, skipped: int = 0) -> list[dict]:
     """The cards in a ManaBox CSV export (or any CSV with a Name column: the column names
     of Moxfield, Archidekt, Deckbox, TCGplayer, Dragon Shield, Delver Lens and Helvault
-    are all known here)."""
+    are all known here). `skipped`: lines of the file that came before this text."""
     try:
-        rows = [r for r in csv.reader(io.StringIO(_plain(text)), delimiter=sep) if any(x.strip() for x in r)]
+        reader = csv.reader(io.StringIO(_plain(text)), delimiter=sep)
+        rows, last = [], 0
+        for r in reader:
+            if any(x.strip() for x in r):
+                rows.append((last + 1 + skipped, r))      # the line the row starts on
+            last = reader.line_num
     except csv.Error as e:
         raise ValueError(f"This file can't be read as a table ({e}). Export it again as a CSV") from None
     if len(rows) < 2:
         raise ValueError("The file has no card rows")
-    head = [h.strip().lower() for h in rows[0]]
+    head = [h.strip().lower() for h in rows[0][1]]
+    money = region.current()["currency"]     # the account's own (CAD in Canada)
 
     def col(*names):
         return next((head.index(n) for n in names if n in head), -1)
+
+    def note(line, text, kind, why, left_out=False):
+        if notes is not None:
+            notes.add(line, text, kind, why, left_out)
 
     i_name, i_qty = col("name", "card name", "card"), col("quantity", "count", "qty", "quantityx", "amount")
     i_set = col("set code", "edition code", "set_code", "edition", "set")
     i_cn = col("collector number", "card number", "collector's number", "collector_number", "number")
     i_foil = col("foil", "finish", "printing", "extras")
-    i_price, i_cur, i_proxy = col("purchase price", "price cad"), col("purchase price currency"), col("proxy")
-    i_cond, i_lang = col("condition"), col("language")
+    # (what was paid: SortR's own spreadsheet calls it "Paid each"; its "Price CAD" there is today's price)
+    i_price, i_cur, i_proxy = col("purchase price", "paid each", "price cad"), col("purchase price currency"), col("proxy")
+    i_cond, i_lang, i_tags = col("condition"), col("language"), col("tags")
     i_sid = col("scryfall id", "scryfall_id")
     if i_name < 0:
         raise ValueError("This doesn't look like a ManaBox export: it has no Name column")
+    if notes is not None:
+        notes.head = [h.strip() for h in rows[0][1]]
+    # ManaBox grades like Cardmarket: its "played" is the grade below "good" (heavily played),
+    # where the other apps' "Played" is moderately played.
+    manabox = bool({"manabox id", "purchase price currency", "binder type"} & set(head))
     cards = []
-    for r in rows[1:]:
+    for line, r in rows[1:]:
         cell = lambda i: r[i].strip() if 0 <= i < len(r) else ""   # noqa: E731
         name = cell(i_name)
+        if notes is not None:
+            notes.raw[line] = r
         if not name:
+            note(line, sep.join(x.strip() for x in r if x.strip()), "empty", "This row has no card name", True)
             continue
         if "\n" in name:   # no card's name runs over two lines: a quote opened and never closed
             raise ValueError(f'A quote mark (") near "{name.splitlines()[0][:40]}" never closes, so the rows '
                              "after it can't be read. Fix that row and import the file again")
-        try:
-            q = max(1, min(int(_number(cell(i_qty))), 9999))
-        except (ValueError, OverflowError):
-            q = 1
-        price = None
-        if cell(i_price) and (i_cur < 0 or cell(i_cur) in ("", "CAD")):
+        q, wrote = 1, cell(i_qty)
+        if wrote:
             try:
-                price = _number(cell(i_price))
-            except ValueError:
-                pass
+                count = _number(wrote)
+            except (ValueError, OverflowError):
+                note(line, name, "quantity", f'The quantity "{wrote[:20]}" isn\'t a number, so it counts as 1')
+            else:
+                if count < 1:
+                    note(line, name, "none", f"The quantity is {wrote[:20]}, so there is no card to add", True)
+                    continue
+                if count > 9999:
+                    note(line, name, "quantity", f"The quantity {wrote[:20]} is over 9,999, so it counts as 9,999")
+                q = min(int(count), 9999)
+        price, wrote = None, cell(i_price)
+        if wrote and wrote.lower() not in NO_PRICE:
+            if i_cur >= 0 and cell(i_cur).upper() not in ("", money):
+                note(line, name, "currency", f"The price paid is in {cell(i_cur)[:8]}, not {money}, so it isn't kept")
+            else:
+                try:
+                    price = _number(wrote)
+                except ValueError:
+                    note(line, name, "price", f'The price "{wrote[:20]}" isn\'t a number, so it is left blank')
+                else:
+                    if price < 0:
+                        note(line, name, "price", f"The price {wrote[:20]} is below zero, so it is left blank")
+                        price = None
         code = cell(i_set)
         card = {"n": name, "q": q, "set": code if re.fullmatch(r"[A-Za-z0-9]{2,6}", code) else "", "cn": cell(i_cn),
-                "f": 1 if cell(i_foil).lower() not in ("", "normal", "nonfoil", "non-foil", "no", "false", "0") else 0}
+                "f": 1 if cell(i_foil).lower() not in ("", "normal", "nonfoil", "non-foil", "no", "false", "0") else 0,
+                "ln": line}
+        if code and not card["set"]:
+            card["sn"] = code     # a set's name (Deckbox writes those): settle() turns it into the code
         if re.fullmatch(r"[0-9a-fA-F-]{36}", cell(i_sid)):
             card["sid"] = cell(i_sid).lower()
         if price is not None:
             card["pr"] = price
         if cell(i_cond):
-            card["cond"] = condition_code(cell(i_cond))
+            card["cond"] = "HP" if manabox and cell(i_cond).lower() == "played" else condition_code(cell(i_cond))
         if cell(i_lang):
             card["lang"] = language_code(cell(i_lang))
         if cell(i_proxy).lower() in ("true", "yes", "1"):
             card["px"] = 1   # kept, marked as a proxy (worth nothing)
+        if tags := [t for t in dict.fromkeys(clean_tag(x) for x in cell(i_tags).split(",")) if t][:MAX_TAGS]:
+            card["tags"] = tags
         cards.append(card)
     if not cards:
         raise ValueError("The file has no card rows")
     return cards
+
+
+# --- What the preview of an import says ---------------------------------------------------------
+
+def preview(cards: list[dict], app_name: str, notes: Notes, unknown: set) -> dict:
+    """What the Collection page shows before anything is added: how many cards, from which
+    app, and every row that can't come in the way it's written."""
+    order = list(KINDS)
+    listed = sorted(notes, key=lambda n: (order.index(n["kind"]), n["line"]))
+    counts: dict[str, int] = {}
+    for n in listed:
+        counts[n["kind"]] = counts.get(n["kind"], 0) + 1
+    shown, room = [], PROBLEMS_SHOWN
+    for kind in order:                    # every kind gets its share of the room, the worst first
+        rows = [n for n in listed if n["kind"] == kind][:max(20, room)]
+        shown += rows
+        room = max(0, room - len(rows))
+    return {
+        "cards": sum(c["q"] for c in cards), "rows": len(cards), "app": app_name,
+        "repeats": [f"{c['q']}x {c['n']}" for c in cards
+                    if c["q"] >= 5 and c["n"].lower() not in ca_prices.BASICS][:12],
+        "problems": shown,
+        "problem_rows": len({n["line"] for n in notes}),
+        "kinds": [{"kind": k, "label": KINDS[k], "rows": counts[k]} for k in order if k in counts],
+        "left_out": sum(1 for n in notes if n["left_out"]),         # never added: no name, a quantity of 0
+        "unknown": len(unknown),                                    # not cards: left out too, unless asked for
+        "unknown_cards": sum(cards[i]["q"] for i in unknown),
+    }
+
+
+def rows_to_mend(notes: Notes) -> tuple[str, str]:
+    """(text, file name): the rows an import leaves out, as a file to put right and import
+    again. A table keeps its columns and gets a Problem column at the end; a list gets
+    each line with the reason on a # line above it (the import skips those)."""
+    why: dict[int, str] = {}
+    for n in notes:
+        if n["left_out"] or n["kind"] == "unknown":
+            why.setdefault(n["line"], n["why"])
+    if not why:
+        return "", ""
+    if notes.head is None:
+        return "".join(f"# Line {line}: {why[line]}\n{notes.raw.get(line, '')}\n" for line in sorted(why)), "lines-to-fix.txt"
+    out = io.StringIO()
+    if notes.said:
+        out.write(f"sep={notes.sep}\n")
+    w = csv.writer(out, delimiter=notes.sep, lineterminator="\n")
+    w.writerow(notes.head + ["Problem"])
+    for line in sorted(why):
+        cells = list(notes.raw.get(line) or [])
+        w.writerow(cells[:len(notes.head)] + [""] * (len(notes.head) - len(cells)) + [f"Line {line}: {why[line]}"])
+    return out.getvalue(), "rows-to-fix.csv"
+
+
+def _price_soon(scanner, card_ids: list[str]) -> None:
+    """Fetch today's Scryfall prices of cards an import just added, in the background: the
+    import itself read them from the card database, whose prices are as old as its last
+    update. (The twice-a-day refresh would get to them within hours anyway.)"""
+    live = getattr(scanner, "live", None)
+    todo = [i for i in dict.fromkeys(card_ids) if len(i) == 36]
+    if not live or not todo:
+        return
+
+    def work():
+        try:
+            live.fetch_many(todo)
+        except Exception:     # Scryfall stopped answering part way: the next refresh carries on
+            pass
+    threading.Thread(target=work, name="import-prices", daemon=True).start()
 
 
 # --- Sources ---------------------------------------------------------------------------------
@@ -413,6 +809,7 @@ def import_vault(scanner, data: dict) -> dict:
         new_rows += to_rows(scanner, cards, name, str(batch.get("added") or ""))
         did["sources"] += 1
         did["cards"] += sum(max(1, int(c.get("q") or 1)) for c in cards)
+    forget_index(scanner.matcher)
     if new_rows:
         with scanner.lock:
             append_rows(accounts.collection_csv(), new_rows)
@@ -902,26 +1299,55 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
 
     @app.post("/api/sources/manabox")
     def sources_manabox():
-        """{csv: the file's text, name: what to call this source}."""
+        """{csv: the file's text, name: what to call this source}. With "preview": true
+        nothing is added: the answer says how many cards there are and lists every row
+        that can't come in the way it's written (see settle). "skip_unknown": true leaves
+        out the rows that aren't cards anyone knows; without it they come in by name
+        alone. "to_mend": true answers with the rows left out, as a file to put right and
+        import again."""
         js = body()
+        notes = Notes()
         try:
-            cards, app_name = read_import(str(js.get("csv") or ""))
+            cards, app_name = read_import(str(js.get("csv") or ""), notes)
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         if len(cards) > MAX_IMPORT:
             return jsonify({"error": f"That is {len(cards)} rows: import up to {MAX_IMPORT} at a time"}), 400
         if js.get("preview"):
-            return jsonify({"cards": sum(c["q"] for c in cards), "rows": len(cards), "app": app_name,
-                            "repeats": [f"{c['q']}x {c['n']}" for c in cards
-                                        if c["q"] >= 5 and c["n"].lower() not in ca_prices.BASICS][:12]})
+            _, unknown = settle(scanner, cards, notes, "preview")
+            seen = preview(cards, app_name, notes, unknown)
+            seen["online"] = bool(getattr(scanner, "live", None))    # can Scryfall be asked at all?
+            forget_index_later(scanner.matcher)
+            return jsonify(seen)
+        if js.get("to_mend"):
+            settle(scanner, cards, notes, "check")
+            forget_index_later(scanner.matcher)
+            text, file_name = rows_to_mend(notes)
+            if not text:
+                return jsonify({"error": "No row of this file is left out"}), 404
+            return Response(text, mimetype="text/csv" if file_name.endswith(".csv") else "text/plain",
+                            headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
+        found, unknown = settle(scanner, cards, notes, "import")
+        left_out = sum(1 for n in notes if n["left_out"])
+        if js.get("skip_unknown") is True and unknown:
+            left_out += len(unknown)
+            keep = [i for i in range(len(cards)) if i not in unknown]
+            cards, found = [cards[i] for i in keep], [found[i] for i in keep]
+            if not cards:
+                return jsonify({"error": "None of these rows is a card SortR or Scryfall knows, so nothing was imported"}), 400
         with scanner.lock:
             rows = read_rows(accounts.collection_csv())
         name = unique_source(rows, js.get("name"))
-        new = to_rows(scanner, cards, name, "")
+        new = to_rows(scanner, cards, name, "", found)
         with scanner.lock, COLLECTION_LOCK:
             append_rows(accounts.collection_csv(), new)
             rows = read_rows(accounts.collection_csv())
-        return jsonify({"source": name, "cards": sum(c["q"] for c in cards), "sources": sources(rows)})
+        forget_index(scanner.matcher)       # (tens of megabytes on every card: only an import needs it)
+        _price_soon(scanner, [r["Scryfall ID"] for r in new if r["Scryfall ID"]])
+        return jsonify({"source": name, "cards": sum(c["q"] for c in cards), "sources": sources(rows),
+                        "left_out": left_out,                                    # rows that weren't added
+                        "by_name": sum(1 for card in found if card is None),     # added without a known card
+                        "other_printing": sum(1 for n in notes if n["kind"] in ("printing", "mixed"))})
 
     @app.post("/api/sources/remove")
     def sources_remove():

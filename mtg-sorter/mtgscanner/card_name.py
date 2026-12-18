@@ -63,12 +63,15 @@ def name_keys(matcher) -> dict:
         return keys
     keys = {}
     try:
-        with matcher._lock:
-            rows = matcher.conn.execute("SELECT DISTINCT name FROM cards").fetchall()
+        if callable(getattr(matcher, "names", None)):
+            rows = matcher.names()      # a pile's matcher (database.SetView) lists its sets' names only
+        else:
+            with matcher._lock:
+                rows = [r[0] for r in matcher.conn.execute("SELECT DISTINCT name FROM cards")]
     except Exception:
         log.exception("Couldn't list the card names")
         rows = []
-    for (name,) in rows:
+    for name in rows:
         for face in str(name).split(" // "):
             k = _key(face)
             if len(k) >= MIN_LETTERS:
@@ -81,7 +84,18 @@ def name_keys(matcher) -> dict:
 
 
 def lookup(matcher, text: str) -> tuple[str | None, float]:
-    """(the card name this text is, how alike) or (None, 0)."""
+    """(the card name this text is, how alike) or (None, 0). With a pile's matcher
+    (database.SetView) the pile's names come first: among a few hundred names a line read
+    with a letter wrong is still one card's. A name the pile doesn't have is then looked up
+    among every card (a card of another set that got into the pile)."""
+    found = _lookup(matcher, text)
+    wider = getattr(matcher, "base", None)
+    if found[0] is None and wider is not None:
+        return _lookup(wider, text)
+    return found
+
+
+def _lookup(matcher, text: str) -> tuple[str | None, float]:
     keys = name_keys(matcher)
     k = _key(text)
     if len(k) < MIN_LETTERS:
@@ -106,7 +120,16 @@ def lookup(matcher, text: str) -> tuple[str | None, float]:
 def typed(matcher, text: str) -> str | None:
     """The card name someone typed for a card the camera couldn't read: the name itself
     whatever its capitals and punctuation, else the one name clearly closest to it (a
-    typo, a missing word). None when no name, or more than one, is that close."""
+    typo, a missing word). None when no name, or more than one, is that close. With a
+    pile's matcher the pile's names are tried first, then every card's."""
+    found = _typed(matcher, text)
+    wider = getattr(matcher, "base", None)
+    if found is None and wider is not None:
+        return _typed(wider, text)
+    return found
+
+
+def _typed(matcher, text: str) -> str | None:
     keys = name_keys(matcher)
     k = _key(str(text or ""))
     if len(k) < 2:

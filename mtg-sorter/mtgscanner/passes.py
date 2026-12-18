@@ -238,6 +238,18 @@ def from_start(body: dict, machine=None) -> tuple[dict | None, bool]:
     return rules, save and first
 
 
+def later_step(body: dict) -> bool:
+    """Is this start a later step of sorting in passes? Its cards were saved by step 1 (or
+    belong to step 1's run), so its own run never offers to add them (run_add.py)."""
+    asked = body.get("pass")
+    if not isinstance(asked, dict):
+        return False
+    try:
+        return int(asked.get("step", 1)) != 1
+    except (TypeError, ValueError):
+        return True
+
+
 def add_passes_routes(app, machine, web_dir):
     @app.get("/machine/passes")
     def passes_page():

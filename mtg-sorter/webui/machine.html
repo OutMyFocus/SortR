@@ -214,6 +214,7 @@
       <label class="inline" title="For cards that are in your collection already: they're read and dropped into their bins, and not saved a second time. Stays on until you untick it, here or on the Scan page"><input type="checkbox" id="sortNoSave"> Already in my collection (sort only)</label>
     </div>
     <div class="sort-saving" id="sortSaving" role="status"></div>
+    <div class="sort-saving" id="sortSets" data-mode="sets" role="status"></div>
     <p class="sub">More piles than bins (every color, A to Z)? <a href="/machine/passes">Sort in passes</a>.</p>
     <p class="sub" id="sortStatus"></p>
     <div class="row" id="sortWait" hidden>
@@ -231,10 +232,16 @@
       </a>
     </div>
     <p class="sub" id="sortTally"></p>
+    <div class="row" id="sortAsk" hidden>
+      <span class="sub" id="sortAskText"></span>
+      <a class="btn" id="sortAskReview" href="/scan">Review first</a>
+      <button class="btn" id="sortAskAll">Add them all</button>
+      <button class="btn ghost" id="sortAskLeave">Leave them out</button>
+    </div>
     <table id="sortTable" hidden><thead><tr><th>#</th><th>Card</th><th>Price</th><th>Bin</th><th>Result</th><th>Time</th></tr></thead><tbody></tbody></table>
     <details id="pastRuns">
       <summary>Past runs</summary>
-      <p class="sub">The sorter keeps a record of its last runs: how many cards, how many it saved, how long it took, and a picture of every card it couldn't read.</p>
+      <p class="sub">The sorter keeps a record of its last runs: how many cards, how many it saved, how long it took, and a picture of every card it couldn't read. A run that sorted without saving can still be added to your collection from here.</p>
       <table hidden><thead><tr><th>When</th><th>Cards</th><th>Saved</th><th>Time</th><th>How it ended</th><th>Unread cards</th></tr></thead><tbody></tbody></table>
       <p class="sub" id="pastRunsNone" hidden>No runs are kept yet.</p>
     </details>
@@ -561,7 +568,7 @@ tuneApi("/api/machine/tune").then(showTune).catch(() => {});
 let sortTimer = null;
 const money = (v) => v == null ? "-" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v).toFixed(2);
 // What a run does with its cards, always in view beside Start sorting.
-let scanProxy = false, lastSort = null;
+let scanProxy = false, scanSets = [], scanSetsBin = null, lastSort = null;
 function showSaving() {
   const running = !!lastSort?.running;
   const proxy = running && typeof lastSort.proxy === "boolean" ? lastSort.proxy : scanProxy;
@@ -571,8 +578,14 @@ function showSaving() {
   $("sortSaving").textContent = mode === "off" ? "Saving: OFF. Cards are sorted, not added to your collection."
     : mode === "proxy" ? "Saving: ON, as proxies (Proxy is on, on the Scan page)."
     : "Saving: ON. Cards are added to your collection.";
+  // The sets picked for the pile on the Scan page count for a run too: said here, so a
+  // forgotten pick is no surprise
+  const sets = running && Array.isArray(lastSort.sets) ? lastSort.sets : scanSets;
+  const others = running && Array.isArray(lastSort.sets) ? lastSort.sets_bin : scanSetsBin;
+  $("sortSets").textContent = sets.length
+    ? `Sets: only ${sets.join(", ")} (picked on the Scan page). A card of another set goes to ${others ? `bin ${others}` : "the unread bin"}.` : "";
 }
-fetch("/api/state").then((r) => r.json()).then((s) => { scanProxy = !!s.proxy; showSaving(); }).catch(() => {});
+fetch("/api/state").then((r) => r.json()).then((s) => { scanProxy = !!s.proxy; scanSets = s.sets || []; scanSetsBin = s.sets_bin ?? null; showSaving(); }).catch(() => {});
 function showSort(d) {
   if (!d.error) { lastSort = d; showSaving(); }
   if (d.error) { $("sortStatus").textContent = d.error; return; }
@@ -583,7 +596,17 @@ function showSort(d) {
   $("sortTally").textContent = (d.tally || []).map((t) => `Bin ${t.bin} (${t.label}): ${t.cards}`).join(" · ") + wanted + (d.warning ? ` — ${d.warning}` : "");
   $("sortTable").hidden = cards.length === 0;
   $("sortTable").querySelector("tbody").innerHTML = cards.slice().reverse().map((k) =>
-    `<tr><td>${k.n}</td><td>${k.name ? `${k.name} <small>${k.set || ""} ${k.number || ""}${k.foil ? " · foil" : ""}</small>` : (k.status === "none" ? "nothing came out" : "not recognized")}${k.status === "unsure" ? " <small>(unsure)</small>" : ""}${k.picture ? ` <small><a href="/api/machine/sort/picture/${k.n}" target="_blank" rel="noopener">what the camera saw</a></small>` : ""}</td><td>${money(k.price)}</td><td>${k.bin == null ? "-" : `${k.bin} ${k.bin_label || ""}`}</td><td>${k.status === "none" ? "no card" : (k.dropped === false ? "still on the bed" : (k.drop_tries > 1 ? "dropped (2nd try)" : "dropped"))}</td><td>${k.seconds ?? "-"} s${k.seconds_reading != null ? ` <small>(read ${k.seconds_reading} s${k.dimmed ? ", dimmed" : ""}${k.by_name ? ", by its name" : ""}${k.tilt >= 8 ? `, lay ${Math.round(k.tilt)}° crooked` : ""}${Math.abs(k.aside || 0) >= 0.1 ? `, ${Math.round(Math.abs(k.aside) * 100)} % to the ${k.aside > 0 ? "right" : "left"}` : ""})</small>` : ""}</td></tr>`).join("");
+    `<tr><td>${k.n}</td><td>${k.name ? `${k.name} <small>${k.set || ""} ${k.number || ""}${k.foil ? " · foil" : ""}</small>` : (k.status === "none" ? "nothing came out" : "not recognized")}${k.status === "unsure" ? " <small>(unsure)</small>" : ""}${k.other_set ? " <small>(other set)</small>" : ""}${k.picture ? ` <small><a href="/api/machine/sort/picture/${k.n}" target="_blank" rel="noopener">what the camera saw</a></small>` : ""}</td><td>${money(k.price)}</td><td>${k.bin == null ? "-" : `${k.bin} ${k.bin_label || ""}`}</td><td>${k.status === "none" ? "no card" : (k.dropped === false ? "still on the bed" : (k.drop_tries > 1 ? "dropped (2nd try)" : "dropped"))}</td><td>${k.seconds ?? "-"} s${k.seconds_reading != null ? ` <small>(read ${k.seconds_reading} s${k.dimmed ? ", dimmed" : ""}${k.by_name ? ", by its name" : ""}${k.tilt >= 8 ? `, lay ${Math.round(k.tilt)}° crooked` : ""}${Math.abs(k.aside || 0) >= 0.1 ? `, ${Math.round(Math.abs(k.aside) * 100)} % to the ${k.aside > 0 ? "right" : "left"}` : ""})</small>` : ""}</td></tr>`).join("");
+  // A run that sorted without saving: its cards can still be added (run_add.py)
+  const loose = (d.running || d.save !== false || !d.id || d.left || d.saved_before) ? []
+    : cards.filter((k) => k.status === "saved" && k.resort && !k.added);
+  $("sortAsk").hidden = !loose.length;
+  if (loose.length) {
+    $("sortAsk").dataset.run = d.id;
+    $("sortAskText").textContent = `Sort only: ${loose.length} card${loose.length === 1 ? " was" : "s were"} read and not saved. Add ${loose.length === 1 ? "it" : "them"} to your collection?`;
+    $("sortAskReview").href = `/scan?run=${encodeURIComponent(d.id)}`;
+    $("sortAskAll").textContent = loose.length === 1 ? "Add it" : `Add all ${loose.length}`;
+  }
   const w = d.running && d.waiting;
   $("sortWait").hidden = !w;
   if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;
@@ -613,6 +636,16 @@ $("sortNameForm").onsubmit = async (e) => {
   toast(`Taken as ${d.named || name}`);
   showSort(d);
 };
+for (const [id, body, said] of [["sortAskAll", {}, null], ["sortAskLeave", { leave: true }, "Left out. The run keeps its Add link under Past runs."]])
+  $(id).onclick = async () => {
+    if ($(id).disabled) return;
+    $(id).disabled = true;
+    const out = await tuneApi(`/api/machine/sort/runs/${$("sortAsk").dataset.run}/add`, body);
+    $(id).disabled = false;
+    if (out.error) return toast(out.error);
+    toast(said || `${out.added} card${out.added === 1 ? "" : "s"} added to your collection.`);
+    showSort(await tuneApi("/api/machine/sort"));
+  };
 tuneApi("/api/machine/sort").then(showSort).catch(() => {});
 // Sort only stays as it was left, on this page and the Scan page, until it is unticked
 tuneApi("/api/machine/sort/only").then((d) => { if (typeof d.sort_only === "boolean") $("sortNoSave").checked = d.sort_only; showSaving(); }).catch(() => {});
@@ -688,7 +721,10 @@ pollTest();
       const when = r.started_at ? new Date(r.started_at * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : r.id;
       const share = r.cards ? ` (${Math.round(100 * r.saved / r.cards)} %)` : "";
       const pace = r.cards && r.seconds ? ` <small>(${Math.round(r.seconds / r.cards)} s a card)</small>` : "";
-      return `<tr><td>${esc(when)}</td><td>${r.cards}</td><td>${r.saved}${share}</td><td>${span(r.seconds)}${pace}</td><td>${esc(r.running ? "still going" : r.done || "-")}</td><td>${r.unread ? `<a href="#" data-run="${esc(r.id)}">${r.unread} unread</a>` : "none"}<div class="past-pics" hidden></div></td></tr>`;
+      // a run that sorted without saving: what it read can still be added, on the Scan page's review list
+      const kept = r.save === false && !r.running
+        ? ` <small>read, not saved${r.added ? `, ${r.added} added since` : ""}</small>${r.to_add ? ` <a href="/scan?run=${esc(r.id)}">Add ${r.to_add} to my collection</a>` : ""}` : "";
+      return `<tr><td>${esc(when)}</td><td>${r.cards}</td><td>${r.saved}${share}${kept}</td><td>${span(r.seconds)}${pace}</td><td>${esc(r.running ? "still going" : r.done || "-")}</td><td>${r.unread ? `<a href="#" data-run="${esc(r.id)}">${r.unread} unread</a>` : "none"}<div class="past-pics" hidden></div></td></tr>`;
     }).join("");
   }
   box.addEventListener("toggle", () => { if (box.open) load(); });

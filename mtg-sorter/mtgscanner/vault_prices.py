@@ -17,6 +17,8 @@ next price check has looked them up again.
 
 import json
 import logging
+import re
+from datetime import datetime
 from pathlib import Path
 
 from . import exact
@@ -31,6 +33,7 @@ STORE_NAMES = {"f2f": "Face to Face Games", "401": "401 Games", "myth": "The Myt
 class VaultPrices:
     def __init__(self, data: dict):
         self.date = data.get("date", "")
+        self.checked = data.get("checked", "")      # when the whole check ran (2026-12-14T03:10:00)
         self.by_name = data.get("prices", {})       # name -> {store: [price, in_stock, foil_price]}
         self.by_printing = data.get("printings", {})  # "name|SET|cn|foil" -> [price, in_stock, store, date found]
         if not isinstance(self.by_name, dict):
@@ -55,6 +58,25 @@ class VaultPrices:
         """Become these newer prices, in place: every scanner that holds this object (the
         machine's, each phone's) prices with them from now on."""
         self.date, self.by_name, self.by_printing = newer.date, newer.by_name, newer.by_printing
+        self.checked = getattr(newer, "checked", "")
+
+    def day(self) -> str:
+        """The day of the whole check as 2026-12-14 ("" when the file doesn't say)."""
+        if _DAY.match(str(self.checked or "")):
+            return str(self.checked)[:10]
+        try:       # an older file, or one from Commander Vault: only "Dec 14, 2026"
+            return datetime.strptime(str(self.date), "%b %d, %Y").date().isoformat()
+        except ValueError:
+            return ""
+
+    def price_date(self, card: Card, foil: bool) -> str:
+        """The day the price that price() gives was found at the store: this printing's own
+        day (the daily check of valuable cards finds some again between the weekly ones),
+        else the day of the whole check."""
+        row = self.printing(card, foil)
+        if row and len(row) > 3 and _DAY.match(str(row[3] or "")):
+            return str(row[3])[:10]
+        return self.day()
 
     def printing(self, card: Card, foil: bool) -> list | None:
         """The weekly check's row for this exact printing: [price, in stock, store, ...]."""
@@ -92,6 +114,9 @@ class VaultPrices:
             return None
         _, price, store = min(others)
         return price, store
+
+
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def printing_key(name: str, set_code: str, number: str, foil: bool) -> str:

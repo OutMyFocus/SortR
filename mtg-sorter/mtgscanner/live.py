@@ -65,6 +65,7 @@ class Live:
         self.fetch = fetch
         self._lock = threading.Lock()
         self._cards: dict[str, tuple[float, dict | None]] = {}   # id -> (fetched at, card json or None if it failed)
+        self._got: dict[str, float] = {}     # id -> when Scryfall really gave the answer that is kept (a price's day)
         self._pending: set[str] = set()
         self._last_request = 0.0
         self._pool = ThreadPoolExecutor(max_workers=2)
@@ -101,7 +102,9 @@ class Live:
 
     def _remember(self, js: dict) -> None:
         with self._lock:
-            self._cards[js["id"]] = (time.time(), js)
+            now = time.time()
+            self._cards[js["id"]] = (now, js)
+            self._got[js["id"]] = now
 
     # --- Cards and prices ------------------------------------------------------------
 
@@ -126,7 +129,9 @@ class Live:
         with self._lock:
             # Keep the old answer if this refresh failed: stale prices beat no prices.
             if js is None and (old := self._cards.get(card_id)) and old[1]:
-                js = old[1]
+                js = old[1]        # (its prices keep the day they were really fetched)
+            elif js is not None:
+                self._got[card_id] = time.time()
             self._cards[card_id] = (time.time(), js)
         return js
 
@@ -156,6 +161,12 @@ class Live:
         """Cached Scryfall prices for a card (never waits on the network)."""
         js = self._cached(card_id)
         return js.get("prices") if js else None
+
+    def priced_at(self, card_id: str) -> float | None:
+        """When Scryfall gave the prices that prices() returns (seconds, like time.time()).
+        A refresh that failed keeps the old prices, and their old time."""
+        with self._lock:
+            return self._got.get(card_id) if (self._cards.get(card_id) or (0, None))[1] else None
 
     def finishes(self, card_id: str) -> list | None:
         """The finishes this printing was made in (nonfoil, foil, etched), when it was fetched."""

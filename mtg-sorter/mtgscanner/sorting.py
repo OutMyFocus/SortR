@@ -1,6 +1,8 @@
 """Decide which bin a card goes into. Set the bins on the Bins page (sort_rules.py);
 without saved rules they're the price bins in config.py."""
 
+import time
+
 from . import config, exchange, region, sort_rules
 from .database import Card
 from .vault_prices import VaultPrices
@@ -62,41 +64,55 @@ def card_price(card: Card, foil: bool, vault: VaultPrices | None = None, live=No
     it up already: finding it again for every card was 40 % of the time a collection of
     8,000 cards took to load.
     """
+    return card_price_dated(card, foil, vault, live, place)[:2]
+
+
+def _day(seconds: float | None) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(seconds)) if seconds else ""
+
+
+def card_price_dated(card: Card, foil: bool, vault: VaultPrices | None = None, live=None,
+                     place: dict | None = None) -> tuple[float | None, str, str]:
+    """card_price(), and the day that price is from as 2026-12-14: the day the store was
+    asked, or the day Scryfall gave it. "" when nobody noted the day (the price saved with
+    the card database, which is as old as the database's last update)."""
     place = place or region.current()
     market, currency = place["market"], place["currency"]
     if market == region.CANADA and vault and (found := vault.price(card, foil)):
+        day = vault.price_date(card, foil) if hasattr(vault, "price_date") else ""
         if currency == "CAD":
-            return found
+            return found[0], found[1], day
         converted = region.convert(found[0], "CAD", currency)
-        return (converted, found[1] + f", converted to {currency}") if converted is not None else (None, "")
+        return (converted, found[1] + f", converted to {currency}", day) if converted is not None else (None, "", "")
     finishes = live.finishes(card.id) if live and hasattr(live, "finishes") else None
     today = live.prices(card.id) if live else None
+    fetched = _day(live.priced_at(card.id)) if today and hasattr(live, "priced_at") else ""
     if market == region.CARDMARKET and today:
         eur, note = _pick(today, foil, finishes, "eur")
         if eur is not None:
             value = region.convert(eur, "EUR", currency)
             if value is not None:
                 how = "Cardmarket price" + ("" if currency == "EUR" else f" × {exchange.rate('EUR', currency):.2f}")
-                return value, how + (", " + note if note else "")
-    usd, note, source = None, "", ""
+                return value, how + (", " + note if note else ""), fetched
+    usd, note, source, day = None, "", "", ""
     if today:
         usd, note = _pick(today, foil, finishes, "usd")
-        source = "Scryfall today"
+        source, day = "Scryfall today", fetched
     if usd is None:
         usd, note = _pick({"usd": card.price_usd, "usd_foil": card.price_usd_foil}, foil, finishes)
-        source = "Scryfall"
+        source, day = "Scryfall", ""
     if usd is None:
-        return None, ""
+        return None, "", ""
     if market == region.TCGPLAYER:
         source = "TCGplayer" + (" today" if source.endswith("today") else "")
     if currency == "CAD":
         rate = config.USD_TO_CAD
-        return round(usd * rate, 2), f"{source} US price × {rate:.2f}{', ' + note if note else ''}"
+        return round(usd * rate, 2), f"{source} US price × {rate:.2f}{', ' + note if note else ''}", day
     value = region.convert(usd, "USD", currency)
     if value is None:
-        return None, ""
+        return None, "", ""
     words = f"{source} US price" + ("" if currency == "USD" else f" × {exchange.rate('USD', currency):.2f}")
-    return value, words + (", " + note if note else "")
+    return value, words + (", " + note if note else ""), day
 
 
 def bin_for(card: Card, foil: bool, price: float | None, rules: dict | None = None, copy: int | None = None,

@@ -45,7 +45,7 @@ from mtgscanner.database import Card, Matcher, fingerprint_distance, open_matche
 from mtgscanner.vision import (_order_corners, bare_look, card_in_mask, changed_mask, changed_share, fill_outlines,
                                fingerprint, warp_card)
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, applog, assets, backups, demo, exchange, logins, machine_account, offers, pi_sync, prefs, region, security, push, sort_rules, speed, system, wishlist
+from mtgscanner import accounts, applog, assets, backups, demo, exchange, logins, machine_account, offers, pi_sync, pile, prefs, region, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.places import add_places_routes
@@ -270,6 +270,12 @@ class Scanner:
         self.foil = False
         self.proxy = False  # every card saved is marked a proxy (scanning a proxy deck)
         self.auto = False
+        # A pile that holds only some sets (set codes, lower case; none: any card). Its cards
+        # are read as those sets' printings (pile(), recognize.identify_outlines); a card of
+        # another set is still read, and marked (other_set). `sets_bin`: the bin a sort run
+        # drops those into (None: the unread bin).
+        self.sets: tuple[str, ...] = ()
+        self.sets_bin = None
         self.mode = "auto"  # "auto": cards anywhere in the picture; "slots": only in the boxes you drew
         self.slots: list[
             list[float]
@@ -418,6 +424,7 @@ class Scanner:
         )
         self.mode = saved["mode"] if saved.get("mode") in ("auto", "slots") else "auto"
         self.slots = clean_slots(saved.get("slots") or []) or []
+        self.sets, self.sets_bin = pile.clean_sets(saved.get("sets")) or (), pile.clean_bin(saved.get("sets_bin"))
         self.rotate = view.clean_rotation(saved.get("rotate", 0)) or 0
         self.crop = view.clean_box(saved["crop"]) if saved.get("crop") else None
         self.straight = view.clean_straighten(saved.get("straight")) if saved.get("straight") else None
@@ -517,15 +524,16 @@ class Scanner:
         only counts when it's a sure match. Empty until the bare bed is known."""
         if self.empty_bed is None or self.matcher is None:
             return set()
-        if getattr(self, "_lookalikes", (None,))[0] != self.empty_bed:
+        if getattr(self, "_lookalikes", (None,))[:2] != (self.empty_bed, self.sets):
             names = set()
-            hit = self.matcher.rank(self.empty_bed, candidates=config.BED_LOOKALIKES)
-            for cid, d in [(hit.id, hit.distance), *hit.candidates]:
-                card = self.matcher.get_card(cid) if cid else None
-                if card is not None and d <= config.CANDIDATE_DISTANCE:
-                    names.add(card.name)
-            self._lookalikes = (self.empty_bed, names)
-        return self._lookalikes[1]
+            for matcher in {id(m): m for m in (self.matcher, Scanner.reading(self))}.values():   # a pile's cards too
+                hit = matcher.rank(self.empty_bed, candidates=config.BED_LOOKALIKES)
+                for cid, d in [(hit.id, hit.distance), *hit.candidates]:
+                    card = matcher.get_card(cid) if cid else None
+                    if card is not None and d <= config.CANDIDATE_DISTANCE:
+                        names.add(card.name)
+            self._lookalikes = (self.empty_bed, self.sets, names)
+        return self._lookalikes[-1]
 
     def _screen(self, outlines, result):
         """A match the bare bed could have given (a bed lookalike, not sure, on the bed)
@@ -756,6 +764,36 @@ class Scanner:
                 or cv2.pointPolygonTest(rect, tuple(map(float, np.asarray(g[0], np.float32).mean(axis=0))), False) < 0]
         return [*keep, FilledFrame(fills)]
 
+    def pile(self):
+        """The card database as this scanner's pile sees it (Matcher.only), when sets are
+        chosen for it; else None."""
+        only = getattr(self.matcher, "only", None)
+        if not self.sets or only is None:
+            return None
+        try:
+            view = only(self.sets)
+        except Exception:      # never let this stop a card being read: every card it is, then
+            applog.problem(log, "The sets chosen for this pile couldn't be used")
+            return None
+        # None of the chosen sets is in this card database (the sorter's can be older than
+        # the site's): every card it is, rather than a pile nothing can be part of
+        return None if view is self.matcher or not getattr(view, "card_count", 1) else view
+
+    def reading(self):
+        """The matcher that reads this scanner's cards by their name or small print: the
+        pile's (its names and printings first) when sets are chosen, else every card."""
+        pile = getattr(self, "pile", None)      # (a stand-in scanner in a test has none)
+        view = pile() if callable(pile) else None
+        return self.matcher if view is None else view
+
+    def set_sets(self, sets, sets_bin=False):
+        """Choose the sets this scanner's pile holds (codes; none: any card), and, unless
+        left as it is, the bin a sort run gives other sets' cards. Call with the lock held."""
+        self.sets = tuple(sets or ())
+        if sets_bin is not False:
+            self.sets_bin = sets_bin
+        self.forget_tracks()    # the cards on the table are read afresh
+
     def pause_looks(self, on: bool = True):
         """A sort run isn't reading a card right now (it is putting the module back, feeding
         a card or dropping one): take no looks at the pictures until it says so again. A look
@@ -829,7 +867,7 @@ class Scanner:
         with self.lock:
             card, corners = track.card, None if track.corners is None else np.array(track.corners, np.float32)
         frame = self._fresh_seen()
-        return card_details.details(self.matcher, frame, corners, card)
+        return card_details.details(Scanner.reading(self), frame, corners, card)
 
     def read_by_name(self, since: float = 0.0, tried: list | None = None):
         """A sort run's card that its art didn't read: read its name off the picture
@@ -848,7 +886,8 @@ class Scanner:
             if self.card_spot is not None:
                 quads.append(self._spot_rect(frame))
         seconds = float(getattr(config, "NAME_READ_SECONDS", 6.0))
-        found = card_name.read(self.matcher, frame, quads, seconds, tried)
+        matcher = Scanner.reading(self)
+        found = card_name.read(matcher, frame, quads, seconds, tried)
         if found is None and quads:
             merged = None
             try:
@@ -858,7 +897,7 @@ class Scanner:
                 if callable(only):
                     only(None)
             if merged is not None and merged.shape == frame.shape:
-                found = card_name.read(self.matcher, merged, quads, seconds, tried)
+                found = card_name.read(matcher, merged, quads, seconds, tried)
         if found is None:
             return None
         now = time.monotonic()
@@ -880,7 +919,8 @@ class Scanner:
         track; ValueError when no card is called that. Nic, 2026-12-17: "if it can't
         identify the card can I have the option to manually put the name in"."""
         from mtgscanner import card_name
-        name = card_name.typed(self.matcher, text)
+        matcher = Scanner.reading(self)
+        name = card_name.typed(matcher, text)
         if name is None:
             raise ValueError(f"No card is called \"{str(text).strip()[:60]}\" (or more than one is close): check the spelling")
         frame = self._fresh_seen()
@@ -889,7 +929,7 @@ class Scanner:
             quads = [np.array(t.corners, np.float32) for t in seen]
             if self.card_spot is not None and frame is not None:
                 quads.append(self._spot_rect(frame))
-        card, corners = card_name.typed_printing(self.matcher, frame, quads, name)
+        card, corners = card_name.typed_printing(matcher, frame, quads, name)
         if card is None:
             raise ValueError(f"No printing of {name} is in the card list")
         if corners is None:
@@ -1491,11 +1531,15 @@ class Scanner:
             self._table_looks += 1
             deadline = time.monotonic() + float(config.SORT_LOOK_SECONDS) * self._table_looks
         careful = self.min_card is None or (self.sorting and self._table_looks > config.SORT_QUICK_LOOKS)
+        # A pile of known sets: read as one of its cards first, among every card only when
+        # that isn't sure (identify_outlines' pile).
+        narrow = self.pile() if jobs else None
+        extra = {} if narrow is None else {"pile": narrow}
         found = (
             list(
                 self._pool.map(
                     lambda o: identify_outlines(self.matcher, frame, whole.get(id(o), o), refine=careful,
-                                                printing=True, deadline=deadline), jobs
+                                                printing=True, deadline=deadline, **extra), jobs
                 )
             )
             if jobs
@@ -1654,6 +1698,11 @@ class Scanner:
             # the server copies what the sorter's Pi saved: the server's own Auto saved them
             # a second time, Nic 2026-12-14.)
             self._save(shown, self.foil, t, auto=True)
+
+    def other_set(self, card) -> bool:
+        """Is this a card of a set the pile isn't said to hold? (Never with no sets chosen.)"""
+        return bool(card is not None and self.sets and str(card.set_code).lower() not in self.sets
+                    and self.pile() is not None)
 
     def collection(self):
         """The collection file this scanner saves into."""
@@ -1826,6 +1875,8 @@ class Scanner:
                         "confidence": t.confidence,
                         "distance": t.distance,
                         "margin": t.margin,
+                        # not one of the sets chosen for this pile
+                        "other_set": self.other_set(t.card),
                         "card": card_info(
                             t.card, self.foil, self.vault, None if t.fix else t.distance, self.live
                         )
@@ -1843,6 +1894,8 @@ class Scanner:
                 "foil": self.foil,
                 "proxy": self.proxy,
                 "auto": self.auto,
+                "sets": [code.upper() for code in self.sets],
+                "sets_bin": self.sets_bin,
                 "mode": self.mode,
                 "slots": self.slots,
                 "view": {"rotate": self.rotate, "crop": self.crop, "straight": bool(self.straight),
@@ -2258,6 +2311,22 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                 sc.forget_tracks()  # the cards on the table get their numbers afresh
                 if remember:
                     save_settings(mode=sc.mode, slots=sc.slots)
+            if "sets" in body or "sets_bin" in body:
+                # The sets this pile holds (none: any card), and the bin a sort run gives
+                # the other sets' cards (null: the unread bin).
+                chosen = pile.clean_sets(body.get("sets")) if "sets" in body else sc.sets
+                if chosen is None:
+                    return jsonify({"error": "sets must be a list of set codes, like [\"blb\", \"dsk\"]"}), 400
+                known = {str(code).lower() for code, _name, _n in scanner.matcher.sets()}
+                strange = [code.upper() for code in chosen if code not in known]
+                if strange:
+                    return jsonify({"error": f"The card database has no set called {', '.join(strange[:5])}"}), 400
+                raw_bin = body.get("sets_bin") if "sets_bin" in body else sc.sets_bin
+                if raw_bin is not None and pile.clean_bin(raw_bin) is None:
+                    return jsonify({"error": "sets_bin must be one of the sorter's bins, or null for the unread bin"}), 400
+                sc.set_sets(chosen, raw_bin)
+                if remember:
+                    save_settings(sets=list(sc.sets), sets_bin=sc.sets_bin)
             if "restore_view" in body and not remember:
                 # a phone or computer page putting back the view it kept for its camera
                 sc.restore_view(body["restore_view"])
@@ -2541,6 +2610,13 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             if t and t.capture:
                 t.capture["verdict"] = "wrong"
         return state()
+
+    @app.get("/api/pile/sets")
+    def pile_sets():
+        """Every set in the card database, by name, for choosing the sets of a pile."""
+        found = [{"set": code, "name": name or code, "cards": n} for code, name, n in scanner.matcher.sets()]
+        found.sort(key=lambda s: (s["name"].lower(), s["set"]))
+        return jsonify({"sets": found})
 
     @app.get("/api/search")
     def search():
