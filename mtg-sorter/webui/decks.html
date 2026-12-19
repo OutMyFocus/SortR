@@ -34,6 +34,12 @@
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" /></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3c.6 4.2 2.2 6 6.5 6.6-4.3.6-5.9 2.4-6.5 6.6-.6-4.2-2.2-6-6.5-6.6C9.8 9 11.4 7.2 12 3Z" fill="currentColor" /><path d="M18.5 15c.3 1.9 1 2.7 3 3-2 .3-2.7 1.1-3 3-.3-1.9-1-2.7-3-3 2-.3 2.7-1.1 3-3Z" fill="currentColor" opacity=".6" /></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4m0 0L8 8m4-4 4 4M6 12.5v5A1.5 1.5 0 0 0 7.5 19h9a1.5 1.5 0 0 0 1.5-1.5v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 8-8 8.6 8.6 0 0 0-6 2.5L4 8.5M4 4.5v4h4M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.7" /></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" opacity=".55" /><path d="M5 4.5 19 19.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" /></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></symbol>
+    <symbol id="i-off" viewBox="0 0 24 24"><path d="M12 4v7.5M7.7 7a7 7 0 1 0 8.6 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></symbol>
   </svg>
 
@@ -52,6 +58,7 @@
       <div class="panel deck-hero" id="deckHero">
         <div class="hero-top">
           <input id="deckName" class="deck-name" placeholder="Deck name" maxlength="80" aria-label="Deck name">
+          <button class="btn ghost small-btn share-btn" id="shareDeck" data-needs="edit" aria-haspopup="dialog" title="Show this deck to someone with a link" hidden><svg><use href="#i-share" /></svg><span>Share</span></button>
           <button class="btn primary small-btn" id="heroSave" hidden>Save</button>
         </div>
         <div class="hero-meta" id="deckMeta"></div>
@@ -240,6 +247,37 @@ For a Commander deck, put the commander under a Commander line."></textarea>
         <span class="sub" id="ipNote"></span>
         <button class="btn ghost" data-close>Cancel</button>
         <button class="btn primary" id="ipBuild" disabled>Build this deck</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal deck-modal" id="versions" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="verTitle">
+      <div class="modal-head"><h3 id="verTitle">Earlier versions</h3><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close" /></svg></button></div>
+      <div class="deck-modal-body">
+        <p class="sub" id="verIntro"></p>
+        <div class="ver-list" id="verList" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal deck-modal" id="share" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+      <div class="modal-head"><h3 id="shareTitle">Share this deck</h3><button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close" /></svg></button></div>
+      <div class="deck-modal-body">
+        <label class="switch big"><input type="checkbox" id="shareOn"><span></span>Anyone with the link can see this deck</label>
+        <div class="share-row" id="shareRow" hidden>
+          <input class="field" id="shareLink" readonly aria-label="The link to this deck">
+          <button class="btn primary" id="shareCopy"><svg><use href="#i-copy" /></svg>Copy link</button>
+          <button class="btn ghost" id="shareSend" hidden><svg><use href="#i-share" /></svg>Send</button>
+          <a class="btn ghost" id="shareSee" target="_blank" rel="noopener" title="Opens the page your friend gets, in a new tab"><svg><use href="#i-eye" /></svg>See it</a>
+        </div>
+        <ul class="share-facts">
+          <li><svg><use href="#i-eye" /></svg><span><b>They see</b> the deck's name and its cards, as you last saved them.</span></li>
+          <li><svg><use href="#i-eye-off" /></svg><span><b>They don't see</b> your collection, which cards you own or still need, prices, or whose deck it is.</span></li>
+          <li><svg><use href="#i-lock" /></svg><span><b>They can't change anything</b>, and they need no account.</span></li>
+          <li><svg><use href="#i-off" /></svg><span><b>Turn it off</b> and the link stops working. Turning it on again makes a new link.</span></li>
+        </ul>
       </div>
     </div>
   </div>

@@ -130,6 +130,11 @@ def test_every_page_can_be_added_to_a_phone_home_screen(client):
     import json
     for page in sorted(WEB.glob("*.html")):
         html = page.read_text(encoding="utf-8")
+        if page.name == "shared.html":
+            # A deck shown to someone with no account. Added to their home screen it should
+            # open that deck, not the app (the app's manifest starts at its own front page).
+            assert 'rel="manifest"' not in html and "viewport-fit=cover" in html
+            continue
         assert 'rel="manifest" href="/static/manifest.json"' in html, page.name
         assert 'rel="apple-touch-icon"' in html, page.name
         assert "viewport-fit=cover" in html, page.name

@@ -231,6 +231,14 @@ Then open **http://localhost:5000** in your browser. You get:
   up, **Mana by color** puts each color's share of the mana symbols on your spells next to
   its share of the lands, mana rocks and mana creatures that make it, and says how many
   sources a color is short by. The test hand shows the cards' pictures.
+  Each time a saved deck's cards change, the list from before is kept: **N earlier
+  versions** in the open deck's top lists them, each with the cards it would bring back or
+  take out, and **Bring back** makes one the deck again (the list it replaces is kept too).
+  Changes within 10 minutes of each other count as one, and the last 30 are kept.
+  **Share** makes a link to one deck: whoever opens it sees the deck's name and cards, as
+  pictures or a list, and can copy the list, with no account. It shows nothing else (not
+  your collection, prices or whose deck it is). It is off until you switch it on for that
+  deck, and switching it off stops the link for good.
   Its **Upgrade path** shows how to make the deck the best version of itself, in four steps
   from the fewest swaps to the most (3, then 7, 10 and 20 more). Each swap names the card to
   cut and the card to add, why, and its Canadian price; cards you already own are free and come
@@ -402,7 +410,7 @@ and scans from their phone land in their own collection. Pick a role or tick per
 | Permission | Lets them |
 |---|---|
 | Scan | scan into their own collection with their phone's camera or photos |
-| Edit | change their own collection, decks, wishlist, trades and games |
+| Edit | change their own collection, decks (and share links to them), wishlist, trades and games |
 | Machine | run the sorting machine (Machine, Lights, Bins, the machine's camera, training); the machine saves into the cards of whoever is using it |
 | Admin | everything, plus Maintenance, price checks and the accounts |
 

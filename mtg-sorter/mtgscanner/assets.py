@@ -51,5 +51,6 @@ def install(app, web_dir: Path):
         # The page itself is checked every time (the versions inside it change without it).
         resp.headers.pop("ETag", None)
         resp.headers.pop("Last-Modified", None)
-        resp.headers["Cache-Control"] = "no-cache"
+        if "no-store" not in resp.headers.get("Cache-Control", ""):    # (a page that asked not to be kept at all)
+            resp.headers["Cache-Control"] = "no-cache"
         return resp

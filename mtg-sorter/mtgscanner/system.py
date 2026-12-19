@@ -715,7 +715,7 @@ def forget_wifi(name: str):
 # pi_sync.json comes right after the collection: it says which of the sorter's cards are
 # in that collection already, so after a restore the cards saved since come over again.
 BACKUP_FILES = ["collection.csv", "pi_sync.json", "cards.db", "app_settings.json", "machine_settings.json",
-                "vault_prices.json", "usd_cad.json", "decks.json", "wishlist.json", "alerts.json",
+                "vault_prices.json", "usd_cad.json", "decks.json", "deck_history.json", "wishlist.json", "alerts.json",
                 "sort_rules.json", "games.json", "trades.json", "price_history.json", "card_prices.json",
                 "users.json", "lights.json", "news_settings.json", "machine_key", "place.json", "fx_rates.json",
                 "places.json", "prefs.json", "scan_piles.json", "trade_offers.json", "push.json", "push_keys.json",

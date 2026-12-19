@@ -26,8 +26,9 @@ FILE = "prefs.json"
 MAX_VALUE = 200_000        # one setting (a game in progress, a deck draft) is far smaller
 MAX_TOTAL = 1_000_000
 KEY = re.compile(r"^[\w.:-]{1,80}$")
-# Pages that get no settings: before logging in, and the Kindle's own script-free pages.
-SKIP_PAGES = ("/login", "/join", "/lock", "/kindle")
+# Pages that get no settings: before logging in, the Kindle's own script-free pages, and a
+# deck's share link (anyone may open it, so nothing of the account goes into it).
+SKIP_PAGES = ("/login", "/join", "/lock", "/kindle", "/shared/")
 HEAD = re.compile(rb"<head(\s[^>]*)?>", re.IGNORECASE)
 _lock = threading.Lock()
 

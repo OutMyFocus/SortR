@@ -1,6 +1,7 @@
 // The Decks page: your saved decks on a shelf, and the open deck in tabs (its cards, the
 // checks, upgrades, a test hand, and the list as text). Paste a decklist to see what you
-// own, what's missing and what it costs.
+// own, what's missing and what it costs. A saved deck keeps its earlier versions, and can
+// be shown to someone without an account through a link.
 (() => {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -9,6 +10,7 @@
   const VIEWS = ["pics", "list", "type"];
   let decks = [], currentId = null, result = null, show = "all", toastT, view = "pics", tab = "list";
   let stale = false, checkSeq = 0, checkT = null, builderOn = false, hasCommander = false, vaultReady = false, heroArt = "";
+  let site = "", metaHtml = null, openedBy = null;
   try { const v = localStorage.getItem(VIEW_KEY); if (VIEWS.includes(v)) view = v; } catch (e) {}
 
   function toast(msg) {
@@ -61,10 +63,10 @@
     const line = !f.count ? "No cards yet" : pct == null ? cards
       : pct >= 100 ? `All ${cards}${d.proxied ? ", with proxies" : ""}`
         : `${f.own} of ${cards} · ${f.need} to get`;
-    return `<button class="deck-tile" data-id="${esc(d.id)}" aria-current="${d.id === currentId}" title="${esc(d.name)} · saved ${esc(d.updated)}"${f.lead ? ` style="--art: url('${esc(art(f.lead))}')"` : ""}>
+    return `<button class="deck-tile" data-id="${esc(d.id)}" aria-current="${d.id === currentId}" title="${esc(d.name)} · saved ${esc(d.updated)}${d.share ? " · shared by link" : ""}"${f.lead ? ` style="--art: url('${esc(art(f.lead))}')"` : ""}>
       <span class="tile-art" aria-hidden="true"></span>
       <span class="tile-body">
-        <span class="tile-top">${f.pips}${kindOf(f) ? `<span class="badge">${kindOf(f)}</span>` : ""}</span>
+        <span class="tile-top">${f.pips}${d.share ? '<svg class="tile-shared" aria-label="Shared by link"><use href="#i-share" /></svg>' : ""}${kindOf(f) ? `<span class="badge">${kindOf(f)}</span>` : ""}</span>
         <b>${esc(d.name)}</b>
         <span class="idea-meter${pct != null && pct >= 100 ? " full" : ""}" aria-hidden="true"><span style="width:${pct ?? 0}%"></span></span>
         <small>${esc(line)}</small>
@@ -109,16 +111,20 @@
   // One save at a time, each sending the list as it is when its turn comes, so an older
   // save can never land after a newer one (the builder saves after every change).
   let saving = Promise.resolve();
-  function queueSave(extra = {}) {
-    const run = saving.then(() => api("/api/decks/save", { id: currentId, name: $("deckName").value, text: $("deckText").value, ...extra }));
+  function inTurn(job) {
+    const run = saving.then(job);
     saving = run.catch(() => { });
     return run;
   }
+  const queueSave = (extra = {}) => inTurn(() => api("/api/decks/save", { id: currentId, name: $("deckName").value, text: $("deckText").value, ...extra }));
+  // What the server answers after any change: every saved deck (each says how many earlier
+  // versions it has), and the address people reach this site at, for share links.
+  function took(js) { decks = js.decks; if (js.site) site = js.site; return js; }
   async function saveDeck() {
     if (!$("deckText").value.trim()) return toast("Paste a decklist first");
     try {
       const js = await queueSave();
-      decks = js.decks; currentId = js.deck.id; $("deckName").value = js.deck.name; renderDecks(); countLines();
+      took(js); currentId = js.deck.id; $("deckName").value = js.deck.name; renderDecks(); countLines();
       toast(`Saved ${js.deck.name}`);
     } catch (e) { toast(e.message); }
   }
@@ -137,7 +143,7 @@
   $("deleteDeck").onclick = async () => {
     const d = decks.find(x => x.id === currentId);
     if (!d || !confirm(`Delete the saved deck "${d.name}"? Your cards aren't touched.`)) return;
-    try { decks = (await api("/api/decks/delete", { id: d.id })).decks; clearDeck(); toast(`Deleted ${d.name}`); }
+    try { took(await api("/api/decks/delete", { id: d.id })); clearDeck(); toast(`Deleted ${d.name}`); }
     catch (e) { toast(e.message); }
   };
 
@@ -152,9 +158,13 @@
     if (f.count) bits.push(`<span>${f.count} card${f.count === 1 ? "" : "s"}</span>`);
     if (f.count) bits.push(`<span>${d ? (unsaved() ? "Changes not saved yet" : `Saved ${esc(d.updated)}`) : "Not saved yet"}</span>`);
     if (d && d.proxied) bits.push("<span>Complete with proxies</span>");
-    $("deckMeta").innerHTML = bits.join("") || "<span>Paste a decklist below, or pick one of your decks.</span>";
+    if (d && d.versions) bits.push(`<button class="meta-btn" id="verOpen" aria-haspopup="dialog" title="See what changed, and bring an earlier list back"><svg><use href="#i-back" /></svg>${d.versions} earlier version${d.versions === 1 ? "" : "s"}</button>`);
+    if (d && d.share) bits.push('<button class="meta-btn shared" id="sharedOpen" aria-haspopup="dialog" title="Anyone with the link can see this deck"><svg><use href="#i-share" /></svg>Shared by link</button>');
+    const html = bits.join("") || "<span>Paste a decklist below, or pick one of your decks.</span>";
+    if (html !== metaHtml) $("deckMeta").innerHTML = metaHtml = html;    // (left alone when nothing changed, so a button in it keeps the focus)
     const dirty = hasCards() && unsaved();
     $("heroSave").hidden = !dirty; $("heroSave").textContent = d ? "Save changes" : "Save deck";
+    $("shareDeck").hidden = !d;
   }
   function allowed() {
     if (!hasCards()) return ["list"];
@@ -292,13 +302,121 @@
     catch (e) { toast(e.message); }
   };
 
+  // ---------- two small dialogs: earlier versions, and the share link ----------
+  const current = () => decks.find(x => x.id === currentId) || null;
+  const dialogs = [$("versions"), $("share")];
+  function openDialog(el) {
+    openedBy = document.activeElement;
+    el.hidden = false; document.body.classList.add("modal-open");
+    el.querySelector("[data-close]").focus({ preventScroll: true });
+  }
+  function closeDialog(el) {
+    el.hidden = true; document.body.classList.remove("modal-open");
+    // Back to the button that opened it (drawn again by then, if the deck's top changed).
+    const back = openedBy && (openedBy.isConnected ? openedBy : openedBy.id && document.getElementById(openedBy.id));
+    if (back && !back.hidden) back.focus({ preventScroll: true });
+    openedBy = null;
+  }
+  for (const el of dialogs) el.addEventListener("click", e => { if (e.target === el || e.target.closest("[data-close]")) closeDialog(el); });
+  document.addEventListener("keydown", e => {
+    const el = dialogs.find(x => !x.hidden); if (!el) return;
+    if (e.key === "Escape") return closeDialog(el);
+    if (e.key !== "Tab") return;     // Tab stays inside the open dialog
+    const stops = [...el.querySelectorAll("button, input, a[href]")].filter(x => !x.disabled && x.offsetParent);
+    const first = stops[0], last = stops[stops.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+  $("deckMeta").onclick = e => {
+    if (e.target.closest("#verOpen")) openVersions();
+    else if (e.target.closest("#sharedOpen")) openShare();
+  };
+
+  // Earlier versions: each list the deck had before a change, newest first, with what
+  // bringing it back would do to the deck as it is now.
+  const cardsWord = n => `${n} card${n === 1 ? "" : "s"}`;
+  function when(at) {
+    const d = new Date(at * 1000), year = d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+    return d.toLocaleString(undefined, { month: "short", day: "numeric", ...year, hour: "numeric", minute: "2-digit" });
+  }
+  function diffLine(kind, list) {
+    if (!list.length) return "";
+    const all = list.map(c => `${c.qty > 1 ? c.qty + " " : ""}${c.name}${c.in ? ` (${c.in})` : ""}`), SHOW = 6;
+    const names = all.length <= SHOW + 1 ? esc(all.join(", "))
+      : `<span data-all="${esc(all.join(", "))}">${esc(all.slice(0, SHOW).join(", "))}</span> <button class="link-btn" data-more>and ${all.length - SHOW} more</button>`;
+    return `<p class="ver-diff ${kind}"><b>${kind === "add" ? "+" : "−"}${list.reduce((n, c) => n + c.qty, 0)}</b><span>${names}</span></p>`;
+  }
+  function drawVersions(h) {
+    $("verIntro").textContent = `Each time this deck's cards change, the list from before is kept here (changes within ${h.fold_minutes} minutes of each other count as one, and the last ${h.kept} are kept). Bring one back any time: the list it replaces is kept too.`;
+    const rows = h.versions.map(v => `<div class="ver">
+        <div class="ver-top"><span class="ver-when"><b>${esc(when(v.at))}</b><span class="sub">${cardsWord(v.cards)}</span></span>
+          ${v.add.length || v.cut.length ? `<button class="btn ghost small-btn" data-back="${v.at}" data-needs="edit"><svg><use href="#i-back" /></svg>Bring back</button>` : ""}</div>
+        ${diffLine("add", v.add)}${diffLine("cut", v.cut) || (v.add.length ? "" : '<p class="sub">The same cards as the deck now.</p>')}
+      </div>`);
+    $("verList").innerHTML = `<div class="ver now"><div class="ver-top"><span class="ver-when"><b>Now</b><span class="sub">${cardsWord(h.cards)} · since ${esc(when(h.since))}</span></span></div></div>`
+      + (rows.length ? `<p class="ver-key"><b class="add">+</b> comes back and <b class="cut">−</b> goes, if you bring that version back.</p>` + rows.join("")
+        : '<p class="sub">No earlier versions yet. The first one shows up when this deck\'s cards change.</p>');
+  }
+  async function openVersions() {
+    const d = current(); if (!d) return;
+    $("verTitle").textContent = `Earlier versions of ${d.name}`;
+    $("verIntro").textContent = ""; $("verList").innerHTML = '<p class="sub">Loading…</p>';
+    openDialog($("versions"));
+    try { drawVersions(await inTurn(() => api("/api/decks/history?id=" + encodeURIComponent(d.id)))); }
+    catch (e) { $("verList").innerHTML = `<p class="sub">${esc(e.message)}</p>`; }
+  }
+  $("verList").onclick = async e => {
+    const more = e.target.closest("[data-more]");
+    if (more) { const names = more.previousElementSibling; names.textContent = names.dataset.all; more.remove(); return; }
+    const b = e.target.closest("[data-back]"), d = current(); if (!b || !d) return;
+    if (unsaved() && !confirm("Bring that version back? The changes you haven't saved yet will be lost.")) return;
+    const at = Number(b.dataset.back);
+    b.disabled = true;
+    try {
+      const js = took(await inTurn(() => api("/api/decks/restore", { id: d.id, at })));
+      $("deckName").value = js.deck.name; $("deckText").value = js.deck.text; result = null; stale = true;
+      renderDecks(); countLines();
+      document.dispatchEvent(new CustomEvent("deck-opened"));
+      setTab(tab);
+      closeDialog($("versions"));
+      toast(`Brought back the list from ${when(at)}. The one it replaced is kept`);
+    } catch (err) { b.disabled = false; toast(err.message); }
+  };
+
+  // The share link: off until it's switched on here, for this one deck.
+  const shareUrl = d => `${site || location.origin}/shared/${d.share}`;
+  function drawShare() {
+    const d = current(); if (!d) return;
+    $("shareTitle").textContent = `Share ${d.name}`;
+    $("shareOn").checked = !!d.share;
+    $("shareRow").hidden = !d.share;
+    $("shareLink").value = d.share ? shareUrl(d) : "";
+    $("shareSee").href = d.share ? `/shared/${d.share}` : "#";
+    $("shareSend").hidden = !(d.share && navigator.share);
+  }
+  function openShare() { if (!current()) return; drawShare(); openDialog($("share")); }
+  $("shareDeck").onclick = openShare;
+  $("shareOn").onchange = async () => {
+    const d = current(), on = $("shareOn").checked; if (!d) return;
+    if (!on && !confirm("Turn this link off? It stops working for everyone who has it, and turning sharing on again makes a new link.")) { $("shareOn").checked = true; return; }
+    $("shareOn").disabled = true;
+    try {
+      took(await inTurn(() => api("/api/decks/share", { id: d.id, on })));
+      renderDecks(); renderHero(); drawShare();    // the switch and the link's row say it: no toast over them
+    } catch (e) { $("shareOn").checked = !on; toast(e.message); }
+    finally { $("shareOn").disabled = false; }
+  };
+  $("shareLink").onfocus = () => $("shareLink").select();
+  $("shareCopy").onclick = () => copy($("shareLink").value).then(() => toast("Link copied"), () => toast("Couldn't copy. Press and hold the link to copy it"));
+  $("shareSend").onclick = () => { const d = current(); if (d && d.share) navigator.share({ title: d.name, url: shareUrl(d) }).catch(() => { }); };
+
   // For the deck builder (builder.js): the saved deck being edited, and a quiet save.
   window.DECKS = {
-    current: () => decks.find(x => x.id === currentId) || null,
+    current,
     async save(extra = {}) {
       if (!currentId) return null;
       const js = await queueSave(extra);
-      decks = js.decks; renderDecks(); renderHero(); return js.deck;
+      took(js); renderDecks(); renderHero(); return js.deck;
     },
     // The builder changed the list (a card added, removed or swapped): count and check again.
     changed() { stale = true; countLines(); clearTimeout(checkT); checkT = setTimeout(checkDeck, 350); },
@@ -306,7 +424,7 @@
     // A new saved deck (from Build a deck), opened like one you picked.
     async create(name, text) {
       const js = await api("/api/decks/save", { name, text });
-      decks = js.decks; currentId = js.deck.id; $("deckName").value = js.deck.name; $("deckText").value = js.deck.text;
+      took(js); currentId = js.deck.id; $("deckName").value = js.deck.name; $("deckText").value = js.deck.text;
       result = null; stale = true;
       renderDecks(); countLines();
       document.dispatchEvent(new CustomEvent("deck-opened"));
@@ -327,7 +445,7 @@
   };
 
   async function start() {
-    try { decks = (await api("/api/decks")).decks; } catch (e) { decks = []; }
+    try { took(await api("/api/decks")); } catch (e) { decks = []; }
     if (document.readyState === "loading") await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true }));
     let open = false;
     try {
