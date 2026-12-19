@@ -219,3 +219,67 @@ def test_a_rule_can_send_cards_to_the_end_bin():
                               "fallback": 1, "names": {}})
     assert rules["rules"][0]["bin"] == 5 and rules["names"]["5"] == "End bin"
     assert SortRun.real_bin(5, {1: None, 2: None, 5: None}) == 5
+
+
+def test_a_run_that_is_going_follows_the_bins_saved_mid_run():
+    """Nic, 2026-12-19: he put tokens and lands in bin 5 a minute into a run, and the run
+    kept sorting them by price: it went by the rules it started with to the end."""
+    from mtgscanner.sort_run import SortRun
+    first = sort_rules.clean({"rules": [sort_rules.rule(1, [sort_rules.cond("price", min=0)])], "fallback": 1})
+    later = {"rules": [sort_rules.rule(5, [sort_rules.cond("type", types=["Land", "Token"])])], "fallback": 1}
+    run = SortRun(None, None, None)
+    run.rules, run.follows = first, "sent"
+    assert not run.follow_rules(later, "sent")                  # no run going: nothing to follow
+    run.state["running"] = True
+    assert not run.follow_rules(later, "own")                   # the server's run: this Pi's own bins don't count
+    assert run.follow_rules(later, "sent")
+    assert run.rules["rules"][0]["bin"] == 5 and run.state["rules_changed_at"]
+    assert sort_rules.pick(card("Treasure", set_code="tm20"), False, 0.4, run.rules)[0] == 5
+    run.rules, run.follows = first, "fixed"                     # one step of sorting in passes keeps its own
+    assert not run.follow_rules(later, "sent") and run.rules is first
+
+
+def test_saving_the_bins_tells_a_run_on_this_sorter(db, monkeypatch):  # noqa: F811
+    from mtgscanner import sort_run
+    client = create_app(Scanner(db, None, source=None)).test_client()
+    told = []
+    monkeypatch.setattr(sort_run.SortRun, "follow_rules", lambda self, rules, source: told.append(source) or True)
+    js = client.post("/api/bins", json={"rules": [], "fallback": 1}).get_json()
+    assert js["run"] == "following" and told == ["own"]
+
+
+def test_try_a_card_says_which_bin_and_which_rule(db):  # noqa: F811
+    client = create_app(Scanner(db, None, source=None)).test_client()
+    rules = {"rules": [sort_rules.rule(3, [sort_rules.cond("price", min=1000)]), sort_rules.rule(2, [])], "fallback": 1}
+    js = client.post("/api/bins/try", json={"id": "id0", "rules": rules}).get_json()
+    assert js["rule"] == 2 and js["bin"] == 2 and js["name"]
+    js = client.post("/api/bins/try", json={"id": "id0", "rules": {"rules": [], "fallback": 1}}).get_json()
+    assert js["rule"] is None and js["bin"] == 1
+    assert client.post("/api/bins/try", json={"id": "nope"}).status_code == 404
+
+
+def test_saving_the_bins_on_the_server_reaches_the_pis_run(monkeypatch):
+    from flask import Flask
+    from mtgscanner import pi_sync, sort_run
+
+    class Pi:
+        sent = []
+        def sort_status(self):
+            return {"running": True}
+        def sort_rules(self, rules):
+            self.sent.append(rules)
+            return {"following": True}
+
+    pi = Pi()
+    app = Flask(__name__)
+    sort_run.add_sort_run_routes(app, None, None, pi)
+    monkeypatch.setattr(pi_sync, "poke", lambda: None)
+    sort_rules.save({"rules": [sort_rules.rule(5, [sort_rules.cond("type", types=["Token"])])], "fallback": 1})
+    with app.test_request_context("/api/bins", method="POST"):
+        sort_rules.use(sort_rules.MACHINE)
+        assert sort_rules._tell_saved() == "following"
+    assert pi.sent[0]["rules"][0]["bin"] == 5
+    pi.sort_status = lambda: {"running": False}
+    with app.test_request_context("/api/bins", method="POST"):
+        sort_rules.use(sort_rules.MACHINE)
+        assert sort_rules._tell_saved() is None
