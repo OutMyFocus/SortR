@@ -429,6 +429,14 @@ def number_match(shown, wanted) -> int:
     cards in full. Each pack is now one row that opens on a tap, and the whole ranking fits
     in under 4 screens. **Show cards** still opens them all, and that choice stays on the
     device it was made on, so a phone doesn't get the long page a computer asked for.
+  - A saved deck keeps its earlier versions. Each time its cards change, the list from before
+    is kept (changes within 10 minutes of each other count as one, because the deck builder
+    saves after every card), and any version can be brought back without losing the list it
+    replaces.
+  - **Share** gives one deck a link for a friend with no account: the deck's name and cards,
+    as pictures or a list, and a button to copy the list. It's off until it's switched on for
+    that deck, shows nothing of the collection, prices or whose deck it is, and switching it
+    off kills the link for good.
   - Each account sees only what it can use. A member gets no sorter status, training tab or
     machine buttons, and an account that only looks gets no scanning pages.
   - An empty collection starts with three first steps instead of empty charts, and on a
@@ -462,6 +470,12 @@ assert "the reason nobody could find" in terminal.getvalue()
 - *The feeder sometimes spat out a handful of cards.* When the first gate missed a card that
   had arrived, the feeder kept pulsing for five seconds. It now gives up after 10 pulses and
   says the gate saw nothing, instead of calling the hopper empty.
+- *The shared deck page showed nothing private, but carried the owner's settings.* Every page
+  the app sends gets the account's settings written into it, so they follow the account to
+  every device. With accounts off everyone counts as the owner, so a stranger opening a share
+  link got the owner's settings, saved deck draft included, in the page source. The shared
+  page is now one of the pages that get nothing written into them, and a test saves a draft,
+  opens the shared page and looks for it.
 
 **What I learned**
 
@@ -470,6 +484,8 @@ assert "the reason nobody could find" in terminal.getvalue()
 - A backup that depends on someone remembering to press a button is not a backup.
 - Measure before rebuilding: forty cards were enough to show the picture change needed no
   new database.
+- A page for strangers needs its own checklist: whatever the server adds to every page is
+  as public as what the page shows.
 
 ![The first-time guide on a new install](docs/devlog/w9_first_time_guide.png)
 

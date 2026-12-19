@@ -484,3 +484,68 @@ body.modal-open { overflow: hidden; }
 }
 @media (max-width: 380px) { .deck-tabs button { font-size: .82rem; padding: 9px 6px; } }
 
+/* A saved deck's earlier versions and its share link (decks.js): a button and two links in
+   the open deck's top, and a small dialog for each. */
+.share-btn span { margin-left: 1px; }
+.meta-btn { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 2px 0; color: var(--muted); font: inherit; cursor: pointer;
+  text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--line-strong); text-underline-offset: 3px; border-radius: 4px; }
+.meta-btn:hover { color: var(--text); text-decoration-color: currentColor; }
+.meta-btn svg { width: 14px; height: 14px; flex: none; }
+.meta-btn.shared { color: var(--good); }
+.tile-shared { width: 14px; height: 14px; margin-left: 5px; color: var(--good); flex: none; }
+.deck-modal { place-items: center; padding: 4vh 16px; }
+.deck-modal .modal-box { width: min(620px, 100%); max-height: 88vh; }
+.deck-modal .modal-head .icon-btn { flex: none; }
+.deck-modal-body { display: grid; gap: 14px; padding: 16px 18px 18px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.deck-modal-body > .sub { margin: 0; font-size: .86rem; }
+.ver-list { display: grid; gap: 10px; }
+.ver-list > .sub, .ver .sub { margin: 0; }
+.ver { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: calc(var(--radius) * .6); background: var(--raised); min-width: 0; }
+.ver.now { border-color: color-mix(in oklab, var(--accent) 55%, var(--line)); background: color-mix(in oklab, var(--accent) 7%, var(--raised)); }
+.ver-top { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.ver-when { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; margin-right: auto; }
+.ver-when .sub { font-size: .84rem; }
+.ver-top .btn { flex: none; }
+.ver-key { margin: 2px 0 0; font-size: .8rem; color: var(--muted); }
+.ver-diff { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); gap: 8px; margin: 0; font-size: .88rem; }
+.ver-diff b { font-variant-numeric: tabular-nums; text-align: right; }
+.ver-diff .link-btn { margin: 0; padding: 0; min-height: 0; font-size: inherit; }
+.ver-diff.add b, .ver-key .add { color: var(--good); }
+.ver-diff.cut b, .ver-key .cut { color: var(--bad); }
+.share-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.share-row[hidden] { display: none; }
+.share-row .field { flex: 1 1 240px; min-width: 0; padding: 9px 11px; font-size: .86rem; }
+.share-row .btn { flex: 0 0 auto; }
+.share-row .btn[hidden] { display: none; }
+.share-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; font-size: .88rem; color: var(--muted); }
+.share-facts li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; }
+.share-facts svg { width: 18px; height: 18px; margin-top: 1px; }
+.share-facts b { color: var(--text); font-weight: 600; }
+@media (max-width: 640px) {
+  .hero-top .share-btn { padding: 8px 10px; }
+  .share-btn span { display: none; }
+  .deck-modal { padding: 12px; place-items: end center; }
+  .deck-modal .modal-box { max-height: 86vh; }
+  .share-row .btn { flex: 1 1 auto; }
+  .ver-when { display: grid; }   /* the card count under the date, on every row alike */
+}
+
+/* The page behind a share link (shared.html): one deck, for anyone who has the link. */
+.shared-top { display: flex; align-items: center; gap: 10px; max-width: 1360px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 28px 0; }
+.shared-top .sub { margin-left: auto; font-size: .86rem; }
+main.shared { padding-top: 16px; }
+.shared-hero h1 { margin: 0; font-family: var(--display); font-size: 1.7rem; line-height: 1.15; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.shared-hero .toolbar { margin-top: 4px; }
+.shared .deck-pics section.extra { opacity: .72; }
+.shared-list { padding: var(--pad); }
+.shared-list[hidden], .shared-note[hidden], .shared .deck-pics[hidden] { display: none; }
+.shared-list .idea-list li .sub { min-width: 1.4em; text-align: right; font-variant-numeric: tabular-nums; }
+.shared-note { padding: 34px var(--pad); text-align: center; }
+.shared-note h2 { margin: 0 0 6px; font-size: 1.2rem; }
+.shared-note .sub { margin: 0; }
+.shared-foot { margin: 6px 0 0; text-align: center; color: var(--muted); font-size: .84rem; }
+.shared-foot small { display: block; margin-top: 6px; font-size: .74rem; opacity: .8; }
+@media (max-width: 640px) {
+  .shared-top { padding: calc(12px + env(safe-area-inset-top)) 16px 0; }
+  .shared-hero h1 { font-size: 1.35rem; }
+}

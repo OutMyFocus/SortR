@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from flask import jsonify, make_response, redirect, request, send_from_directory
 
-from . import accounts, config, demo, region, security, system
+from . import accounts, config, decks, demo, region, security, system
 from .remote_machine import server_allowed
 
 OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
@@ -33,7 +33,7 @@ POST_NEEDS = {
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
              "/api/correct", "/api/undo", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
-             "/api/decks/save", "/api/decks/delete",
+             "/api/decks/save", "/api/decks/delete", "/api/decks/restore", "/api/decks/share",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
              "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/"],
     "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/shuffler/", "/api/bins", "/api/train", "/api/forget", "/api/label"],
@@ -126,8 +126,8 @@ def install(app, web_dir):
             return make_response(accounts.DAMAGED, 503, {"Content-Type": "text/plain; charset=utf-8"})
         username = who()
         accounts.set_current(username)
-        if path in OPEN_PATHS or path.startswith("/static/"):
-            return None
+        if path in OPEN_PATHS or path.startswith("/static/") or decks.open_to_all(request.method, path):
+            return None     # (a deck's share link shows that one deck to anyone who has the link)
         api = path.startswith("/api/") or path.startswith("/captures/") or path.endswith(".mjpg")
         if username is None:
             if api:

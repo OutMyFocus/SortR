@@ -56,6 +56,13 @@ def _load() -> dict:
         return cards
 
 
+def row(name) -> dict | None:
+    """The card list's own row for a card name ("n" name, "m" mana cost, "v" mana value,
+    "t" type line, "ci" color identity...), or None when the list hasn't got it."""
+    cards = _load()
+    return cards.get(str(name or "").lower()) or cards.get(name_key(name))
+
+
 def all_rows() -> list[dict]:
     """Every card in the card list once (for deck suggestions, decks_suggest.py)."""
     seen, out = set(), []

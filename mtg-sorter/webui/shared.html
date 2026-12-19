@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="icon" href="/static/app-icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <meta name="theme-color" content="#0e1013">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>SortR</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/collection.css">
+  <link rel="stylesheet" href="/static/decks.css">
+  <link rel="stylesheet" href="/static/extras.css">
+  <link rel="stylesheet" href="/static/vault.css">
+  <script src="/static/look.js"></script>
+</head>
+<body class="shared-body">
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="1.7" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+  </svg>
+
+  <header class="shared-top">
+    <span class="logo-tile" aria-hidden="true"><svg class="logo" viewBox="0 0 24 24">
+      <rect x="3.6" y="4.2" width="9" height="13" rx="1.9" transform="rotate(-14 8.1 10.7)" fill="currentColor" opacity=".38" />
+      <rect x="6.2" y="4.6" width="9" height="13" rx="1.9" transform="rotate(-4 10.7 11.1)" fill="currentColor" opacity=".62" />
+      <rect x="9.2" y="5.4" width="9.4" height="13.6" rx="1.9" transform="rotate(8 13.9 12.2)" fill="currentColor" />
+      <path d="M13.9 8.6c.4 2 1.1 2.8 3.1 3.2-2 .4-2.7 1.2-3.1 3.2-.4-2-1.1-2.8-3.1-3.2 2-.4 2.7-1.2 3.1-3.2Z" transform="rotate(8 13.9 12.2)" fill="var(--logo-spark)" />
+    </svg></span><span class="wordmark">Sort<b>R</b></span>
+    <span class="sub">A shared deck</span>
+  </header>
+
+  <main class="coll decks shared">
+    <section class="panel deck-hero shared-hero" id="hero" hidden>
+      <h1 id="deckName"></h1>
+      <div class="hero-meta" id="deckMeta"></div>
+      <div class="toolbar">
+        <div class="seg small" id="viewSeg" role="group" aria-label="Show as">
+          <button data-v="pics" aria-pressed="true">Pictures</button><button data-v="list" aria-pressed="false">List</button>
+        </div>
+        <button class="btn ghost" id="copyList" title="One line per card. Pastes into Moxfield, Archidekt, MTG Arena and most shops"><svg><use href="#i-copy" /></svg>Copy the list</button>
+      </div>
+    </section>
+
+    <div class="deck-pics" id="pics" hidden></div>
+    <section class="panel shared-list" id="list" hidden></section>
+
+    <section class="panel shared-note" id="note">
+      <h2 id="noteTitle">Opening the deck…</h2>
+      <p class="sub" id="noteText"></p>
+    </section>
+
+    <p class="shared-foot">Shared with <a href="https://github.com/OutMyFocus/SortR" target="_blank" rel="noopener noreferrer">SortR</a>, a free app that scans and sorts Magic cards. <span id="footCards" hidden>Tap a card to read it on Scryfall, where the pictures come from.</span>
+      <small>Magic: The Gathering is a trademark of Wizards of the Coast. SortR is a fan project, not made or endorsed by Wizards of the Coast or Scryfall.</small></p>
+  </main>
+
+  <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
+  <script src="/static/shared.js"></script>
+</body>
+</html>

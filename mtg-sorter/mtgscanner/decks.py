@@ -4,20 +4,28 @@ missing, and what the missing ones would cost (the Decks page, /decks).
 Decklists can come from almost anywhere: "4 Lightning Bolt", "4x Lightning Bolt",
 "1 Sol Ring (C21) 263", Moxfield's "*F*" foil marks, "SB: 2 Duress", and section lines
 like "Sideboard" or "Commander". Decks you save are kept in data/decks.json.
+
+A saved deck keeps its earlier versions (data/deck_history.json): each time its cards
+change, the list as it was stays, and can be brought back. And a deck can be shown to
+someone who has no account, through a link its owner turns on (/shared/<code>).
 """
 
+import hmac
 import json
 import os
 import re
+import secrets
 import tempfile
 import threading
 import time
 import uuid
+from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
-from flask import jsonify, request, send_from_directory
+from flask import jsonify, make_response, request, send_from_directory
 
-from . import accounts
+from . import accounts, assets, card_facts, security
 from .ca_prices import BASICS
 from .database import Card
 from .files import keep_damaged
@@ -36,6 +44,9 @@ _TAIL = [re.compile(p) for p in (
 MAX_LINES = 500
 # Sections that aren't part of the deck you play: shown, but not counted, priced or bought.
 EXTRA_SECTIONS = {"Maybeboard", "Tokens"}
+# Beside the deck rather than in it: a deck's size (60 cards, 100 with its commander) is
+# counted without these, as the Decks page counts it (webui/vault.js parseDeck).
+BESIDE_SECTIONS = EXTRA_SECTIONS | {"Sideboard", "Companion"}
 
 
 def name_key(name: str) -> str:
@@ -218,9 +229,16 @@ def save_deck(name: str, text: str, deck_id: str | None = None, create: bool = F
     with _lock:
         decks = load_decks()
         deck = next((d for d in decks if d["id"] == deck_id), None) if deck_id else None
+        now = int(time.time())
         if deck is None:
-            deck = {"id": str(deck_id)[:40] if create and deck_id else uuid.uuid4().hex[:12]}
+            deck = {"id": str(deck_id)[:40] if create and deck_id else uuid.uuid4().hex[:12], "since": now}
             decks.append(deck)
+        else:
+            since = _since(deck)
+            if cards_in(deck.get("text")) != cards_in(text):
+                _keep_before_a_change(deck, since, now)
+                since = now
+            deck["since"] = since
         deck.update(name=name, text=text, updated=time.strftime("%Y-%m-%d %H:%M"))
         for k, kind in DECK_FLAGS.items():
             if extra and k in extra:
@@ -236,7 +254,239 @@ def delete_deck(deck_id: str) -> bool:
         if len(keep) == len(decks):
             return False
         _write(keep)
+        history = _history()
+        if history.pop(deck_id, None) is not None:     # its earlier versions go with it
+            write_json(history_file(), {"decks": history})
         return True
+
+
+# --- Earlier versions of a deck -------------------------------------------------------------
+# Each time a saved deck's cards change, the list as it was is kept, so a change can be
+# looked at and taken back. The builder saves after every card, so changes that follow
+# each other within FOLD seconds count as one: what's kept is the list from before them.
+
+HISTORY_FILE = "deck_history.json"
+KEEP_VERSIONS = 30
+FOLD = 10 * 60
+
+
+def history_file() -> Path:
+    return accounts.user_file(HISTORY_FILE)
+
+
+def _history() -> dict[str, list[dict]]:
+    """{deck id: [{"at": when that list became the deck's, "text": the list}], oldest first}."""
+    try:
+        data = json.loads(history_file().read_text()).get("decks", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: [v for v in vs if isinstance(v, dict) and isinstance(v.get("at"), int) and isinstance(v.get("text"), str)]
+            for k, vs in data.items() if isinstance(vs, list)}
+
+
+def cards_in(text) -> dict[tuple[str, str], int]:
+    """{(section, name key): copies}: the cards of a list, however it's typed or ordered."""
+    return {(w["section"], name_key(w["name"])): w["qty"] for w in parse(text)}
+
+
+def _since(deck: dict) -> int:
+    """When this deck's list last changed. A deck saved before versions were kept only
+    says when it was last saved."""
+    if isinstance(deck.get("since"), int):
+        return deck["since"]
+    try:
+        return int(time.mktime(time.strptime(str(deck.get("updated")), "%Y-%m-%d %H:%M")))
+    except (ValueError, OverflowError):
+        return 0
+
+
+def _keep(versions: list[dict], text: str, at: int) -> bool:
+    """Add a list to a deck's earlier versions. Not an empty one, and each list only once:
+    one that's kept already moves up to now, so going back and forth between two lists
+    doesn't push the older ones out."""
+    cards = cards_in(text)
+    if not cards or (versions and cards_in(versions[-1]["text"]) == cards):
+        return False
+    versions[:] = [v for v in versions if cards_in(v["text"]) != cards]
+    if versions:
+        at = max(at, versions[-1]["at"] + 1)     # the page names a version by its time
+    versions.append({"at": int(at), "text": text})
+    del versions[:-KEEP_VERSIONS]
+    return True
+
+
+def _keep_before_a_change(deck: dict, since: int, now: int):
+    """The deck's cards are about to change: keep its list as it is, unless this change
+    follows another one closely (then the list from before those is kept already)."""
+    history = _history()
+    versions = history.setdefault(deck["id"], [])
+    if (now - since >= FOLD or not versions) and _keep(versions, deck.get("text") or "", since):
+        write_json(history_file(), {"decks": history})
+
+
+def _count(rows: list[dict]) -> int:
+    """How many cards the deck itself holds (its sideboard and maybeboard aside)."""
+    return sum(w["qty"] for w in rows if w["section"] not in BESIDE_SECTIONS)
+
+
+def _more(rows: list[dict], than: list[dict]) -> list[dict]:
+    """The cards `rows` holds more copies of than `than` does, and how many more."""
+    other = {(w["section"], name_key(w["name"])): w["qty"] for w in than}
+    out = []
+    for w in rows:
+        extra = w["qty"] - other.get((w["section"], name_key(w["name"])), 0)
+        if extra > 0:
+            out.append({"name": w["name"], "qty": extra} | ({} if w["section"] == "Main deck" else {"in": w["section"]}))
+    return out
+
+
+def deck_versions(deck_id: str) -> dict | None:
+    """A saved deck's earlier versions, newest first, each with what bringing it back
+    would do to the deck as it is now: the cards that come back ("add") and the ones that
+    go ("cut")."""
+    deck = next((d for d in load_decks() if d["id"] == deck_id), None)
+    if deck is None:
+        return None
+    now = parse(deck.get("text"))
+    versions = []
+    for v in reversed(_history().get(deck_id, [])):
+        then = parse(v["text"])
+        versions.append({"at": v["at"], "cards": _count(then), "add": _more(then, now), "cut": _more(now, then)})
+    return {"id": deck_id, "name": deck.get("name") or "Untitled deck", "since": _since(deck), "cards": _count(now),
+            "versions": versions, "kept": KEEP_VERSIONS, "fold_minutes": FOLD // 60}
+
+
+def restore_deck(deck_id: str, at) -> dict | None:
+    """Make an earlier version the deck's list again. The list it replaces is kept as a
+    version too, so nothing is lost: it can be brought back the same way."""
+    with _lock:
+        decks = load_decks()
+        deck = next((d for d in decks if d["id"] == deck_id), None)
+        history = _history()
+        versions = history.get(deck_id, [])
+        version = next((v for v in versions if v["at"] == at), None)
+        if deck is None or version is None:
+            return None
+        if cards_in(deck.get("text")) != cards_in(version["text"]):
+            if _keep(versions, deck.get("text") or "", _since(deck)):
+                write_json(history_file(), {"decks": history})
+            deck.update(text=version["text"], updated=time.strftime("%Y-%m-%d %H:%M"), since=int(time.time()))
+            _write(decks)
+        return deck
+
+
+def listing() -> list[dict]:
+    """The saved decks as the Decks page gets them: each says how many earlier versions
+    it has."""
+    history = _history()
+    return [d | {"versions": len(history.get(d["id"], []))} for d in load_decks()]
+
+
+# --- A link that shows one deck -------------------------------------------------------------
+# Off until the deck's owner turns it on. The link ends in a long random code: whoever has
+# the link sees that deck's name and cards, with no login, and nothing else. Turning it off
+# forgets the code, so the old link never works again; turning it on again makes a new one.
+
+SHARE_CODE = re.compile(r"[A-Za-z0-9_-]{20,64}")
+SHARED_PATHS = ("/shared/", "/api/shared/")      # open without a login, for looking only
+
+
+def open_to_all(method: str, path: str) -> bool:
+    """A share link's page, or its data: the two things anyone may ask for."""
+    return method in ("GET", "HEAD") and path.startswith(SHARED_PATHS)
+
+
+def share_deck(deck_id: str, on: bool) -> dict | None:
+    with _lock:
+        decks = load_decks()
+        deck = next((d for d in decks if d["id"] == deck_id), None)
+        if deck is None:
+            return None
+        if on and not deck.get("share"):
+            deck["share"] = secrets.token_urlsafe(18)
+        elif not on and "share" in deck:
+            del deck["share"]
+        else:
+            return deck
+        _write(decks)
+        return deck
+
+
+def shared_deck(code) -> dict | None:
+    """The deck a share link's code opens, whoever's it is. None when no deck has it."""
+    code = str(code or "")
+    if not SHARE_CODE.fullmatch(code):
+        return None
+    for username in accounts.usernames() or [None]:
+        with accounts.acting_as(username):
+            for d in load_decks():
+                mine = d.get("share")
+                if isinstance(mine, str) and hmac.compare_digest(mine.encode(), code.encode()):
+                    return d
+    return None
+
+
+_KINDS = ("Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment")
+_GROUPS = {"Creature": "Creatures", "Planeswalker": "Planeswalkers", "Battle": "Battles", "Instant": "Instants",
+           "Sorcery": "Sorceries", "Artifact": "Artifacts", "Enchantment": "Enchantments", "Land": "Lands"}
+OTHER = "Other cards"
+
+
+def _kind(type_line: str) -> str:
+    front = type_line.split(" // ")[0]
+    return "Land" if "Land" in front else next((k for k in _KINDS if k in front), "")
+
+
+def public_view(deck: dict) -> dict:
+    """What a share link shows: the deck's name, and its cards by type. It's built from
+    the cards themselves, so notes typed into the list stay out of it, and it says nothing
+    of the collection, prices, or whose deck it is."""
+    groups: dict[str, list[dict]] = {}
+    lines: dict[str, list[str]] = {}
+    colors: dict[bool, set] = {True: set(), False: set()}
+    count = lands = spells = 0
+    mana = 0.0
+    lead: dict[bool, str] = {}                  # the first commander, and the first card
+    for w in parse(deck.get("text")):
+        row = card_facts.row(w["name"]) or {}
+        name, section = row.get("n") or w["name"], w["section"]
+        kind = _kind(row.get("t", ""))
+        lines.setdefault(section, []).append(f"{w['qty']} {name}")
+        lead.setdefault(section == "Commander", name)
+        if section not in BESIDE_SECTIONS:
+            count += w["qty"]
+            colors[section == "Commander"].update(row.get("ci", ""))
+            if kind == "Land":
+                lands += w["qty"]
+            elif row:
+                spells += w["qty"]
+                mana += float(row.get("v") or 0) * w["qty"]
+        group = section if section != "Main deck" else _GROUPS.get(kind, OTHER)
+        groups.setdefault(group, []).append({"name": name, "qty": w["qty"], "mana": row.get("m", ""),
+                                            "mv": float(row.get("v") or 0), "known": bool(row)})
+    by_type = [g for g in list(_GROUPS.values()) + [OTHER] if g in groups]
+    for g in by_type:
+        groups[g].sort(key=lambda c: (0 if g == "Lands" else c["mv"], c["name"].lower()))
+    if by_type == [OTHER]:                      # no card list yet: the deck as one part
+        groups = {("Main deck" if g == OTHER else g): cards for g, cards in groups.items()}
+        by_type = ["Main deck"]
+    first = [g for g in ("Commander", "Companion") if g in groups]
+    order = first + by_type + [g for g in groups if g not in first and g not in by_type]
+    ci = colors[True] or colors[False]
+    # The list to copy: one line a card, the commander first, the way most sites take it.
+    parts = [s for s in ("Commander", "Companion") if s in lines] + [s for s in lines if s not in ("Commander", "Companion")]
+    text = "\n\n".join("\n".join([("Deck" if s == "Main deck" else s)] * (len(parts) > 1) + lines[s]) for s in parts)
+    return {
+        "name": deck.get("name") or "Untitled deck", "commander": "Commander" in groups,
+        "lead": lead.get(True) or lead.get(False) or "",
+        "colors": "".join(c for c in "WUBRG" if c in ci), "cards": count, "lands": lands,
+        "mana": round(mana / spells, 1) if spells else None, "updated": _since(deck),
+        "groups": [{"name": g, "count": sum(c["qty"] for c in groups[g]),
+                    "counted": g not in EXTRA_SECTIONS, "cards": groups[g]} for g in order],
+        "text": text,
+    }
 
 
 # --- Cards your decks still need (the Scan page marks them) ----------------------------
@@ -297,9 +547,15 @@ def add_deck_routes(app, scanner, web_dir):
     def decks_page():
         return send_from_directory(web_dir, "decks.html")
 
+    def site() -> str | None:
+        """The address people reach this server at, for share links (None: the one the page
+        itself was opened at)."""
+        from .pi_sync import public_url
+        return public_url()
+
     @app.get("/api/decks")
     def decks_list():
-        return jsonify({"decks": load_decks()})
+        return jsonify({"decks": listing(), "site": site()})
 
     @app.post("/api/decks/check")
     def decks_check():
@@ -315,10 +571,102 @@ def add_deck_routes(app, scanner, web_dir):
         js = body()
         deck = save_deck(js.get("name"), js.get("text"), js.get("id"),
                          extra={k: js[k] for k in ("proxied",) if k in js})
-        return jsonify({"deck": deck, "decks": load_decks()})
+        return changed(deck)
 
     @app.post("/api/decks/delete")
     def decks_delete():
         if not delete_deck(str(body().get("id", ""))):
             return jsonify({"error": "That deck isn't saved"}), 404
-        return jsonify({"decks": load_decks()})
+        return jsonify({"decks": listing(), "site": site()})
+
+    def changed(deck: dict):
+        """The answer to a button that changed one deck: that deck, and all of them."""
+        decks = listing()
+        return jsonify({"deck": next((d for d in decks if d["id"] == deck["id"]), deck), "decks": decks, "site": site()})
+
+    # --- Earlier versions ---
+
+    @app.get("/api/decks/history")
+    def decks_history():
+        found = deck_versions(str(request.args.get("id", "")))
+        if found is None:
+            return jsonify({"error": "That deck isn't saved"}), 404
+        return jsonify(found)
+
+    @app.post("/api/decks/restore")
+    def decks_restore():
+        js = body()
+        deck = restore_deck(str(js.get("id", "")), js.get("at"))
+        if deck is None:
+            return jsonify({"error": "That version isn't kept any more"}), 404
+        return changed(deck)
+
+    # --- The link that shows one deck ---
+
+    @app.post("/api/decks/share")
+    def decks_share():
+        js = body()
+        if not isinstance(js.get("on"), bool):
+            return jsonify({"error": "Say whether the link is on or off"}), 400
+        deck = share_deck(str(js.get("id", "")), js["on"])
+        if deck is None:
+            return jsonify({"error": "That deck isn't saved"}), 404
+        return changed(deck)
+
+    GONE = "This link doesn't work any more. Whoever sent it may have turned sharing off."
+
+    # The shared page runs this site's own two scripts and nothing else, and shows pictures
+    # from Scryfall only: a deck's name and card names are typed by a member, and whatever is
+    # in them stays text.
+    SHARED_RULES = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data: https://api.scryfall.com https://*.scryfall.io; connect-src 'self'; "
+                    "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+    def private(resp, status=200):
+        """Never kept by a browser or a tunnel, never passed on to other sites, never listed
+        by a search engine."""
+        resp = make_response(resp, status)
+        resp.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                             "X-Robots-Tag": "noindex, nofollow", "X-Content-Type-Options": "nosniff",
+                             "Content-Security-Policy": SHARED_RULES})
+        return resp
+
+    def guessing() -> int:
+        """Seconds this visitor has to wait after too many links that open nothing."""
+        return accounts.too_many_tries("share:" + security.client_ip())
+
+    @app.get("/shared/<code>")
+    def shared_page(code):
+        """The page behind a share link. The same page says so when the link is dead."""
+        wait = guessing()
+        deck = None if wait else shared_deck(code)
+        html = (Path(web_dir) / "shared.html").read_text(encoding="utf-8")
+        head = "<title>SortR · A shared deck</title>"
+        if deck:
+            view = public_view(deck)
+            about = f"{view['cards']} cards" + (", a Commander deck" if view["commander"] else "")
+            art = ("https://api.scryfall.com/cards/named?exact=" + quote(view["lead"].split(" // ")[0], safe="")
+                   + "&format=image&version=art") if view["lead"] else ""
+            head = (f"<title>{escape(view['name'])} · SortR</title>"
+                    f'<meta property="og:title" content="{escape(view["name"])}">'
+                    f'<meta property="og:description" content="{escape(about)}, shared with SortR">'
+                    + (f'<meta property="og:image" content="{escape(art)}">' if art else ""))
+        elif not wait:
+            # A dead link counts once, here: the page is told, so it doesn't ask again.
+            accounts.note_try("share:" + security.client_ip(), False)
+            html = html.replace("<body", "<body data-gone", 1)
+        html = html.replace("<title>SortR</title>", head, 1)
+        resp = private(assets.stamp(html.encode("utf-8"), Path(web_dir)), 200 if deck else 429 if wait else 404)
+        resp.headers["Content-Type"] = "text/html; charset=utf-8"
+        return resp
+
+    @app.get("/api/shared/<code>")
+    def shared_data(code):
+        wait = guessing()
+        if wait:
+            return private(jsonify({"error": f"Too many tries. Wait {accounts.wait_words(wait)} and try again"}), 429)
+        deck = shared_deck(code)
+        if deck is None:
+            accounts.note_try("share:" + security.client_ip(), False)   # codes are far too long to guess
+            return private(jsonify({"error": GONE}), 404)
+        return private(jsonify(public_view(deck)))
