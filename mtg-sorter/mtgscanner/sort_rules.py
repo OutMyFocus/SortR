@@ -538,6 +538,29 @@ def is_custom() -> bool:
     return rules_file().exists()
 
 
+# Called after the sorter's own bins are saved or reset (not an account's piles): a sort
+# run that is going follows them from its next card (sort_run.py). Each gets the new rules
+# and may return a word for the page ("following" when a run took them).
+_saved_hooks: dict = {}
+
+
+def on_saved(fn):
+    _saved_hooks[fn.__name__] = fn      # (one each: an app made again replaces its own)
+    return fn
+
+
+def _tell_saved() -> str | None:
+    if rules_file() != machine_file():
+        return None
+    said = None
+    for fn in list(_saved_hooks.values()):
+        try:
+            said = fn() or said
+        except Exception:
+            pass
+    return said
+
+
 def save(data) -> dict:
     rules = clean(data)
     path = rules_file()

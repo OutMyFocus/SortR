@@ -422,7 +422,7 @@
     updateBar();
     clearTimeout(previewT);
     previewT = setTimeout(async () => {
-      try { take(await api(BASE() + "/preview", draft), { keepDraft: true }); $("saveNote").className = "sub"; updateBar(); }
+      try { take(await api(BASE() + "/preview", draft), { keepDraft: true }); $("saveNote").className = "sub"; updateBar(); tryAgain(); }
       catch (err) { $("saveNote").className = "err"; $("saveNote").textContent = err.message; $("saveBtn").disabled = true; }
     }, 350);
   }
@@ -485,7 +485,16 @@
     updateBar();
   }
   $("saveBtn").onclick = async () => {
-    try { take(await api(BASE(), draft), { isSaved: true }); toast(piles() ? "Saved. The cards you scan by hand go by these piles" : "Saved. New scans use these bins"); }
+    try {
+      const js = await api(BASE(), draft);
+      take(js, { isSaved: true });
+      // A sort run that is going takes the new rules from its next card (Nic, 2026-12-19:
+      // tokens went by price after he saved bin 5 a minute into a run).
+      toast(piles() ? "Saved. The cards you scan by hand go by these piles"
+        : js.run === "following" ? "Saved. The sort that's running uses these from the next card"
+        : js.run === "kept" ? "Saved. The sort that's running keeps its old rules: stop it and start again"
+        : "Saved. Sorting and new scans use these bins");
+    }
     catch (e) { toast(e.message); }
   };
   $("undoBtn").onclick = () => { draft = clone(saved); renderRules(); renderWanted(true); changed(false); };
@@ -497,6 +506,49 @@
   addEventListener("beforeunload", e => { if (draft && dirty()) { e.preventDefault(); e.returnValue = ""; } });
   window.MTGUnsaved = () => !!(draft && dirty());   // the frame never reloads a page with changes not saved
 
+  // ---------- try a card: where would it go, and which rule sends it there ----------
+  let tryPick = null, tryT, tryAsk = 0;
+  $("tryName").oninput = () => {
+    clearTimeout(tryT);
+    const q = $("tryName").value.trim();
+    if (q.length < 2) { $("tryPicks").innerHTML = ""; return; }
+    tryT = setTimeout(async () => {
+      const ask = ++tryAsk;
+      try {
+        const found = await api("/api/search?q=" + encodeURIComponent(q));
+        if (ask !== tryAsk) return;
+        // one button a name: the newest printing in the list stands for it
+        const seen = new Set(), picks = found.filter(c => !seen.has(c.name) && seen.add(c.name)).slice(0, 6);
+        $("tryPicks").innerHTML = picks.length ? picks.map(c => `<button type="button" class="chip" data-id="${esc(c.id)}">${esc(c.name)} <small>${esc((c.set || "").toUpperCase())}</small></button>`).join("")
+          : '<span class="sub">No card by that name</span>';
+      } catch (e) { $("tryPicks").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    }, 250);
+  };
+  $("tryPicks").onclick = e => {
+    const b = e.target.closest("button[data-id]"); if (!b) return;
+    tryPick = b.dataset.id;
+    $("tryPicks").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+    tryAgain();
+  };
+  $("tryFoil").onchange = () => tryAgain();
+  async function tryAgain() {
+    if (!tryPick || !draft) return;
+    const ask = ++tryAsk;
+    try {
+      const r = await api(BASE() + "/try", { id: tryPick, foil: $("tryFoil").checked, rules: draft });
+      if (ask !== tryAsk) return;
+      const rule = r.rule ? draft.rules[r.rule - 1] : null;
+      const why = r.wanted ? "It's on your wanted list, which is checked before the rules."
+        : rule ? `Rule ${r.rule}: ${sayRule(rule)}.`
+        : `No rule fits it, so it goes to the catch-all ${W()}.`;
+      const kind = r.token ? "Token" : r.type || (r.known ? "" : "Type not known: the card list hasn't got this card");
+      $("tryOut").innerHTML = `<div class="try-card" style="--c: var(--bin${r.bin})">
+        <span class="try-bin">${Wc()} ${r.bin}</span>
+        <div><b>${esc(r.name)}</b> <span class="sub">${esc(r.set)}${r.foil ? " · foil" : ""} · ${r.price == null ? "no price" : money(r.price)}${kind ? " · " + esc(kind) : ""}</span>
+        <div class="try-why">${esc(draft.names[r.bin] || "")}${draft.names[r.bin] ? " · " : ""}${why}</div></div></div>`;
+    } catch (e) { if (ask === tryAsk) $("tryOut").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  }
+
   // ---------- the sorter's bins, or my own piles ----------
   async function open(mode) {
     MODE = mode;
@@ -507,6 +559,7 @@
       if (want !== MODE) { MODE = want; js = await api(BASE()); }
       saved = null; $("binCards").innerHTML = "";
       take(js, { isSaved: true }); renderWanted(true);
+      $("setups").open = !js.custom;     // first time here: the ready-made setups are the way in
       history.replaceState(null, "", piles() ? "#piles" : location.pathname + location.search);
     } catch (e) {
       if (piles()) { MODE = "bins"; return open("bins"); }   // no accounts here: only the sorter's bins

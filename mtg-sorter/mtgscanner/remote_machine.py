@@ -215,6 +215,10 @@ class RemoteMachine:
     def sort_status(self) -> dict:
         return self._call("/api/machine/sort")
 
+    def sort_rules(self, rules: dict) -> dict:
+        """The Bins page was saved here: the Pi's run goes by these from its next card."""
+        return self._call("/api/machine/sort/rules", {"rules": rules}, timeout=(2, 8))
+
     def sort_stop(self) -> dict:
         return self._call("/api/machine/sort/stop", {})
 

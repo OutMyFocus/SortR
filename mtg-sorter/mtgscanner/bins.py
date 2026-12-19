@@ -82,7 +82,7 @@ def add_bins_routes(app, scanner, web_dir):
             rows = read_rows(accounts.collection_csv())
         return holdings(rows, scanner.matcher, scanner.vault, getattr(scanner, "live", None))
 
-    def answer(rules=None):
+    def answer(rules=None, run=None):
         rules = rules or sort_rules.load()
         piles = sort_rules.whose() != sort_rules.MACHINE
         taken: dict[str, int] = {}
@@ -113,6 +113,8 @@ def add_bins_routes(app, scanner, web_dir):
             "decks": [{"id": k, "name": d["name"], "ci": d["ci"], "cards": len(d["names"])}
                       for k, d in sort_rules.deck_info().items()],
             "wishlist": len(wishlist.load_items()),
+            # after a save: "following" when a sort run that is going took the new rules
+            "run": run,
         })
 
     def get():
@@ -133,11 +135,11 @@ def add_bins_routes(app, scanner, web_dir):
             rules = sort_rules.save(body())
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
-        return answer(rules)
+        return answer(rules, sort_rules._tell_saved())
 
     def reset():
         sort_rules.reset()
-        return answer()
+        return answer(None, sort_rules._tell_saved())
 
     # The same four addresses twice: /api/bins for the sorter's bins, /api/piles for the
     # logged-in account's own piles (the cards it scans by hand).
@@ -157,6 +159,46 @@ def add_bins_routes(app, scanner, web_dir):
 
     under("/api/bins", sort_rules.MACHINE)
     under("/api/piles", "own")
+
+    def try_card():
+        """Where one card would go by the rules on the page (saved or not): {id (a printing,
+        from /api/search), foil, rules}. Answers the bin, the rule that sends it there (its
+        number from 1; null for the catch-all) and what the rules know about the card, so
+        a rule that misses (a land read as no type at all) shows before a run."""
+        from .library import lookup
+        from .sorting import card_price
+        js = body()
+        try:
+            rules = sort_rules.clean(js["rules"]) if isinstance(js.get("rules"), dict) else sort_rules.load()
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        card = lookup(scanner, str(js.get("id") or ""))
+        if card is None:
+            return jsonify({"error": "That card isn't in the card database"}), 404
+        foil = js.get("foil") is True
+        live = getattr(scanner, "live", None)
+        try:
+            price = card_price(card, foil, scanner.vault, live)[0]
+        except Exception:
+            price = None
+        w = rules.get("wanted") or {}
+        wanted = bool(w.get("on") and sort_rules.wanted_for(card, rules, {}))
+        bin_no, label = sort_rules.pick(card, foil, price, rules, {}, None, live)
+        hit = None if wanted else sort_rules.rule_for(card, foil, price, rules, None, live)
+        facts = card_facts.facts(card, live)
+        piles = sort_rules.whose() != sort_rules.MACHINE
+        tray = bin_no if piles else SortRun.tray_for(rules, bin_no)
+        return jsonify({
+            "name": card.name, "set": (card.set_code or "").upper(), "foil": foil, "price": price,
+            "bin": tray, "label": rules["names"].get(str(tray), label), "rule": hit, "wanted": wanted,
+            "type": facts.get("type") or "", "token": bool(facts.get("token")), "known": bool(facts.get("known")),
+        })
+
+    for prefix, which in (("/api/bins", sort_rules.MACHINE), ("/api/piles", "own")):
+        def go(which=which):
+            sort_rules.use(which)
+            return try_card()
+        app.add_url_rule(prefix + "/try", prefix.strip("/").replace("/", "_") + "_try", go, methods=["POST"])
 
     @app.get("/bins")
     def bins_page():
