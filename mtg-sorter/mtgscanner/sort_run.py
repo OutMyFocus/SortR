@@ -107,13 +107,19 @@ class SortRun:
 
     # --- control ----------------------------------------------------------------
 
-    def start(self, speed=None, max_cards=None, rules=None, save=True, switches=None, saved_before=False) -> dict:
+    def start(self, speed=None, max_cards=None, rules=None, save=True, switches=None, saved_before=False,
+              follow=False) -> dict:
         """`rules`: Bins page rules sent with the start (from the server); else the saved ones.
         `switches`: the Scan page's Proxy and Foil switches where the run was started
         ({"proxy": bool, "foil": bool}); this scanner follows them for the run.
         `save` False: the cards are in the collection already (they're being sorted again,
         or it's a later pass of sorting in passes), so they're read and dropped, not saved.
-        `saved_before`: it is such a later pass, so the run never offers to add its cards."""
+        `saved_before`: it is such a later pass, so the run never offers to add its cards.
+        `follow`: the `rules` are the server's Bins page, so a save there mid-run reaches
+        this run too (follow_rules)."""
+        # Whether the run follows the Bins page when it's saved mid-run: "sent" (the server's
+        # bins), "own" (this sorter's own bins) or "fixed" (one step of sorting in passes).
+        follows = "sent" if isinstance(rules, dict) and follow else "fixed" if isinstance(rules, dict) else "own"
         if isinstance(rules, dict):
             rules = sort_rules.clean(rules)
         else:
@@ -122,6 +128,7 @@ class SortRun:
             from .pi_sync import server_rules
             got = server_rules()
             rules = sort_rules.clean(got) if got else sort_rules.machine_rules()
+            follows = "sent" if got else "own"
         # Decks, wishlist and copies owned, from here unless the server sent them along.
         try:
             collection = self.scanner.collection()
@@ -141,6 +148,7 @@ class SortRun:
             self.stop_asked = False
             self.decision = None
             self.rules, self.taken = rules, {}
+            self.follows = follows
             self.pictures = {}
             self.save = bool(save)
             # The page that started the run may be the server's: its Proxy and Foil
@@ -552,6 +560,28 @@ class SortRun:
                     if old.get("n") == gone:
                         old["picture"] = False     # the page offers no link to a picture that's gone
         card["picture"] = True
+
+    def follow_rules(self, rules: dict, source: str) -> bool:
+        """The Bins page was saved while this run goes: sort by the new rules from the next
+        card on. `source`: "sent" (the server's bins) or "own" (this sorter's). A run that
+        sorts one step of passes keeps its own. (Nic, 2026-12-19: tokens and lands went by
+        price after he put them in bin 5 a minute into a run, as a run kept its first rules.)
+        Returns whether the run took them."""
+        if not self.state.get("running") or getattr(self, "follows", "fixed") != source:
+            return False
+        rules = sort_rules.clean(rules)
+        try:
+            collection = self.scanner.collection()
+        except Exception:
+            collection = None
+        rules = sort_rules.resolve(rules, collection)
+        with self.lock:
+            if not self.state.get("running"):
+                return False
+            self.rules = rules
+            self.state["rules_changed_at"] = time.time()
+        health.event("run", "The sort run follows the Bins rules saved just now")
+        return True
 
     @staticmethod
     def _new_record(started_at):
@@ -1233,7 +1263,8 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
                 body["sets_bin"] = getattr(scanner, "sets_bin", None)
 
             def start_on_the_pi():
-                out = machine.sort_start({**body, "rules": rules, "account": machine_account.header_value()})
+                out = machine.sort_start({**body, "rules": rules, "account": machine_account.header_value()}
+                                         | ({} if step_rules else {"follow": True}))
                 # Phones that asked for it hear how the run goes (push.py); people's devices
                 # are kept here on the server, so the server follows the Pi's run.
                 push.watch_run(machine.sort_status)
@@ -1251,8 +1282,10 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
             switches = {k: body[k] for k in ("proxy", "foil") if isinstance(body.get(k), bool)}
             if pile.clean_sets(body.get("sets")) is not None and "sets" in body:
                 switches |= {"sets": body["sets"], "sets_bin": body.get("sets_bin")}
+            # the server's Bins rules (not one step of passes): a save there reaches this run
+            follow = {"follow": True} if body.get("follow") is True and isinstance(body.get("rules"), dict) else {}
             out = run.start(body.get("speed"), body.get("max_cards"), body.get("rules") or step_rules, save, switches,
-                            body.get("saved_before") is True or passes.later_step(body))
+                            body.get("saved_before") is True or passes.later_step(body), **follow)
             if "account" not in body:   # (a run the server started is followed from there)
                 push.watch_run(run.status)
             return out
@@ -1278,6 +1311,40 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
             except Exception as e:
                 log.warning("Telling the sorter's Pi about sort only failed: %s", e)
         return jsonify(sort_only=on)
+
+    @app.post("/api/machine/sort/rules")
+    def sort_follow_rules():
+        """On the Pi: the server's Bins page was saved, {"rules": ...}; a run it started
+        sorts by them from the next card. Answers {"following": bool}."""
+        if run is None:
+            return jsonify(error="Only the sorter's Pi answers this."), 404
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body.get("rules"), dict):
+            return jsonify(error="No rules were sent"), 400
+        try:
+            took = run.follow_rules(body["rules"], "sent")
+        except (ValueError, TypeError) as e:
+            return jsonify(error=str(e)), 400
+        return jsonify(following=took)
+
+    @sort_rules.on_saved
+    def bins_saved():
+        """The sorter's bins were saved on the Bins page: a run that is going follows them."""
+        if run is not None:
+            return "following" if run.follow_rules(sort_rules.machine_rules(), "own") else None
+        tell = getattr(machine, "sort_rules", None)
+        if tell is None:
+            return None
+        pi_sync.poke()      # and the Pi keeps them for runs started on its own page
+        try:
+            if not (machine.sort_status() or {}).get("running"):
+                return None
+            who = machine_account.for_machine(accounts.current())
+            rules = sort_rules.resolve(sort_rules.machine_rules(), accounts.collection_csv(who))
+            return "following" if (tell(rules) or {}).get("following") else "kept"
+        except Exception as e:
+            log.warning("Telling the sort run about the new Bins rules failed: %s", e)
+            return "kept"
 
     @app.get("/api/machine/sort")
     def sort_status():

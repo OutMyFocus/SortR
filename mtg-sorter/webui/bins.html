@@ -54,13 +54,38 @@
         <p class="sub" data-lacks="machine">Your piles sort the cards you scan by hand, with a phone or a computer's camera. The sorting machine keeps its own bins.</p>
         <p class="sub" data-w="Rules are checked from the top, and a card goes into the {w} of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all {w}. A rule can also look at extra copies, a format, or words in the rules text. The counts show how your collection would be split, so you can try things before saving.">Rules are checked from the top, and a card goes into the bin of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all bin. A rule can also look at extra copies, a format, or words in the rules text. The counts show how your collection would be split, so you can try things before saving.</p>
       </details>
-      <div class="sub preset-head">Start from a ready-made setup</div>
-      <div class="presets" id="presets"></div>
+      <details class="setups" id="setups">
+        <summary>Start over from a ready-made setup</summary>
+        <div class="presets" id="presets"></div>
+      </details>
     </section>
 
     <section class="panel bin-map" id="binMap" hidden aria-label="Where each bin is on the sorter"></section>
 
     <section class="bin-cards" id="binCards"></section>
+
+    <section class="panel rules">
+      <div class="panel-head"><h3>Rules</h3><span class="sub">Checked from the top. First match wins</span></div>
+      <div class="facts-note" id="factsNote" hidden></div>
+      <div id="rules"></div>
+      <div class="rules-foot">
+        <button class="btn ghost" id="addRule"><svg><use href="#i-plus" /></svg>Add a rule</button>
+      </div>
+      <div class="catch-all">
+        <span class="catch-tag">Catch-all</span>
+        <label class="goto-else">Anything else, and cards it can't read, go to <select class="field" id="fallback"></select></label>
+      </div>
+    </section>
+
+    <section class="panel try-panel" id="tryPanel">
+      <div class="panel-head"><h3>Try a card</h3><span class="sub" data-w="Where would it go? Uses the rules above, saved or not">Where would it go? Uses the rules above, saved or not</span></div>
+      <div class="try-row">
+        <input class="field" id="tryName" type="search" placeholder="Type a card name, like Forest or Treasure" autocomplete="off" spellcheck="false" aria-label="Card name">
+        <label class="switch"><input type="checkbox" id="tryFoil"><span></span>Foil</label>
+      </div>
+      <div class="try-picks" id="tryPicks"></div>
+      <div class="try-out" id="tryOut" aria-live="polite"></div>
+    </section>
 
     <section class="panel wanted-panel" id="wantedPanel">
       <div class="panel-head"><h3>Wanted cards</h3><span class="sub">Checked before the rules</span></div>
@@ -85,19 +110,6 @@
           <label class="switch"><input type="checkbox" id="wBasics"><span></span>Skip basic lands</label>
           <div class="wanted-found" id="wFound"></div>
         </div>
-      </div>
-    </section>
-
-    <section class="panel rules">
-      <div class="panel-head"><h3>Rules</h3><span class="sub">Checked from the top. First match wins</span></div>
-      <div class="facts-note" id="factsNote" hidden></div>
-      <div id="rules"></div>
-      <div class="rules-foot">
-        <button class="btn ghost" id="addRule"><svg><use href="#i-plus" /></svg>Add a rule</button>
-      </div>
-      <div class="catch-all">
-        <span class="catch-tag">Catch-all</span>
-        <label class="goto-else">Anything else, and cards it can't read, go to <select class="field" id="fallback"></select></label>
       </div>
     </section>
 
