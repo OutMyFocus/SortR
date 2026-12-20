@@ -159,6 +159,7 @@
           </div>
           <button class="btn ghost" id="selectBtn" aria-pressed="false" title="Pick several cards to trade, export or delete (S)"><svg><use href="#i-select" /></svg>Select</button>
           <button class="btn ghost" id="addBtn" title="Add a card you didn't scan (N)"><svg><use href="#i-plus" /></svg>Add a card</button>
+          <button class="btn ghost" id="trashBtn" data-needs="edit" title="Cards deleted in the last 30 days: put any of them back"><svg><use href="#i-trash" /></svg>Recently deleted</button>
           <button class="btn ghost" id="refreshBtn" title="Get today's Scryfall price for every card"><svg><use href="#i-refresh" /></svg><span id="refreshText">Refresh prices</span></button>
           <button class="btn primary" id="exportBtn" title="Export (E)"><svg><use href="#i-download" /></svg>Export</button>
         </div>
@@ -296,6 +297,20 @@
         <button class="link-btn" id="addAllPrints" hidden>Show every printing</button>
       </div>
       <div class="pick-body"><div class="pick-results" id="addResults"></div></div>
+    </div>
+  </div>
+
+  <!-- recently deleted: kept 30 days (mtgscanner/trash.py) -->
+  <div class="modal" id="trash" hidden>
+    <div class="modal-box export-box" role="dialog" aria-modal="true" aria-labelledby="trTitle">
+      <div class="modal-head">
+        <h3 id="trTitle">Recently deleted</h3>
+        <button class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close" /></svg></button>
+      </div>
+      <div class="export-body">
+        <p class="sub">Cards deleted from this collection stay here for 30 days. Put back brings them back exactly as they were: price paid, tags and place.</p>
+        <ul class="trash-list" id="trashList"></ul>
+      </div>
     </div>
   </div>
 

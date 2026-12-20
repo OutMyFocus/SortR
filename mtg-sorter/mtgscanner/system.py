@@ -10,6 +10,7 @@ deploy/mtg-sorter-admin, which deploy/install.sh puts in /usr/local/sbin and let
 run with sudo without a password. It only does the handful of jobs it knows.
 """
 
+import csv
 import io
 import json
 import os
@@ -720,7 +721,7 @@ BACKUP_FILES = ["collection.csv", "pi_sync.json", "cards.db", "app_settings.json
                 "users.json", "lights.json", "news_settings.json", "machine_key", "place.json", "fx_rates.json",
                 "places.json", "prefs.json", "scan_piles.json", "trade_offers.json", "push.json", "push_keys.json",
                 "machine_account.json", "scan_for.json", "pin.json", "bin_sensors.json", "shuffler.json",
-                "sort_only.json", "bare_bed.png", "bare_bed.json"]
+                "sort_only.json", "bare_bed.png", "bare_bed.json", "trash.json", "no_machine.json"]
 # Folders a backup holds too: everyone else's cards (accounts.py) and deck guides.
 BACKUP_FOLDERS = ["users", "guides"]
 # What belongs to one machine rather than to the cards: its camera and scan bed, its servos,
@@ -883,6 +884,74 @@ def make_backup(with_scans: bool = False) -> io.BytesIO:
     return buf
 
 
+def cards_in(z: zipfile.ZipFile) -> int:
+    """How many cards a backup holds: every collection in it (everyone's), copies counted."""
+    total = 0
+    for m in z.infolist():
+        if m.filename == "collection.csv" or (m.filename.startswith("users/") and m.filename.endswith("/collection.csv")):
+            text = z.read(m).decode("utf-8-sig", errors="replace")
+            for row in csv.DictReader(io.StringIO(text)):
+                if (row.get("Name") or "").strip():
+                    try:
+                        total += max(0, int(float(row.get("Quantity") or 1)))
+                    except ValueError:
+                        total += 1
+    return total
+
+
+def backup_facts(z: zipfile.ZipFile) -> dict:
+    """What save_backup wrote in the zip's comment: when it was checked and how many cards."""
+    try:
+        facts = json.loads(z.comment.decode() or "{}")
+    except (ValueError, AttributeError):
+        return {}
+    return facts if isinstance(facts, dict) else {}
+
+
+def save_backup(dest: Path, with_cards: bool = True) -> dict:
+    """Write a backup to dest and read every byte of it back before it counts. A backup that
+    can't be read is none: written half by a power cut, or onto a failing SD card, it would
+    only show up the day it's needed. The zip's comment then says it was checked and how
+    many cards it holds, for the Maintenance and Home pages. Raises OSError if anything goes
+    wrong; dest is then left as it was."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".tmp")
+    try:
+        with open(tmp, "wb") as f:
+            for chunk in backup_chunks(with_scans=False, with_cards=with_cards):
+                f.write(chunk)
+            f.flush()
+            os.fsync(f.fileno())
+        with zipfile.ZipFile(tmp) as z:   # read it all back
+            bad = z.testzip()
+            if bad:
+                raise OSError(f"{bad} in the new backup can't be read back")
+            facts = backup_facts(z) | {"checked": datetime.now().isoformat(timespec="seconds"),
+                                       "cards": cards_in(z)}
+        with zipfile.ZipFile(tmp, "a") as z:
+            z.comment = json.dumps(facts).encode()
+        with open(tmp, "rb") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp, dest)
+    except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as e:
+        tmp.unlink(missing_ok=True)
+        raise OSError(f"the new backup can't be read back ({e})")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return facts
+
+
+def save_kept(kind: str, with_cards: bool = True, keep: int = 5) -> Path:
+    """A checked backup in data/backups named after why it was made (before-restore-...),
+    keeping the newest `keep` of that kind."""
+    dest = BACKUP_DIR / time.strftime(f"{kind}-%Y%m%d-%H%M%S.zip")
+    save_backup(dest, with_cards=with_cards)
+    for old in sorted(BACKUP_DIR.glob(f"{kind}-*.zip"))[:-keep]:
+        old.unlink(missing_ok=True)
+    return dest
+
+
 def _safe_member(name: str) -> bool:
     if name in BACKUP_FILES:
         return True
@@ -914,17 +983,10 @@ def restore_backup(stream, keep_settings: bool = False) -> dict:
     if sum(m.file_size for m in members) > free:
         raise ValueError("There isn't enough free space to unpack that backup. Nothing was changed.")
 
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    before = BACKUP_DIR / time.strftime("before-restore-%Y%m%d-%H%M%S.zip")
-    try:
-        with open(before, "wb") as f:
-            for chunk in backup_chunks(with_scans=False):
-                f.write(chunk)
+    try:   # checked like every other backup: a copy that can't be read back is no way back
+        before = save_kept("before-restore")
     except OSError:
-        before.unlink(missing_ok=True)
         raise ValueError("Couldn't save a copy of what's here now first (is the disk full?). Nothing was changed.")
-    for old in sorted(BACKUP_DIR.glob("before-restore-*.zip"))[:-5]:   # keep the last 5
-        old.unlink()
 
     # 1. Unpack every file next to the one it replaces. Any trouble: undo, and nothing changed.
     staged = []

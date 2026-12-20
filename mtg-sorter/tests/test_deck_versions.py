@@ -443,3 +443,19 @@ def test_the_decks_page_has_both_windows_and_their_buttons():
     for used in set(re.findall(r'href="#(i-[a-z-]+)"', html + js)):        # every icon these use is drawn in the page
         assert f'<symbol id="{used}"' in html, used
     assert "/api/decks/history" in js and "/api/decks/restore" in js and "/api/decks/share" in js
+
+
+def test_the_deck_check_puts_the_printing_you_own_first_with_its_place():
+    from types import SimpleNamespace
+    from mtgscanner import decks
+    items = [{"name": "Sol Ring", "set": "C21", "number": "263", "foil": False, "proxy": True, "qty": 3, "bin": 1,
+              "sorted_into": "", "place": "", "image": "proxy.jpg"},
+             {"name": "Sol Ring", "set": "C20", "number": "252", "foil": False, "proxy": False, "qty": 1, "bin": 2,
+              "sorted_into": "", "place": "Red box", "image": "real.jpg"}]
+    old = decks.holdings
+    decks.holdings = lambda *a, **k: items
+    try:
+        line = decks.check("1 Sol Ring", [], SimpleNamespace(printings=lambda n: []))["lines"][0]
+    finally:
+        decks.holdings = old
+    assert line["image"] == "real.jpg" and line["where"][0]["place"] == "Red box" and line["proxies"] == 0

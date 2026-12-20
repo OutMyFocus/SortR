@@ -1118,3 +1118,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   background: color-mix(in srgb, var(--accent, #8b5cf6) 18%, var(--bg)); color: var(--text); border-bottom: 1px solid color-mix(in srgb, var(--accent, #8b5cf6) 35%, transparent); }
 .demo-bar a { color: inherit; font-weight: 600; }
 .demo .status-row { display: none; }
+.hook-row .field { flex: 1 1 260px; min-width: 0; }
+.push-hook-head { margin: 18px 0 4px; font-size: .95rem; }
+
+/* The folded explanations (details.how): set apart a little when open. */
+details.how[open] > .sub, details.how[open] > p { padding: 10px 14px; border-left: 2px solid var(--tint);
+  background: var(--raised); border-radius: 0 10px 10px 0; }
