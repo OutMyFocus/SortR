@@ -51,7 +51,7 @@ import numpy as np
 
 from flask import Response, jsonify, request
 
-from . import accounts, config, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sort_rules
+from . import accounts, config, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sold, sort_rules
 from .collection import set_bin
 from .sorting import card_price
 from .machine import SENSORS_OFF, PusherOff, claim, release
@@ -1432,6 +1432,25 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
                 elif out["added"]:
                     run.state.pop("left", None)
         return jsonify(out | {"run": run_add.review(run_log.read(run_id) or {})})
+
+    @app.post("/api/machine/sort/runs/<run_id>/sold")
+    def sort_run_sold(run_id):
+        """Scan-out (sold.py): one copy of each card the run read comes off the collection of
+        whoever presses it, into Recently deleted. Once per run."""
+        if run is not None and run.state.get("id") == run_id and run.state.get("running"):
+            return jsonify(error="That run is still going. Stop it or wait until it ends."), 409
+        record = machine.sort_run_record(run_id) if run is None else run_log.read(run_id)
+        if not record:
+            return jsonify(error="No such run is kept"), 404
+        cards = sold.read_cards(record, scanner.matcher)
+        if not cards:
+            return jsonify(error="That run didn't read any cards"), 400
+        try:
+            with scanner.lock:
+                out = sold.take_off(accounts.collection_csv(), run_id, cards)
+        except ValueError as e:
+            return jsonify(error=str(e)), 409
+        return jsonify(out)
 
     @app.post("/api/machine/sort/decide")
     def sort_decide():

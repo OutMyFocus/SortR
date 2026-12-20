@@ -32,7 +32,9 @@
     else if (Notification.permission === "denied") show("blocked", "Notifications are blocked for SortR in this device's settings. Allow them there, then come back.");
     else if (here) { show("on", "On for this device."); $("pushTest").hidden = $("pushOff").hidden = false; }
     else { show("", "Off on this device."); $("pushOn").hidden = false; }
-    $("pushKinds").hidden = !info.devices.length;
+    $("pushKinds").hidden = !info.devices.length && !info.hook;
+    if (document.activeElement !== $("pushHook")) $("pushHook").value = info.hook || "";
+    if (info.hook) $("pushTest").hidden = false;
     $("pushKinds").innerHTML = info.kinds.map(k => `<label class="switch"><input type="checkbox" data-kind="${esc(k.key)}"${k.on ? " checked" : ""}><span></span>${esc(k.label)}</label>`).join("");
     const others = info.devices.filter(d => !mine || d.endpoint !== mine.endpoint);
     $("pushDevices").textContent = others.length ? `Also on: ${others.map(d => d.device).join(", ")}.` : "";
@@ -81,6 +83,15 @@
   $("pushKinds").onchange = async e => {
     const box = e.target.closest("[data-kind]"); if (!box) return;
     try { info = await api("/api/push/kinds", { on: { [box.dataset.kind]: box.checked } }); } catch (err) { toast(err.message); }
+    render();
+  };
+  $("pushHookSave").onclick = async () => {
+    $("pushHookSave").disabled = true;
+    try {
+      info = await api("/api/push/hook", { url: $("pushHook").value.trim() });
+      toast(info.hook ? "Saved. Send a test to see it arrive" : "Discord / ntfy turned off");
+    } catch (e) { toast(e.message); }
+    $("pushHookSave").disabled = false;
     render();
   };
   load();

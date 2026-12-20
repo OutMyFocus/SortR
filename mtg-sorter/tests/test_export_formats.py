@@ -91,6 +91,9 @@ CARRIES = {
     "tcgplayer": ("set",),
     "names": (),
 }
+# Sell lists for a store or a market: they leave the proxies out (nobody buys those), and
+# Card Kingdom's has no header line, so they're checked on their own below.
+SELL = {"cardkingdom": (), "manapool": ()}
 
 # The columns each site's file must start with, as the site lists them. A site finds its
 # columns by these names: one renamed or dropped and the import there fails.
@@ -167,11 +170,11 @@ def table(text):
 
 
 def test_every_export_format_has_its_check():
-    assert set(CARRIES) == set(library.EXPORTS)
+    assert set(CARRIES) | set(SELL) == set(library.EXPORTS)
     assert set(HEADERS) == set(library.PRICED) == set(WORDS)
 
 
-@pytest.mark.parametrize("fmt", list(library.EXPORTS))
+@pytest.mark.parametrize("fmt", list(CARRIES))
 def test_an_export_read_back_is_the_same_collection(db, fmt):
     items = own(db)
     text, file_name, mime = library.export(items, fmt)
@@ -282,7 +285,7 @@ def test_the_spreadsheet_has_each_price_its_money_and_its_day(db):
 
 def test_which_app_a_file_is_from(db):
     items = own(db)
-    said = {fmt: read_back(db, library.export(items, fmt)[0])[3] for fmt in library.EXPORTS}
+    said = {fmt: read_back(db, library.export(items, fmt)[0])[3] for fmt in CARRIES}
     assert said == {"moxfield": "Moxfield", "archidekt": "Archidekt", "deckbox": "Deckbox", "manabox": "ManaBox",
                     "tcgplayer": "a list of cards", "text": "a list of cards", "names": "a list of cards",
                     "prices": "SortR"}
@@ -372,3 +375,16 @@ def test_the_collection_says_the_day_of_every_price(db):
     assert (items["Séance"]["price"], items["Séance"]["price_date"]) == (0.6, "")
     assert (items["Arcane Signet"]["price"], items["Arcane Signet"]["price_date"]) == (None, "")   # no price: no day
     assert {i["currency"] for i in items.values()} == {"CAD"}
+
+
+def test_the_sell_lists_leave_out_proxies_and_match_each_site(db):
+    items = own(db)
+    real = [i for i in items if not i["proxy"]]
+    assert len(real) < len(items)                         # the test cards hold a proxy
+    rows = table(library.export(items, "cardkingdom")[0])
+    assert len(rows) == len(real) and all(len(r) == 4 for r in rows)          # title, edition, foil, quantity
+    assert {r[2] for r in rows} <= {"true", "false"} and all(r[3].isdigit() for r in rows)
+    assert not any(r[0] == "Name" for r in rows)                                 # no header line
+    pool = library.export(items, "manapool")[0]
+    cards, found, notes, app = read_back(db, pool)
+    assert app == "ManaBox" and sum(c["q"] for c in cards) == sum(i["qty"] for i in real)

@@ -123,10 +123,12 @@ def check(text: str, rows: list[dict], matcher, vault=None, live=None) -> dict:
         have = w["qty"] if basic else min(w["qty"], left.get(key, 0))
         if not extra and not basic:   # Maybeboard and Tokens rows don't use up copies the deck needs
             left[key] = left.get(key, 0) - have
-        mine = owned.get(key, [])
+        # The printings you own, the ones to use first on top: real copies before proxies,
+        # then the one you have most of. The deck's picture is that printing.
+        mine = sorted(owned.get(key, []), key=lambda i: (bool(i["proxy"]), -i["qty"]))
         card, price = None, None
         if mine:
-            first = max(mine, key=lambda i: i["qty"])
+            first = mine[0]
             image, display, found = first["image"], first["name"], True
         else:
             image, display, found = "", w["name"], False
@@ -153,7 +155,8 @@ def check(text: str, rows: list[dict], matcher, vault=None, live=None) -> dict:
             "price": price if missing else None,
             "cost": round(price * missing, 2) if missing and price is not None else None,
             "where": [{"set": i["set"], "number": i["number"], "foil": i["foil"], "proxy": i["proxy"],
-                       "qty": i["qty"], "bin": i["bin"], "sorted_into": i["sorted_into"]} for i in mine],
+                       "qty": i["qty"], "bin": i["bin"], "sorted_into": i["sorted_into"],
+                       "place": i.get("place") or ""} for i in mine],
             # How many of the copies used are proxies: they fill the deck, but aren't the real card
             # (the real copies are used first).
             "proxies": 0 if basic else max(0, have - sum(i["qty"] for i in mine if not i["proxy"])),

@@ -247,6 +247,14 @@ PRESETS = {
     "valuable": ("Keep the good stuff", "$5 and up in bin 3, everything else in bin 1", {
         "rules": [_rule(3, min_price=5), _rule(1, min_price=0)], "fallback": 0,
         "names": {"0": "No price", "1": "Under $5", "2": "Not used", "3": "$5 and up", "4": "Not used"}}),
+    # Where each card goes when selling: what a store pays for a card under 35 cents is a
+    # sliver of its price, so bulk goes by the box; from about $4 a card is worth listing on
+    # its own; above $50 it ships tracked.
+    "sell": ("Sell tiers", "Bulk under $0.35, in-between to $4, list singly to $50, ship tracked above", {
+        "rules": [_rule(4, min_price=50), _rule(3, min_price=4), _rule(2, min_price=0.35), _rule(1, min_price=0)],
+        "fallback": 0,
+        "names": {"0": "No price", "1": "Bulk (under $0.35)", "2": "In-between ($0.35 - $4)",
+                  "3": "List singly ($4 - $50)", "4": "Ship tracked ($50+)"}}),
     "rarity": ("By rarity", "Mythics and rares, uncommons, commons", {
         "rules": [_rule(3, rarities=["mythic", "rare"]), _rule(2, rarities=["uncommon"]),
                   _rule(1, rarities=["common"])], "fallback": 0,

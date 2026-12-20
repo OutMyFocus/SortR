@@ -77,13 +77,38 @@ def change(changes: dict, username: str | None = None) -> dict:
     return {"values": values, "saved": True, "updated": data["updated"]}
 
 
+# "Do you have a sorting machine?" Someone who only scans with a phone or a webcam has no
+# use for the Machine, Calibrate, Health and Lights pages: switched off, they leave every
+# menu and page for everyone (nothing is locked: the switch only hides them).
+MACHINE_FILE = "no_machine.json"
+
+
+def no_machine() -> bool:
+    try:
+        return bool(json.loads((config_dir() / MACHINE_FILE).read_text()).get("hidden"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def set_no_machine(hidden: bool):
+    write_json(config_dir() / MACHINE_FILE, {"hidden": bool(hidden)})
+
+
+def config_dir() -> Path:
+    from . import config
+    return config.DATA_DIR
+
+
 def lacks() -> list[str]:
     """The permissions this request's account doesn't have (none while accounts are off).
     The pages leave out what it can't use: prefs.js marks the page, style.css hides anything
     with data-needs for a permission on this list."""
     if demo.ON:
         return ["machine", "admin"]   # the demo shows no machine or server pages (demo.py)
-    return [p for p in accounts.PERMS if not accounts.can(p)]
+    out = [p for p in accounts.PERMS if not accounts.can(p)]
+    if no_machine() and "machine" not in out:
+        out.append("machine")
+    return out
 
 
 def _snippet() -> bytes:
