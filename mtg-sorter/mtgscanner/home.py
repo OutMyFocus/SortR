@@ -6,7 +6,7 @@ can show everything at a glance without opening every page.
 
 from flask import jsonify, send_from_directory
 
-from . import accounts, decks, sort_rules, wishlist
+from . import accounts, backups, decks, demo, sort_rules, wishlist
 from .history import per_day, sessions
 from .library import add_trends, holdings, note_card_prices, note_value, read_rows, row_key, summarize
 
@@ -75,6 +75,15 @@ def machine_info(machine) -> dict:
             "feeder": m["feeder"]["ok"], "feeder_error": m["feeder"]["error"], "feeding": m["feeder"]["running"]}
 
 
+def backup_info() -> dict | None:
+    """For whoever runs the server only (admin): the newest checked backup, or why there's none."""
+    if demo.ON or not accounts.can("admin"):
+        return None
+    if not backups.on():
+        return {"off": True}
+    return backups.last_good() or {"none": True, "error": backups._last_error[0] if backups._last_error else ""}
+
+
 def add_home_routes(app, scanner, machine, web_dir):
     @app.get("/api/home")
     def home_state():
@@ -122,6 +131,8 @@ def add_home_routes(app, scanner, machine, web_dir):
             },
             "wishlist": {"items": len(wishlist.load_items()), "owned": len(owned_wanted)},
             "decks": {"count": len(decks.load_decks())},
+            # The owner's "Last good backup" line: the newest backup that was read back in full.
+            "backup": backup_info(),
         })
 
     @app.get("/home")

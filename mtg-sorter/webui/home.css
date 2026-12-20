@@ -46,6 +46,7 @@
 .status { display: flex; align-items: center; gap: 12px; text-decoration: none; padding: 10px 12px; min-width: 0; border-radius: calc(var(--radius) * .7);
   transition: background var(--speed); }
 .status:hover { background: var(--raised); }
+
 .status:not([href]) { cursor: default; }
 .status:not([href]):hover { background: none; }
 .status + .status { position: relative; }
@@ -217,3 +218,4 @@ body.loading .num-big, body.loading .stat > b { opacity: .35; }
   .donut { width: 150px; align-self: center; }
   .legend { grid-template-columns: 1fr 1fr; }
 }
+.status-row.backup-row { grid-template-columns: minmax(0, 1fr); }

@@ -32,6 +32,15 @@ megabyte, and the last 30 are kept. Once a week the day's backup also holds the 
 Maintenance page lists them under **Kept on this machine**, and the check-up turns yellow
 when two days go by without one.
 
+Every backup is read back in full as it's made; the list marks those as **checked** and says
+how many cards each holds, and Home shows the owner the newest checked one. The app also saves
+one by itself the first time a new version starts (`before-update-...`, the last 5 kept, without
+the card database) and before every restore (`before-restore-...`).
+
+Deleted cards are kept too: whatever is deleted on the Collection page (a card, fewer copies,
+many at once, or a whole import) waits 30 days in **Recently deleted**, in each account's own
+`trash.json`, and **Put back** returns it as it was.
+
 They sit on the same disk as the data, so they undo a bad import, a wrong delete or a file
 spoiled by a power cut. They don't help when the disk itself dies: **Download backup** now
 and then and keep the zip on your PC, or point the daily backups at another disk.

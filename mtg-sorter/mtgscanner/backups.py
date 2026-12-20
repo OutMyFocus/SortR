@@ -28,7 +28,7 @@ import zlib
 from datetime import date, datetime
 from pathlib import Path
 
-from . import system
+from . import config, system
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,9 @@ CARDS_EVERY = 7         # days between two backups that hold the card database
 FIRST_WAIT = 10 * 60    # seconds after the app starts before the first one: let it settle
 CHECK_EVERY = 15 * 60   # then this often: is today's there yet?
 LATE = 2                # days without one before the Maintenance page says so
-KINDS = {"auto": "Daily backup", "before-restore": "Before a restore", "before-accounts": "Before accounts were turned on"}
+KINDS = {"auto": "Daily backup", "before-update": "Before an update", "before-restore": "Before a restore",
+         "before-accounts": "Before accounts were turned on"}
+VERSION_FILE = "last-version.txt"   # in data/backups: the app version that last started here
 
 _making = threading.Lock()   # one at a time, by itself or by the button
 _last_error: list[str] = []  # why the last try by itself failed, for the Maintenance page
@@ -90,12 +92,15 @@ def kept() -> list[dict]:
                 st = p.stat()
                 with zipfile.ZipFile(p) as z:
                     cards = "cards.db" in z.namelist()
+                    facts = system.backup_facts(z)
             except (OSError, zipfile.BadZipFile):
                 continue   # half written, or not a zip at all: nothing to offer
             kind = "auto" if _day(p.name) else next((k for k in KINDS if p.name.startswith(k + "-")), "other")
             out.append({"name": p.name, "kind": kind, "label": KINDS.get(kind, "Kept here"),
                         "made": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
-                        "bytes": st.st_size, "cards": cards})
+                        "bytes": st.st_size, "cards": cards,
+                        # read back in full when it was made (older ones weren't, or not by this)
+                        "checked": bool(facts.get("checked")), "card_count": facts.get("cards")})
     out.sort(key=lambda b: b["made"], reverse=True)
     return out
 
@@ -167,28 +172,68 @@ def make(today: date | None = None, with_cards: bool | None = None) -> Path:
         if with_cards is None:   # once a week; and today's stays whole if it was made whole
             with_cards = _cards_due(today) or (where / f"auto-{today.isoformat()}-cards.zip").exists()
         dest = where / f"auto-{today.isoformat()}{'-cards' if with_cards else ''}.zip"
-        tmp = dest.with_name(dest.name + ".tmp")
-        try:
-            with open(tmp, "wb") as f:
-                for chunk in system.backup_chunks(with_scans=False, with_cards=with_cards):
-                    f.write(chunk)
-                f.flush()
-                os.fsync(f.fileno())
-            with zipfile.ZipFile(tmp) as z:   # read it all back: a backup that can't be read is none
-                bad = z.testzip()
-            if bad:
-                raise OSError(f"{bad} in the new backup can't be read back")
-            os.replace(tmp, dest)
-        except zipfile.BadZipFile as e:
-            tmp.unlink(missing_ok=True)
-            raise OSError(f"the new backup can't be read back ({e})")
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        system.save_backup(dest, with_cards=with_cards)   # read back before it counts
         if with_cards:   # it holds everything today's small one does
             (where / f"auto-{today.isoformat()}.zip").unlink(missing_ok=True)
         prune()
         return dest
+
+
+def last_good() -> dict | None:
+    """The newest backup that was read back in full when it was made, for Home."""
+    good = [b for b in kept() if b["checked"]]
+    if not good:
+        return None
+    b = good[0]
+    return {"made": b["made"], "label": b["label"], "cards": b["card_count"], "kept": len(good),
+            "late": (date.today() - datetime.fromisoformat(b["made"]).date()).days >= LATE,
+            "error": _last_error[0] if _last_error else ""}
+
+
+def _has_data() -> bool:
+    return any((config.DATA_DIR / n).exists() for n in ("collection.csv", "users"))
+
+
+def before_update(version: str | None = None) -> Path | None:
+    """At the first start of a new version, before anything is changed: a checked backup of
+    everything but the card database (which the new version doesn't touch, and which is most
+    of the size), kept as before-update-... (the last 5). An update that spoils a file, or a
+    picture written half by a power cut, then has a way back. Only for real versions (the
+    image's MTG_VERSION), not for runs from the source. Never raises."""
+    version = version if version is not None else (os.environ.get("MTG_VERSION") or "").strip()[:7]
+    if not version or demo_on():
+        return None
+    record = system.BACKUP_DIR / VERSION_FILE
+    try:
+        last = record.read_text().strip()
+    except OSError:
+        last = ""
+    if last == version:
+        return None
+    path = None
+    if _has_data():
+        try:
+            with _making:
+                path = system.save_kept("before-update", with_cards=False)
+            log.info("Backup before the update to %s: %s", version, path.name)
+        except Exception as e:
+            log.warning("The backup before the update couldn't be made: %s", e)
+            _last_error[:] = [str(e) or type(e).__name__]
+            return None   # try again at the next start
+    try:
+        system.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        record.write_text(version + "\n")
+    except OSError:
+        pass
+    return path
+
+
+def demo_on() -> bool:
+    try:
+        from . import demo
+        return bool(demo.ON)
+    except Exception:
+        return False
 
 
 def newest_day() -> date | None:

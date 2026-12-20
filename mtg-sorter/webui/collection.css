@@ -403,3 +403,11 @@ html.viewing .member-bar { border-color: var(--accent, currentColor); }
   .coll:not(.charts-open) > .charts, .coll:not(.charts-open) > .top-cards { display: none; }
   .coll-empty .acts .btn { flex: 1 1 100%; }
 }
+
+/* recently deleted */
+.trash-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.trash-list li { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--line); border-radius: calc(var(--radius) * .7); }
+.trash-list li.sub { border: 0; padding: 4px 0; }
+.trash-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trash-text small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.trash-list .btn { flex: none; }
