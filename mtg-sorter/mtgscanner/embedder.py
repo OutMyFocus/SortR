@@ -36,6 +36,8 @@ SIZE = 448
 _MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 _STD = np.array([0.229, 0.224, 0.225], np.float32)
 TOP = 40           # closest printings looked through for the margin and the look-alikes
+LEARNED_FILE = "learned.npz"
+MOST_LEARNED = 20000   # your own scans kept (about 10 MB); the oldest go first
 
 
 @dataclass
@@ -75,8 +77,52 @@ class Embedder:
         with np.load(catalog, allow_pickle=False) as z:
             self.vectors = np.ascontiguousarray(z["embeddings"], dtype=np.float32)
             self.ids = [str(i) for i in z["card_ids"]]
+        self.catalog_size = len(self.ids)
         self._views: dict = {}
         self._views_lock = threading.Lock()
+        self._learned_file = Path(catalog).with_name(LEARNED_FILE)
+        self._load_learned()
+
+    # Your own scans: a card confirmed by hand (named in a sort run, or taught on the Train
+    # tab) is kept as one more row of the catalog, so the next copy of it under the same
+    # light reads closer to it than to any stock picture.
+    def _load_learned(self):
+        try:
+            with np.load(self._learned_file, allow_pickle=False) as z:
+                vectors, ids = np.asarray(z["embeddings"], np.float32), [str(i) for i in z["card_ids"]]
+        except (OSError, KeyError, ValueError):
+            return
+        if len(ids) and vectors.shape[1:] == self.vectors.shape[1:]:
+            self.vectors = np.concatenate([self.vectors, vectors])
+            self.ids = self.ids + ids
+
+    @property
+    def learned_count(self) -> int:
+        return len(self.ids) - self.catalog_size
+
+    def learn(self, card_id: str, card_bgr: np.ndarray) -> bool:
+        """Keep this straightened picture of a card as one more catalog row (either way up:
+        it is turned to match the card's stock picture)."""
+        vectors = [self.vector(card_bgr), self.vector(cv2.rotate(card_bgr, cv2.ROTATE_180))]
+        try:
+            own = self.vectors[self.ids.index(card_id)]
+            v = max(vectors, key=lambda x: float(x @ own))
+        except ValueError:          # a printing the catalog doesn't have: as it lies
+            v = vectors[0]
+        with self._views_lock:
+            self.vectors = np.concatenate([self.vectors, v[None]])
+            self.ids = self.ids + [str(card_id)]
+            self._views.clear()
+            learned_ids = self.ids[self.catalog_size:][-MOST_LEARNED:]
+            learned = self.vectors[self.catalog_size:][-MOST_LEARNED:]
+        tmp = self._learned_file.with_suffix(".part.npz")
+        try:
+            np.savez(tmp, embeddings=learned, card_ids=np.array(learned_ids))
+            tmp.replace(self._learned_file)
+        except OSError:
+            log.exception("Couldn't keep the learned scans")
+            return False
+        return True
 
     def vector(self, card_bgr: np.ndarray) -> np.ndarray:
         """The 128 numbers of an upright, straightened card picture (OpenCV's BGR)."""
@@ -94,11 +140,12 @@ class Embedder:
         key = id(matcher)
         with self._views_lock:
             got = self._views.get(key)
-            if got is not None and got[0] is table:
+            if got is not None and got[0] is table and len(got[1]) == len(self.ids):
                 return got[1]
+            ids = self.ids
         rows, names = matcher._rows, table[2]
-        numbers = np.fromiter((names[rows[i]] if i in rows else -1 for i in self.ids),
-                              dtype=np.int64, count=len(self.ids))
+        numbers = np.fromiter((names[rows[i]] if i in rows else -1 for i in ids),
+                              dtype=np.int64, count=len(ids))
         with self._views_lock:
             if len(self._views) > 16:
                 self._views.clear()
@@ -108,17 +155,18 @@ class Embedder:
     def look(self, matcher, card_bgr: np.ndarray, both_ways: bool = True) -> Look | None:
         """The printing among the matcher's cards that this card is most like, either way up."""
         numbers = self._view(matcher)
+        vectors = self.vectors[:len(numbers)]
         known = numbers >= 0
         if not known.any():
             return None
         best = None
         pictures = (card_bgr, cv2.rotate(card_bgr, cv2.ROTATE_180)) if both_ways else (card_bgr,)
         for turned, img in enumerate(pictures):
-            sims = self.vectors @ self.vector(img)
+            sims = vectors @ self.vector(img)
             sims = np.where(known, sims, -2.0)
             if best is None or sims.max() > best[0].max():
                 best = (sims, bool(turned))
-            if best is not None and not turned and both_ways:
+            if not turned and both_ways:
                 # Upright and already clearly ahead: no need to look the other way up.
                 top = self._summary(best[0], numbers)
                 if top.margin >= config.EMBED_SURE_MARGIN and top.likeness >= config.EMBED_LEAST:
@@ -208,4 +256,34 @@ def status() -> dict:
     """For the health page."""
     return {"on": bool(getattr(config, "EMBEDDER", False)), "ready": _embedder is not None,
             "loading": _state["loading"], "problem": _state["failed"],
-            "printings": len(_embedder.ids) if _embedder is not None else 0}
+            "printings": _embedder.catalog_size if _embedder is not None else 0,
+            "learned": _embedder.learned_count if _embedder is not None else 0}
+
+
+def learn(card_id: str, card_bgr: np.ndarray | None = None, frame=None, corners=None):
+    """Keep a card confirmed by hand as one more catalog row, in the background (a look
+    takes the Pi about 0.6 s). Nothing when the network isn't in use."""
+    net = get()
+    if net is None or not card_id or not getattr(config, "EMBED_LEARN", True):
+        return
+
+    def work():
+        try:
+            img = card_bgr
+            if img is None and frame is not None and corners is not None:
+                from .vision import warp_card
+                img = warp_card(frame, np.asarray(corners, np.float32))
+            if img is not None and img.size:
+                net.learn(card_id, img)
+        except Exception:
+            log.exception("Couldn't learn a scan")
+    threading.Thread(target=work, name="embedder-learn", daemon=True).start()
+
+
+def timing(name: str, default: float) -> float:
+    """config's `name` (a sort run's wait), shortened to config.EMBED_TIMINGS while the
+    network reads cards."""
+    value = float(getattr(config, name, default))
+    if get() is not None:
+        value = min(value, float(getattr(config, "EMBED_TIMINGS", {}).get(name, value)))
+    return value

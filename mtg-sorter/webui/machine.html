@@ -37,6 +37,33 @@
     .btn.small { padding: 5px 10px; font-size: .88rem; }
     .changed { color: var(--accent); }
     label.inline { display: flex; gap: 8px; align-items: center; }
+    /* Past runs: one card a run */
+    .runs-list { display: grid; gap: 12px; margin-top: 12px; }
+    .run-card { border: 1px solid var(--line); border-radius: calc(var(--radius) * .7); background: var(--raised); padding: 14px 16px; display: grid; gap: 12px; }
+    .run-card header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .run-when { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .run-when b { font-size: .98rem; }
+    .run-end { font-size: .76rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--hover); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .run-end.ok { color: var(--good); background: color-mix(in oklab, var(--good) 14%, transparent); }
+    .run-end.warn { color: var(--warn); background: color-mix(in oklab, var(--warn) 14%, transparent); }
+    .run-end.live { color: var(--accent); background: var(--tint); }
+    .run-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+    .run-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+    .run-stats > div { display: grid; gap: 2px; }
+    .run-stats .label { font-size: .7rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); font-weight: 650; }
+    .run-stats b { font-size: 1.2rem; font-weight: 650; letter-spacing: -.02em; }
+    .run-stats small { color: var(--muted); font-size: .8rem; }
+    .run-bins { display: grid; gap: 6px; }
+    .run-bins .bin-bar { margin: 0; height: 8px; }
+    .run-note { font-size: .85rem; color: var(--muted); }
+    .run-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+    .run-pic { display: grid; gap: 6px; font-size: .8rem; text-decoration: none; color: inherit; }
+    .run-pic img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; background: var(--hover); border: 1px solid var(--line); }
+    .run-pic .now { font-weight: 600; line-height: 1.25; }
+    .run-pic .now.sure { color: var(--good); }
+    .run-pic .now.maybe { color: var(--warn); }
+    .run-pic .now.none { color: var(--muted); font-weight: 500; }
+    .run-pics-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
     label.inline input[type=number] { width: 5.5em; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--raised); }
     /* Bin map: a front view of where each bin is and how a card gets there. */
     .binmap { margin: 0; display: grid; gap: 8px; }
@@ -242,7 +269,7 @@
     <details id="pastRuns">
       <summary>Past runs</summary>
       <p class="sub">The sorter keeps a record of its last runs: how many cards, how many it saved, how long it took, and a picture of every card it couldn't read. A run that sorted without saving can still be added to your collection from here. Selling a pile? Run it with sort only on, then press <b>Sold</b>: one copy of each card it read comes off your collection (Recently deleted keeps them 30 days).</p>
-      <table hidden><thead><tr><th>When</th><th>Cards</th><th>Saved</th><th>Time</th><th>How it ended</th><th>Unread cards</th><th>Sold?</th></tr></thead><tbody></tbody></table>
+      <div class="runs-list" id="pastRunsList"></div>
       <p class="sub" id="pastRunsNone" hidden>No runs are kept yet.</p>
     </details>
   </section>
@@ -706,49 +733,102 @@ pollTest();
 (() => {
   const box = document.getElementById("pastRuns");
   if (!box) return;
+  const list = document.getElementById("pastRunsList");
   const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-  const span = (sec) => sec == null ? "-" : sec < 90 ? `${sec} s` : `${Math.round(sec / 60)} min`;
+  const span = (sec) => sec == null ? "-" : sec < 90 ? `${Math.round(sec)} s` : sec < 5400 ? `${Math.round(sec / 60)} min` : `${(sec / 3600).toFixed(1)} h`;
+  const money = (v) => (window.sortrSymbol || "$") + Number(v || 0).toFixed(2);
+  // how a run ended, short, and whether that's fine
+  function ending(r) {
+    if (r.running) return ["still going", "live", ""];
+    const full = String(r.done || "-");
+    const short = full.split(":")[0];
+    const fine = /^(finished|stopped$|did the)/.test(full);
+    return [short.length > 60 ? short.slice(0, 58) + "…" : short, fine ? "ok" : "warn", full];
+  }
+  function bins(r) {
+    const entries = Object.entries(r.bins || {});
+    const total = entries.reduce((n, [, c]) => n + c, 0);
+    if (!total) return "";
+    const bar = entries.map(([b, c]) => `<span style="flex-grow:${c};background:var(--bin${Math.min(5, Number(b) || 0)})" title="bin ${esc(b)}: ${c}"></span>`).join("");
+    const legend = entries.map(([b, c]) => `<span><i style="background:var(--bin${Math.min(5, Number(b) || 0)})"></i> bin ${esc(b)} · ${c}</span>`).join("");
+    return `<div class="run-bins"><div class="bin-bar">${bar}</div><div class="bin-legend">${legend}</div></div>`;
+  }
+  function card(r) {
+    const when = r.started_at ? new Date(r.started_at * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : r.id;
+    const [end, kind, full] = ending(r);
+    const share = r.cards ? Math.round(100 * r.saved / r.cards) : 0;
+    const pace = r.cards && r.seconds ? `${Math.round(r.seconds / r.cards)} s a card` : "";
+    const sold = !r.running && r.saved ? `<button class="btn ghost small" type="button" data-sold="${esc(r.id)}" data-n="${r.saved}">Sold</button>` : "";
+    const unread = r.unread ? `<button class="btn ghost small" type="button" data-run="${esc(r.id)}">${r.unread} unread</button>` : "";
+    const add = r.to_add ? `<a class="btn small" href="/scan?run=${esc(r.id)}">Add ${r.to_add} to my collection</a>` : "";
+    const kept = r.save === false && !r.running ? `<div class="run-note">Read, not saved${r.added ? ` · ${r.added} added since` : ""}</div>` : "";
+    return `<article class="run-card">
+      <header><div class="run-when"><b>${esc(when)}</b><span class="run-end ${kind}" title="${esc(full)}">${esc(end)}</span></div>
+        <div class="run-acts">${add}${unread}${sold}</div></header>
+      <div class="run-stats">
+        <div><span class="label">Cards</span><b>${r.cards}</b></div>
+        <div><span class="label">Saved</span><b>${r.saved}</b><small>${r.cards ? share + " %" : ""}</small></div>
+        <div><span class="label">Time</span><b>${span(r.seconds)}</b><small>${pace}</small></div>
+        <div><span class="label">Value</span><b>${money(r.value)}</b><small>${r.per_hour ? `${r.per_hour} an hour` : ""}</small></div>
+      </div>${bins(r)}${kept}<div class="run-more" hidden></div></article>`;
+  }
   async function load() {
     let runs = [];
     try { runs = (await (await fetch("/api/machine/sort/runs")).json()).runs || []; } catch (e) { runs = []; }
-    const table = box.querySelector("table");
-    table.hidden = runs.length === 0;
     document.getElementById("pastRunsNone").hidden = runs.length !== 0;
-    table.querySelector("tbody").innerHTML = runs.map((r) => {
-      const when = r.started_at ? new Date(r.started_at * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : r.id;
-      const share = r.cards ? ` (${Math.round(100 * r.saved / r.cards)} %)` : "";
-      const pace = r.cards && r.seconds ? ` <small>(${Math.round(r.seconds / r.cards)} s a card)</small>` : "";
-      // a run that sorted without saving: what it read can still be added, on the Scan page's review list
-      const kept = r.save === false && !r.running
-        ? ` <small>read, not saved${r.added ? `, ${r.added} added since` : ""}</small>${r.to_add ? ` <a href="/scan?run=${esc(r.id)}">Add ${r.to_add} to my collection</a>` : ""}` : "";
-      const money = (v) => (window.sortrSymbol || "$") + Number(v || 0).toFixed(2);
-      const report = r.cards ? `<br><small>${money(r.value)}${r.per_hour ? ` · ${r.per_hour} an hour` : ""}${r.bins ? " · " + Object.entries(r.bins).map(([b, n]) => `bin ${esc(b)}: ${n}`).join(", ") : ""}</small>` : "";
-      const sold = !r.running && r.saved ? `<button class="btn ghost small" type="button" data-sold="${esc(r.id)}" data-n="${r.saved}">Sold</button>` : "";
-      return `<tr><td>${esc(when)}</td><td>${r.cards}${report}</td><td>${r.saved}${share}${kept}</td><td>${span(r.seconds)}${pace}</td><td>${esc(r.running ? "still going" : r.done || "-")}</td><td>${r.unread ? `<a href="#" data-run="${esc(r.id)}">${r.unread} unread</a>` : "none"}<div class="past-pics" hidden></div></td><td>${sold}</td></tr>`;
-    }).join("");
+    list.innerHTML = runs.map(card).join("");
+  }
+  async function showUnread(b) {
+    const more = b.closest(".run-card").querySelector(".run-more");
+    if (!more.hidden) { more.hidden = true; return; }
+    const id = b.dataset.run;
+    let run = null;
+    try { run = await (await fetch(`/api/machine/sort/runs/${id}`)).json(); } catch (err) { run = null; }
+    const names = ((run && run.pictures) || []).filter((n) => !n.includes("-raw"))
+      .sort((x, y) => parseInt(x) - parseInt(y));
+    const raw = new Set(((run && run.pictures) || []).filter((n) => n.includes("-raw")));
+    more.innerHTML = names.length ? `<div class="run-pics-head"><span class="run-note">What the camera saw of each card it couldn't read.</span>
+        ${raw.size ? `<button class="btn small" type="button" data-recheck="${esc(id)}">Read again</button>` : ""}</div>
+      <div class="run-pics">${names.map((n) => `<a class="run-pic" data-n="${parseInt(n)}" href="/api/machine/sort/runs/${esc(id)}/${esc(n)}" target="_blank" rel="noopener">
+        <img loading="lazy" alt="Card ${esc(parseInt(n))}" src="/api/machine/sort/runs/${esc(id)}/${esc(n)}"><span>Card ${esc(parseInt(n))}</span><span class="now"></span></a>`).join("")}</div>`
+      : `<span class="run-note">No pictures kept.</span>`;
+    more.hidden = false;
+  }
+  async function recheck(b) {
+    const more = b.closest(".run-card");
+    b.disabled = true;
+    b.textContent = "Reading…";
+    let out = null;
+    try { const r = await fetch(`/api/machine/sort/runs/${b.dataset.recheck}/recheck`, { method: "POST" }); out = await r.json(); if (!r.ok) throw new Error(out.error || r.status); }
+    catch (err) { b.disabled = false; b.textContent = "Read again"; alert(err.message); return; }
+    let read = 0;
+    for (const c of out.cards || []) {
+      const now = more.querySelector(`.run-pic[data-n="${c.n}"] .now`);
+      if (!now) continue;
+      const r = c.read;
+      if (r) read += r.confidence === "unsure" ? 0 : 1;
+      now.className = "now " + (!r ? "none" : r.confidence === "sure" ? "sure" : "maybe");
+      now.textContent = !r ? "Still unread" : `${r.confidence === "unsure" ? "Maybe " : ""}${r.name} (${String(r.set || "").toUpperCase()} ${r.number || ""})`;
+      now.title = r ? `${r.set_name || ""}: read by its ${r.how === "name" ? "name" : "picture"}, ${r.confidence}` : "";
+    }
+    b.textContent = `${read} of ${(out.cards || []).length} read now`;
   }
   box.addEventListener("toggle", () => { if (box.open) load(); });
   box.addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-sold]");
-    if (b) {
-      if (!confirm(`Take one copy of each of the ${b.dataset.n} cards this run read off your collection? Recently deleted keeps them for 30 days.`)) return;
-      b.disabled = true;
+    const s = e.target.closest("[data-sold]");
+    if (s) {
+      if (!confirm(`Take one copy of each of the ${s.dataset.n} cards this run read off your collection? Recently deleted keeps them for 30 days.`)) return;
+      s.disabled = true;
       let out = {};
-      try { const r = await fetch(`/api/machine/sort/runs/${b.dataset.sold}/sold`, { method: "POST" }); out = await r.json(); if (!r.ok) throw new Error(out.error || r.status); }
-      catch (err) { alert(err.message); b.disabled = false; return; }
-      b.replaceWith(Object.assign(document.createElement("small"), { textContent: `${out.removed} taken off` + (out.missing.length ? `, ${out.missing.length} not in the collection` : "") }));
+      try { const r = await fetch(`/api/machine/sort/runs/${s.dataset.sold}/sold`, { method: "POST" }); out = await r.json(); if (!r.ok) throw new Error(out.error || r.status); }
+      catch (err) { alert(err.message); s.disabled = false; return; }
+      s.replaceWith(Object.assign(document.createElement("small"), { textContent: `${out.removed} taken off` + (out.missing.length ? `, ${out.missing.length} not in the collection` : "") }));
       return;
     }
-    const a = e.target.closest("a[data-run]");
-    if (!a) return;
-    e.preventDefault();
-    const pics = a.parentElement.querySelector(".past-pics");
-    if (!pics.hidden) { pics.hidden = true; return; }
-    let run = null;
-    try { run = await (await fetch(`/api/machine/sort/runs/${a.dataset.run}`)).json(); } catch (err) { run = null; }
-    const names = ((run && run.pictures) || []).filter((n) => !n.includes("-raw"));
-    pics.innerHTML = names.length ? names.map((n) => `<a href="/api/machine/sort/runs/${esc(a.dataset.run)}/${esc(n)}" target="_blank" rel="noopener">card ${esc(n.replace(".jpg", ""))}</a>`).join(" · ") : "no pictures kept";
-    pics.hidden = false;
+    const re = e.target.closest("[data-recheck]");
+    if (re) { e.preventDefault(); recheck(re); return; }
+    const u = e.target.closest("button[data-run]");
+    if (u) { e.preventDefault(); showUnread(u); }
   });
 })();
 </script>

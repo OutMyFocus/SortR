@@ -106,6 +106,34 @@ class PiCapture:
         except Exception as e:
             log.warning("Couldn't set the Pi camera's focus: %s", e)
 
+    def lock_picture(self, on: bool) -> bool:
+        """Hold exposure, gain and white balance (and the lens, when it focuses by itself)
+        where the camera has settled, or let them follow the light again. In a sort run the
+        lights and the bed don't change, so a picture that drifts only from one card to the
+        next (a dark card turned the next pictures brighter) makes reads less steady."""
+        try:
+            if on:
+                meta = self.cam.capture_metadata()
+                controls = {"AeEnable": False, "AwbEnable": False}
+                if meta.get("ExposureTime"):
+                    controls["ExposureTime"] = int(meta["ExposureTime"])
+                if meta.get("AnalogueGain"):
+                    controls["AnalogueGain"] = float(meta["AnalogueGain"])
+                if meta.get("ColourGains"):
+                    controls["ColourGains"] = tuple(float(g) for g in meta["ColourGains"])
+                if self.has_focus and self.focus_cm is None and meta.get("LensPosition") is not None:
+                    controls.update({"AfMode": 0, "LensPosition": float(meta["LensPosition"])})
+                self.cam.set_controls(controls)
+            else:
+                self.cam.set_controls({"AeEnable": True, "AwbEnable": True})
+                if self.has_focus:
+                    self.cam.set_controls(focus_controls(self.focus_cm))
+            self.locked = bool(on)
+            return True
+        except Exception as e:
+            log.warning("Couldn't %s the Pi camera's picture: %s", "lock" if on else "unlock", e)
+            return False
+
     def read(self):
         try:
             return True, self.cam.capture_array("main")
@@ -230,6 +258,11 @@ class CameraSource:
             return False
         self.cap.set_focus(cm)
         return True
+
+    def lock_picture(self, on: bool) -> bool:
+        """Hold the picture's exposure and colour (Pi camera only, PiCapture.lock_picture)."""
+        lock = getattr(self.cap, "lock_picture", None)
+        return bool(callable(lock) and lock(on))
 
     def release(self):
         self._stop = True

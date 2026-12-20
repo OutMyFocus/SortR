@@ -15,4 +15,4 @@ cryptography>=42
 # Card recognition: the recognizer network (mtgscanner/embedder.py) and the name reader
 # (mtgscanner/text_reader.py). Without them the fingerprint and Tesseract read alone.
 onnxruntime>=1.17
-rapidocr-onnxruntime>=1.3
+rapidocr>=3.4

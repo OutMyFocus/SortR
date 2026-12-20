@@ -35,7 +35,12 @@ when something needs a look. What to do when something goes wrong:
    numbers and finds the printing whose numbers are closest, either way up. It shrugs off
    glare, foil sheen and the colour of the light far better than the fingerprint below: on
    55 cards the sorter had left unread it read 48, none wrong. A read it isn't sure of is
-   checked against the card's name, read off the picture by RapidOCR. Milo is AGPL-3.0
+   checked against the card's name, read off the picture by RapidOCR. Cards you name by
+   hand in a sort run, or teach on the Train tab, are learned as extra catalog rows
+   (`data/embedder/learned.npz`), and an unread card goes to the unread bin after about
+   5 s instead of 10-70. A sort run holds the Pi camera's exposure, white balance and
+   focus steady, and past runs on the Machine page can **Read again** the pictures of
+   their unread cards with the recognizer as it is now. Milo is AGPL-3.0
    licensed by its maker and isn't part of this repository; set `EMBEDDER = False` in
    `config.py` to go without it. When it's off, or not fetched yet, the fingerprint reads:
    It shrinks the image and turns it into two 256-bit "perceptual

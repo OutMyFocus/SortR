@@ -138,3 +138,46 @@ def test_without_the_network_nothing_changes(monkeypatch):
     monkeypatch.setattr(config, "EMBEDDER", False)
     assert embedder.get() is None
     assert embedder.status()["on"] is False
+
+
+def test_waits_are_shorter_only_while_the_network_reads(net, monkeypatch):
+    net, _ = net
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 10.0)
+    monkeypatch.setattr(config, "EMBED_TIMINGS", {"MAULT_READ_SECONDS": 5.0})
+    monkeypatch.setattr(embedder, "get", lambda: None)
+    assert embedder.timing("MAULT_READ_SECONDS", 3.0) == 10.0
+    monkeypatch.setattr(embedder, "get", lambda: net)
+    assert embedder.timing("MAULT_READ_SECONDS", 3.0) == 5.0
+    assert embedder.timing("NOT_A_SETTING", 2.5) == 2.5
+
+
+def test_a_card_named_by_hand_is_learned_and_kept(net, tmp_path):
+    net, pictures = net
+    matcher = FakeMatcher([_card("red", "Red"), _card("blue", "Blue"), _card("green", "Green")])
+    odd = _picture((90, 0, 120), (30, 0, 40))          # this camera's look of Blue
+    assert net.look(matcher, odd).id != "blue" or net.look(matcher, odd).margin < 0.5
+    assert net.learn("blue", odd)
+    assert net.learned_count == 1
+    look = net.look(matcher, odd)
+    assert look.id == "blue" and look.likeness == pytest.approx(1.0, abs=1e-5)
+    again = embedder.Embedder(tmp_path / "model.onnx", tmp_path / "catalog.npz", session=net.session)
+    assert again.learned_count == 1 and again.ids[-1] == "blue"
+
+
+def test_a_run_s_unread_pictures_are_read_again(net, monkeypatch):
+    import cv2
+    from mtgscanner import run_recheck
+    net, pictures = net
+    monkeypatch.setattr(embedder, "get", lambda: net)
+    monkeypatch.setattr(config, "EMBED_LEAST", 0.5)
+    matcher = FakeMatcher([_card("red", "Red"), _card("blue", "Blue"), _card("green", "Green")])
+    matcher.reading = lambda: matcher
+    frame = np.zeros((1000, 800, 3), np.uint8)
+    frame[100:780, 150:638] = pictures["blue"]
+    ok, jpeg = cv2.imencode(".png", frame)
+    record = {"pictures": ["3.jpg", "3-raw.jpg"],
+              "view": {"card_spot": [[150 / 800, 100 / 1000], [637 / 800, 100 / 1000], [637 / 800, 779 / 1000], [150 / 800, 779 / 1000]]}}
+    out = run_recheck.recheck(record, lambda name: jpeg.tobytes() if name == "3-raw.jpg" else None, matcher)
+    assert out["recognizer"] == "network"
+    assert out["cards"][0]["n"] == 3 and out["cards"][0]["picture"] == "3.jpg"
+    assert out["cards"][0]["read"]["id"] == "blue" and out["cards"][0]["read"]["confidence"] == "sure"
