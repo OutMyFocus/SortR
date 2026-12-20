@@ -4,8 +4,8 @@ The fingerprint reads a card by its whole face. Seen on the sorter (2026-12-15):
 whose shine covers the art, an extended-art or showcase printing and a card under a streak
 of glare all lay clear in the picture with their name easy to read, and went into the
 unread bin. The name line is black letters on a pale bar on nearly every card, and it is
-read here by Tesseract (collector_line.py: without the `tesseract` program nothing here
-reads anything).
+read here by RapidOCR (text_reader.py), or by Tesseract where that isn't installed
+(collector_line.py: with neither, nothing here reads anything).
 
 A name alone is not taken: a misread name would save the wrong card, which is worse than
 an unread one. What was read has to be (nearly) the whole name of a card, and the card in
@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import collector_line, config
+from . import collector_line, config, embedder, text_reader
 from .database import Card
 from .vision import fingerprint, warp_card
 
@@ -197,6 +197,22 @@ def _ocr(black) -> str:
     return out.stdout.decode("utf-8", "replace").strip()
 
 
+def _lines(flat, band):
+    """The name bar ready for reading: as it is for RapidOCR, black on white for Tesseract."""
+    if text_reader.available():
+        x0, y0, x1, y1 = band
+        h, w = flat.shape[:2]
+        yield flat[int(h * y0):int(h * y1), int(w * x0):int(w * x1)]
+    else:
+        yield from _inks(flat, band)
+
+
+def _read(picture) -> str:
+    if text_reader.available():
+        return text_reader.read_line(picture)[0]
+    return _ocr(picture)
+
+
 def read_name(matcher, frame, corners, until: float, tried: list | None = None) -> tuple[str | None, float, str, bool]:
     """(card name, how alike, text, head down?) read off the card with these corners,
     either way up."""
@@ -207,10 +223,10 @@ def read_name(matcher, frame, corners, until: float, tried: list | None = None) 
         except cv2.error:
             return best
         for band in BANDS:
-            for black in _inks(flat, band):
+            for black in _lines(flat, band):
                 if time.monotonic() > until:
                     return best
-                text = _ocr(black)
+                text = _read(black)
                 if tried is not None and len(_key(text)) >= 3 and len(tried) < 12:
                     tried.append(text[:40])
                 name, alike = lookup(matcher, text)
@@ -221,6 +237,14 @@ def read_name(matcher, frame, corners, until: float, tried: list | None = None) 
     return best
 
 
+def agrees(matcher, frame, corners, name: str, seconds: float = 1.5) -> bool:
+    """Whether the name read off the card with these corners is this card's (either face)."""
+    if frame is None or not (text_reader.available() or collector_line.available()):
+        return False
+    read, alike, _, _ = read_name(matcher, frame, np.asarray(corners, np.float32), time.monotonic() + seconds)
+    return read is not None and _key(read) == _key(name)
+
+
 def _printing(matcher, frame, corners, name: str) -> tuple[Card | None, int | None]:
     """The printing of this name the picture is closest to, and how far it is."""
     try:
@@ -229,6 +253,11 @@ def _printing(matcher, frame, corners, name: str) -> tuple[Card | None, int | No
         return None, None
     if not same:
         return None, None
+    net = embedder.get()
+    if net is not None:
+        found = _printing_by_network(net, frame, corners, same)
+        if found is not None:
+            return found
     try:
         flat = warp_card(frame, np.asarray(corners, np.float32))
         prints = [fingerprint(flat), fingerprint(cv2.rotate(flat, cv2.ROTATE_180))]
@@ -253,6 +282,29 @@ def _printing(matcher, frame, corners, name: str) -> tuple[Card | None, int | No
     return best, far
 
 
+def _printing_by_network(net, frame, corners, same: list[Card]):
+    """The printing of the name the recognizer network finds the picture most like, on the
+    fingerprint's scale (0 for alike, NAME_MAX_DISTANCE + 1 when the picture isn't even a
+    little like any of them: a misread name). None: the network knows none of them."""
+    try:
+        flat = warp_card(frame, np.asarray(corners, np.float32))
+        vectors = [net.vector(flat), net.vector(cv2.rotate(flat, cv2.ROTATE_180))]
+    except Exception:
+        log.exception("The recognizer network couldn't look at a card read by its name")
+        return None
+    rows = {card_id: i for i, card_id in enumerate(net.ids)}
+    scored = [(max(float(net.vectors[rows[c.id]] @ v) for v in vectors), c) for c in same if c.id in rows]
+    if not scored:
+        return None
+    likeness, best = max(scored, key=lambda s: s[0])
+    if not _plain_printing(best):
+        plain = [s for s in scored if _plain_printing(s[1]) and likeness - s[0] <= config.EMBED_PRINTING_WINDOW]
+        if plain:
+            likeness, best = max(plain, key=lambda s: s[0])
+    limit = int(getattr(config, "NAME_MAX_DISTANCE", 125))
+    return best, (0 if likeness >= config.EMBED_NAME_LEAST else limit + 1)
+
+
 def _plain_printing(card: Card) -> bool:
     return len(card.set_code) == 3 and str(card.collector_number).isdigit()
 
@@ -261,7 +313,7 @@ def read(matcher, frame, quads, seconds: float = 6.0, tried: list | None = None)
     """The card lying in one of these outlines, by its name. None: no name could be read
     for sure, or the picture doesn't look like a card of that name. `tried`: a list that
     gets what was read on the way, for the run's record."""
-    if frame is None or not collector_line.available():
+    if frame is None or not (text_reader.available() or collector_line.available()):
         return None
     until = time.monotonic() + seconds
     limit = int(getattr(config, "NAME_MAX_DISTANCE", 125))

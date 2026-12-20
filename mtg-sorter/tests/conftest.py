@@ -30,3 +30,13 @@ def no_confirm_looks_by_default(monkeypatch):
     The run tests from before that have fake cameras that look once: they start without it;
     the confirm tests (test_read_checks.py) switch it on."""
     monkeypatch.setattr(config, "SORT_CONFIRM_LOOKS", 0)
+
+
+@pytest.fixture(autouse=True)
+def fingerprint_only_by_default(monkeypatch):
+    """The recognizer network (embedder.py) fetches its model the first time it's asked for,
+    and RapidOCR (text_reader.py) reads names in Tesseract's place. Tests from before them
+    expect the fingerprint and Tesseract alone; test_embedder.py switches them on."""
+    from mtgscanner import text_reader
+    monkeypatch.setattr(config, "EMBEDDER", False)
+    monkeypatch.setattr(text_reader, "_engine", [None])
