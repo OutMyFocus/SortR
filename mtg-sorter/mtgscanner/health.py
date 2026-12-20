@@ -191,7 +191,14 @@ def view_part(scanner) -> dict:
             "min_card": getattr(scanner, "min_card", None), "bed_box": box(getattr(scanner, "bed_box", None)),
             "card_spot": None if spot is None else [[round(float(x), 4), round(float(y), 4)] for x, y in spot],
             "empty_bed": getattr(scanner, "empty_bed", None) is not None,
-            "auto": bool(getattr(scanner, "collect", False)), "learn": bool(getattr(scanner, "learn", False))}
+            "auto": bool(getattr(scanner, "collect", False)), "learn": bool(getattr(scanner, "learn", False)),
+            "recognizer": _safe(_recognizer)}
+
+
+def _recognizer() -> dict:
+    """Whether the recognizer network (embedder.py) and the name reader (text_reader.py) are in use."""
+    from . import embedder, text_reader
+    return {**embedder.status(), "names_by": "RapidOCR" if text_reader.available() else "Tesseract"}
 
 
 def camera_part(scanner) -> tuple[dict, list]:

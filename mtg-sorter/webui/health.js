@@ -84,6 +84,19 @@
     $("camSize").textContent = Array.isArray(c.size) ? `${c.size[0]}×${c.size[1]}` : "–";
     $("camFix").textContent = c.state !== "ok" && c.fix ? c.fix : "";
     $("camView").textContent = c.view ? viewText(c.view) : "";
+    $("camRecognizer").textContent = c.view && c.view.recognizer ? recognizerText(c.view.recognizer) : "";
+  }
+
+  // Which recognizer reads the cards (embedder.py) and the names (text_reader.py).
+  function recognizerText(g) {
+    const names = `names read by ${g.names_by || "Tesseract"}`;
+    if (!g.on) return `Card recognition: the fingerprint only (the recognizer network is switched off), ${names}.`;
+    if (g.ready) {
+      const learned = g.learned ? `, ${g.learned.toLocaleString()} of your own scans learned` : "";
+      return `Card recognition: the recognizer network, ${Number(g.printings || 0).toLocaleString()} printings${learned}, ${names}.`;
+    }
+    if (g.loading) return `Card recognition: the recognizer network is being fetched (about 60 MB, once); the fingerprint reads meanwhile, ${names}.`;
+    return `Card recognition: the fingerprint only${g.problem ? ` (the recognizer network couldn't start: ${g.problem})` : ""}, ${names}.`;
   }
 
   function servos(r) {
