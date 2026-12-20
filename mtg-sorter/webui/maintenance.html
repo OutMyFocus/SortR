@@ -152,6 +152,12 @@
   </section>
 
   <section class="panel">
+    <h2>Sorting machine</h2>
+    <p class="sub">Only scanning with phones or a webcam? Hide the Machine, Calibrate, Health and Lights pages from every menu. Nothing is deleted, and you can show them again here.</p>
+    <label class="switch"><input type="checkbox" id="hasMachine"><span></span>I have a sorting machine</label>
+  </section>
+
+  <section class="panel">
     <h2>Test the moving parts</h2>
     <p class="sub">Moves every servo through its positions and back, then turns the feeder for a moment.
       Keep fingers and cards clear. To change the angles, use the <a href="/machine">Machine</a> page.</p>
@@ -242,6 +248,16 @@ function speak(text) {
   live.textContent = "";
   requestAnimationFrame(() => { live.textContent = text; });
 }
+// "I have a sorting machine": off hides its pages from everyone's menus (prefs.no_machine)
+(async () => {
+  const box = document.getElementById("hasMachine");
+  try { box.checked = !(await (await fetch("/api/system/machine")).json()).hidden; } catch (e) { box.checked = true; }
+  box.onchange = async () => {
+    try { await api("/api/system/machine", { hidden: !box.checked }); toast(box.checked ? "The machine pages are back" : "Machine pages hidden. Reload a page to see the menu change"); }
+    catch (e) { box.checked = !box.checked; toast(e.message); }
+  };
+})();
+
 async function api(path, body, form) {
   const opts = body || form ? { method: "POST" } : {};
   if (body) { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
@@ -485,7 +501,7 @@ function madeText(iso) {
 function renderKept() {
   const show = keptAll ? kept : kept.slice(0, 4);
   $("keptList").innerHTML = show.length ? show.map((b) => `<li>
-      <div><b>${esc(madeText(b.made))}</b> <span class="sub">${esc(b.label)} · ${sizeText(b.bytes)}${b.cards ? " · with the card database" : ""}</span></div>
+      <div><b>${esc(madeText(b.made))}</b> <span class="sub">${esc(b.label)} · ${sizeText(b.bytes)}${b.card_count != null ? " · " + Number(b.card_count).toLocaleString() + " cards" : ""}${b.cards ? " · with the card database" : ""}${b.checked ? " · checked" : ""}</span></div>
       <span class="row"><button class="btn ghost" type="button" data-restore="${esc(b.name)}">Restore</button>
         <a class="btn ghost" href="/api/system/backups/${encodeURIComponent(b.name)}" download>Download</a></span>
     </li>`).join("") : `<li><span class="sub">None yet. The first one is made within the hour.</span></li>`;

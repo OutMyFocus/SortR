@@ -255,7 +255,7 @@
     if (v !== "list") return;
     $("rRows").innerHTML = rows.length ? rows.map(x => {
       const cls = x.extra ? "" : !x.found ? "unknown" : x.missing ? "short" : "ok";
-      const where = x.where.map(w => `<span class="pill bin-${w.bin}" title="${esc(w.sorted_into || "")}">${esc(w.set)} #${esc(w.number)}${w.foil ? " foil" : ""}${w.proxy ? " proxy" : ""} ×${w.qty}</span>`).join("");
+      const where = x.where.map(w => `<span class="pill bin-${w.bin}" title="${esc(w.sorted_into || "")}">${esc(w.set)} #${esc(w.number)}${w.foil ? " foil" : ""}${w.proxy ? " proxy" : ""} ×${w.qty}${w.place ? ` · in ${esc(w.place)}` : ""}</span>`).join("");
       const img = x.image ? `<img class="thumb" src="${esc(x.image.replace("version=grid", "version=thumb"))}" alt="" loading="lazy">` : '<span class="thumb"></span>';
       return `<tr class="${cls}"><td class="card-cell">${img}<span><a class="nm cardlink" href="/cards?card=${encodeURIComponent(x.name)}">${esc(x.name)}</a><span class="sec">${esc(x.section)}${x.extra ? " · not counted" : x.basic ? " · basic land" : ""}</span></span></td>
         <td class="num">${x.need}</td><td class="num">${x.have}<span class="of">/${x.need}</span></td>

@@ -20,6 +20,11 @@
   <img src="docs/screenshots/tour.gif" alt="A tour of SortR: the Home page, the Collection page and the Bins rule builder" width="900">
 </p>
 
+<p align="center">
+  <b>Free and open source.</b> No card limits, no ads, no subscription, and your collection stays on your own computer.<br>
+  <a href="#try-it">Try it</a> · <a href="#quick-start">Install it</a> · Coming from ManaBox, Moxfield, Archidekt, Deckbox, Dragon Shield or a spreadsheet? Bring your list in on the Collection page.
+</p>
+
 ## What it does
 
 - **Recognizes any card from a camera picture.** It finds the card, straightens it and
@@ -38,7 +43,16 @@
   builder and upgrade paths, wishlist, trade binder, trades between members, a life counter
   and game log, Magic news, and collector boosters ranked by their chase cards.
 - **Has accounts**: each person gets their own collection, with roles and permissions.
-- **Looks after itself**: health checks, backups, self-updates and a machine health page.
+- **Never loses your cards**: a checked backup every day, before every update and before
+  every restore, the last good one shown on Home, and 30 days of **Recently deleted** to put
+  back a card deleted by mistake.
+- **Helps you sell**: a sell-tiers bin setup (bulk, in-between, list singly, ship tracked),
+  sell lists for Card Kingdom and Mana Pool, and scan-out: run the sold pile through the
+  sorter and it comes off the collection.
+- **Tells you what matters** on your phone, in Discord or through ntfy: wishlist deals,
+  trade offers and the sorter's news.
+- **Looks after itself**: health checks, self-updates and a machine health page. No sorting
+  machine? One switch hides its pages.
 
 <table>
   <tr>

@@ -258,3 +258,41 @@ def test_a_run_is_followed_to_its_end(monkeypatch):
         time.sleep(0.01)
     assert told == [("valuable", "Mana Crypt: $240.00"), ("machine", "The sort run is finished")]   # not the $2.50 card
     assert not push._watching.locked()
+
+
+class Chat:
+    """Discord or ntfy: what was posted."""
+    def __init__(self):
+        self.got = []
+
+    def __call__(self, url, data=None, json=None, headers=None, timeout=None):
+        self.got.append(SimpleNamespace(url=url, data=data, json=json, headers=headers))
+        return SimpleNamespace(status_code=204)
+
+
+def test_discord_and_ntfy_get_the_same_news():
+    chat = Chat()
+    push.set_hook("https://discord.com/api/webhooks/123/abc")
+    assert push.notify(None, "trades", "Sam sent you a trade offer", "You get Sol Ring", post=chat, wait=True)
+    assert chat.got[0].json["content"] == "**Sam sent you a trade offer**\nYou get Sol Ring"
+    push.set_hook("https://ntfy.sh/my-sortr")
+    push.notify(None, "wishlist", "Deal", "Sol Ring is $1", post=chat, wait=True)
+    assert chat.got[1].url == "https://ntfy.sh/my-sortr" and chat.got[1].data == b"Sol Ring is $1"
+    assert chat.got[1].headers["Title"] == "Deal"
+    push.set_kinds({"wishlist": False})
+    assert not push.notify(None, "wishlist", "x", post=chat, wait=True)
+
+
+@pytest.mark.parametrize("url", ["http://ntfy.sh/x", "https://discord.com/not-a-hook", "https://10.0.0.49/x",
+                                 "https://user:pw@ntfy.sh/x", "https://ntfy.sh/a/b"])
+def test_a_member_can_only_point_it_at_discord_or_ntfy(url):
+    with pytest.raises(ValueError):
+        push.set_hook(url)
+
+
+def test_the_owner_may_use_a_self_hosted_ntfy(app, tmp_path):  # noqa: F811
+    nic, sam = turn_on(app, tmp_path)
+    assert sam.post("/api/push/hook", json={"url": "https://ntfy.home.example/sortr"}).status_code == 400
+    assert nic.post("/api/push/hook", json={"url": "https://ntfy.home.example/sortr"}).get_json()["hook"]
+    assert sam.post("/api/push/hook", json={"url": "https://ntfy.sh/sams"}).get_json()["hook"] == "https://ntfy.sh/sams"
+    assert sam.post("/api/push/hook", json={"url": ""}).get_json()["hook"] == ""

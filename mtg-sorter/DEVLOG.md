@@ -441,6 +441,13 @@ def number_match(shown, wanted) -> int:
     machine buttons, and an account that only looks gets no scanning pages.
   - An empty collection starts with three first steps instead of empty charts, and on a
     phone the Collection page's charts fold away so the cards come first.
+- Backups I can trust:
+  - Every backup the app makes is read back in full before it counts, and remembers how
+    many cards it holds. Home shows the owner the last good one.
+  - The app saves a backup by itself the first time a new version starts, before anything
+    is changed, and the copy made before a restore is checked like the rest.
+  - Deleted cards wait 30 days in **Recently deleted** on the Collection page, and **Put
+    back** brings them back with their price paid, tags and place.
 
 **Challenges and how I solved them**
 

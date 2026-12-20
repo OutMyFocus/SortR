@@ -127,7 +127,62 @@ def load(username: str | None = None) -> dict:
     data = _read(store_file(username), {})
     subs = [s for s in data.get("subs", []) if isinstance(s, dict) and s.get("endpoint")]
     off = [k for k in data.get("off", []) if k in KINDS]
-    return {"subs": subs, "off": off, "deals": [str(d) for d in data.get("deals", [])][:500]}
+    hook = str(data.get("hook") or "")
+    return {"subs": subs, "off": off, "deals": [str(d) for d in data.get("deals", [])][:500],
+            "hook": hook if hook_allowed(hook, admin=True) else ""}
+
+
+# --- A chat app as well: Discord, or ntfy ---------------------------------------------------
+# Not everyone keeps the site open on a phone. A Discord channel's webhook address, or an
+# ntfy topic (the ntfy app on a phone, no account needed), gets the same news as the
+# phone notifications. Anyone may use Discord or ntfy.sh; a server of your own (a self-hosted
+# ntfy) only the owner sets, so a member can't make the server call into the home network.
+HOOK_HOSTS = ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com", "ntfy.sh")
+
+
+def _discord(host: str) -> bool:
+    return host.endswith("discord.com") or host.endswith("discordapp.com")
+
+
+def hook_allowed(url: str, admin: bool = False) -> bool:
+    u = urlsplit(str(url or ""))
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not host or len(url) > 400 or u.username or u.password:
+        return False
+    if _discord(host):
+        return u.path.startswith("/api/webhooks/")
+    if host in HOOK_HOSTS:
+        return len(u.path.strip("/")) >= 1 and "/" not in u.path.strip("/")   # ntfy.sh/<topic>
+    return admin
+
+
+def set_hook(url: str, username: str | None = None, admin: bool = False) -> str:
+    url = str(url or "").strip()
+    if url and not hook_allowed(url, admin):
+        raise ValueError("Paste a Discord webhook address (https://discord.com/api/webhooks/...) "
+                         "or an ntfy topic (https://ntfy.sh/your-topic)")
+    with _lock:
+        data = _read(store_file(username), {})
+        data["hook"] = url
+        _save(data, username)
+    return url
+
+
+def send_hook(url: str, payload: dict, post=None) -> bool:
+    """One message to a Discord webhook or an ntfy topic. True when it went."""
+    host = (urlsplit(url).hostname or "").lower()
+    title, text = payload.get("title", "SortR"), payload.get("body", "")
+    try:
+        if _discord(host):
+            r = (post or requests.post)(url, json={"content": f"**{title}**\n{text}".strip()[:1900],
+                                                   "username": "SortR"}, timeout=10)
+        else:
+            r = (post or requests.post)(url, data=(text or title).encode(), timeout=10,
+                                        headers={"Title": title.encode("ascii", "replace").decode(), "Tags": "flower_playing_cards"})
+        return 200 <= r.status_code < 300
+    except (requests.RequestException, ValueError, TypeError) as e:
+        log.warning("A message to the chat app didn't go out: %s", e)
+        return False
 
 
 def _save(data: dict, username: str | None = None):
@@ -233,11 +288,13 @@ def deliver(username: str | None, payload: dict, post=None) -> int:
     """Send to every device of one account, now. Devices whose address is gone (the app
     was removed, notifications turned off in the phone's settings) are forgotten.
     Returns how many took it."""
+    mine = load(username)
+    hooked = 1 if mine["hook"] and send_hook(mine["hook"], payload, post) else 0
     if not READY:
-        return 0
-    subs = load(username)["subs"]
+        return hooked
+    subs = mine["subs"]
     data = json.dumps(payload, separators=(",", ":")).encode()
-    sent, gone = 0, []
+    sent, gone = hooked, []
     for sub in subs:
         if not allowed(sub["endpoint"]):
             continue
@@ -265,12 +322,12 @@ def notify(username: str | None, kind: str, title: str, body: str = "", url: str
     """Tell one account something, if it wants that kind and has a device. Sent in the
     background (a slow push service never holds up the page that caused it). True when
     there was somewhere to send it."""
-    if not READY or kind not in KINDS:
+    if kind not in KINDS:
         return False
     if accounts.enabled() and username not in accounts.usernames():
         return False
     data = load(username)
-    if kind in data["off"] or not data["subs"]:
+    if kind in data["off"] or not ((data["subs"] and READY) or data["hook"]):
         return False
     payload = {"title": title[:120], "body": body[:300], "url": url, "tag": tag or kind}
     if wait:
@@ -297,7 +354,7 @@ def wishlist_deals(scanner, **more) -> int:
     told = 0
     for username in accounts.each_user():
         data = load(username)
-        if "wishlist" in data["off"] or not data["subs"]:
+        if "wishlist" in data["off"] or not (data["subs"] or data["hook"]):
             continue
         items = [i for i in wishlist.load_items() if i.get("target") is not None]
         if not items and not data["deals"]:
@@ -417,7 +474,7 @@ def add_push_routes(app, scanner, web_dir):
         # The sorter's news is for the people who may use the sorter.
         shown = {k: v for k, v in KINDS.items()
                  if k not in ("machine", "valuable") or not accounts.enabled() or accounts.can("machine", me)}
-        return jsonify({"ready": READY, "key": public_key(),
+        return jsonify({"ready": READY, "key": public_key(), "hook": data["hook"],
                         "kinds": [{"key": k, "label": v, "on": k not in data["off"]} for k, v in shown.items()],
                         "devices": [{"device": s.get("device", "A device"), "added": s.get("added", ""),
                                      "endpoint": s["endpoint"]} for s in data["subs"]]} | (extra or {}))
@@ -458,10 +515,21 @@ def add_push_routes(app, scanner, web_dir):
         set_kinds(on if isinstance(on, dict) else {}, accounts.current())
         return answer()
 
+    @app.post("/api/push/hook")
+    def push_hook():
+        """{url}: a Discord webhook or an ntfy topic that gets the same news ("" turns it off)."""
+        me = accounts.current()
+        try:
+            set_hook(body().get("url"), me, admin=not accounts.enabled() or accounts.can("admin", me))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        return answer()
+
     @app.post("/api/push/test")
     def push_test():
         me = accounts.current()
-        if not load(me)["subs"]:
+        mine = load(me)
+        if not mine["subs"] and not mine["hook"]:
             return jsonify({"error": "Turn notifications on first"}), 400
         sent = deliver(me, {"title": "SortR notifications work", "body": "This is the test you asked for.",
                             "url": "/settings", "tag": "test"})
