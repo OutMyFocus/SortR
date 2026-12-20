@@ -283,3 +283,9 @@ def test_saving_the_bins_on_the_server_reaches_the_pis_run(monkeypatch):
     with app.test_request_context("/api/bins", method="POST"):
         sort_rules.use(sort_rules.MACHINE)
         assert sort_rules._tell_saved() is None
+
+
+def test_the_sell_tiers_preset_splits_bulk_inbetween_singles_and_tracked():
+    rules = sort_rules.clean(sort_rules.preset("sell"))
+    assert [go(rules, card("X", "R"), price=p) for p in (0.1, 0.35, 3.99, 4, 49, 50, 300)] == [1, 2, 2, 3, 3, 4, 4]
+    assert go(rules, card("X", "R"), price=None) == 0

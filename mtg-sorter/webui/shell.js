@@ -560,8 +560,8 @@
       return;
     }
     if (!s || !s.accounts) return;
-    blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => !s.perms[perm]).map(([key]) => key));
-    if (!s.perms.machine) {
+    blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => !s.perms[perm] || (perm === "machine" && s.no_machine)).map(([key]) => key));
+    if (!s.perms.machine || s.no_machine) {
       // No sorter to set up: the Bins page is this member's own scanning piles, kept under More.
       const b = page("bins");
       b.label = "Scan piles"; b.desc = "Where each card goes when you scan";

@@ -151,8 +151,21 @@ def runs() -> list[dict]:
                     "seconds": seconds, "done": run.get("done"), "running": bool(run.get("running")),
                     "version": run.get("version"), "pictures": len(run.get("pictures") or []),
                     "save": run.get("save"), "to_add": len(unsaved(run)),
-                    "added": sum(1 for c in cards if c.get("added")), "left": bool(run.get("left"))})
+                    "added": sum(1 for c in cards if c.get("added")), "left": bool(run.get("left")),
+                    # the run report: what the cards it read are worth, and its pace
+                    "value": round(sum(float(c.get("price") or 0) for c in cards if c.get("status") == "saved"), 2),
+                    "per_hour": round(len(cards) * 3600 / seconds) if seconds and cards else None,
+                    "bins": _bins(cards)})
     return out
+
+
+def _bins(cards: list) -> dict:
+    """How many cards each bin got: {"1": 40, "2": 12}."""
+    out: dict[str, int] = {}
+    for c in cards:
+        if isinstance(c, dict) and c.get("bin") is not None:
+            out[str(c["bin"])] = out.get(str(c["bin"]), 0) + 1
+    return dict(sorted(out.items()))
 
 
 def picture(run_id: str, name: str) -> bytes | None:

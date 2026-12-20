@@ -709,7 +709,8 @@ def _csv(header: list[str], lines: list[list], priced: list[dict] | None = None)
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
     if priced is None:
-        w.writerow(header)
+        if header:
+            w.writerow(header)
         w.writerows(lines)
     else:
         w.writerow(header + PRICE_COLUMNS)
@@ -773,6 +774,13 @@ def export_deckbox(items, prices=False):
                   "" if i["price"] is None else f"${i['price']:.2f}"] for i in items], items if prices else None)
 
 
+def export_cardkingdom(items):
+    """Card Kingdom's sell-list file: title, edition, foil, quantity, no header line (they
+    ask you to match the columns after the upload). Up to 500 lines a file there."""
+    return _csv(None, [[i["name"], i["set_name"] or i["set"], "true" if i["foil"] else "false", i["qty"]]
+                       for i in items if not i.get("proxy")])
+
+
 def export_tcgplayer(items):
     return "".join(f"{i['qty']} {i['name']} [{i['set']}]\n" for i in items)
 
@@ -811,6 +819,10 @@ EXPORTS = {
     "deckbox": ("Deckbox", "Deckbox: Inventory, Import", "csv", export_deckbox),
     "manabox": ("ManaBox / Commander Vault", "ManaBox, or Commander Vault's Import a ManaBox CSV", "csv",
                 export_manabox),
+    "cardkingdom": ("Card Kingdom sell list", "Card Kingdom: Sell to us, Upload a CSV (500 lines a file, proxies left out)",
+                    "csv", export_cardkingdom),
+    "manapool": ("Mana Pool listing", "Mana Pool: Sell, Import a CSV (the ManaBox layout it reads)", "csv",
+                 lambda items: export_manabox([i for i in items if not i.get("proxy")])),
     "tcgplayer": ("TCGplayer mass entry", "Paste into TCGplayer's Mass Entry box", "txt", export_tcgplayer),
     "text": ("Text list", "1 Card (SET) 123: pastes into Moxfield, Archidekt, MTGA-style lists", "txt",
              export_text),

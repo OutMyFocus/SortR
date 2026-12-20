@@ -721,7 +721,7 @@ BACKUP_FILES = ["collection.csv", "pi_sync.json", "cards.db", "app_settings.json
                 "users.json", "lights.json", "news_settings.json", "machine_key", "place.json", "fx_rates.json",
                 "places.json", "prefs.json", "scan_piles.json", "trade_offers.json", "push.json", "push_keys.json",
                 "machine_account.json", "scan_for.json", "pin.json", "bin_sensors.json", "shuffler.json",
-                "sort_only.json", "bare_bed.png", "bare_bed.json", "trash.json"]
+                "sort_only.json", "bare_bed.png", "bare_bed.json", "trash.json", "no_machine.json"]
 # Folders a backup holds too: everyone else's cards (accounts.py) and deck guides.
 BACKUP_FOLDERS = ["users", "guides"]
 # What belongs to one machine rather than to the cards: its camera and scan bed, its servos,

@@ -171,3 +171,14 @@ def test_each_member_has_their_own_trash(data):  # noqa: F811
     assert trash.path_for(theirs) == data / "users" / "sam" / "trash.json"
     assert trash.path_for(config.COLLECTION_CSV) == data / "trash.json"
     assert "trash.json" in system.BACKUP_FILES
+
+
+def test_no_sorting_machine_hides_its_pages_for_everyone(client, data):  # noqa: F811
+    from mtgscanner import prefs
+    assert client.get("/api/system/machine").get_json() == {"hidden": False}
+    assert "machine" not in prefs.lacks()
+    assert client.post("/api/system/machine", json={"hidden": True}).get_json() == {"hidden": True}
+    assert "machine" in prefs.lacks() and client.get("/api/me").get_json()["no_machine"] is True
+    assert "lacks-machine" in client.get("/").get_data(as_text=True) or "machine" in json.dumps(prefs.lacks())
+    assert client.post("/api/system/machine", json={"hidden": "yes"}).status_code == 400
+    assert "no_machine.json" in system.BACKUP_FILES

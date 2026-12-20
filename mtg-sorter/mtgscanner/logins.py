@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from flask import jsonify, make_response, redirect, request, send_from_directory
 
-from . import accounts, config, decks, demo, region, security, system
+from . import accounts, config, decks, demo, prefs, region, security, system
 from .remote_machine import server_allowed
 
 OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
@@ -181,7 +181,17 @@ def install(app, web_dir):
         username = accounts.current()
         return jsonify({"accounts": accounts.enabled(), "me": me_info(username),
                         "perms": {p: accounts.can(p) for p in accounts.PERMS} if (username or not accounts.enabled()) else {},
-                        "local": security.is_local(), "demo": demo.ON})
+                        "local": security.is_local(), "demo": demo.ON, "no_machine": prefs.no_machine()})
+
+    @app.route("/api/system/machine", methods=["GET", "POST"])
+    def machine_shown():
+        """{"hidden": true}: no sorting machine here, so its pages leave the menus (admin)."""
+        if request.method == "POST":
+            js = request.get_json(silent=True) or {}
+            if not isinstance(js.get("hidden"), bool):
+                return jsonify({"error": "Say whether the machine pages are hidden"}), 400
+            prefs.set_no_machine(js["hidden"])
+        return jsonify({"hidden": prefs.no_machine()})
 
     @app.get("/api/collection/members")
     def collection_members():
