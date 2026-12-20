@@ -460,13 +460,48 @@
   $("selAsk").onclick = () => { const keys = pickedCards().map(c => c.key); if (keys.length) location.href = askUrl(keys); };
   $("selDelete").onclick = async () => {
     const cards = pickedCards(), n = cards.reduce((t, c) => t + c.qty, 0);
-    if (!cards.length || !confirm(`Delete ${n.toLocaleString()} card${n === 1 ? "" : "s"} (${cards.length.toLocaleString()} printing${cards.length === 1 ? "" : "s"}, ${money(cards.reduce((v, c) => v + (c.value || 0), 0))}) from the collection?\n\nA backup on the Maintenance page is the only way back.`)) return;
+    if (!cards.length || !confirm(`Delete ${n.toLocaleString()} card${n === 1 ? "" : "s"} (${cards.length.toLocaleString()} printing${cards.length === 1 ? "" : "s"}, ${money(cards.reduce((v, c) => v + (c.value || 0), 0))}) from the collection?\n\nRecently deleted keeps them for 30 days if you change your mind.`)) return;
     try {
       setData(await api("/api/collection/delete", { cards: Object.fromEntries(cards.map(c => [c.key, c.qty])) }));
       picked.clear(); renderResults(); renderSelectBar();
       toast(`Deleted ${n.toLocaleString()} card${n === 1 ? "" : "s"}`);
     } catch (e) { toast(e.message); load(); }
   };
+  // ---------- recently deleted ----------
+  const when = iso => {
+    const d = new Date(iso), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+    const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return days <= 0 ? `Today, ${time}` : days === 1 ? `Yesterday, ${time}` : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  };
+  async function openTrash() {
+    openModal("trash");
+    const list = $("trashList");
+    list.innerHTML = `<li class="sub">Looking…</li>`;
+    let r;
+    try { r = await api("/api/collection/trash"); } catch (e) { list.innerHTML = `<li class="sub">${esc(e.message)}</li>`; return; }
+    list.innerHTML = r.deleted.length ? r.deleted.map(d => `<li>
+        <div class="trash-text"><b>${esc(when(d.at))}</b> <span class="sub">${esc(d.why)} · ${d.copies.toLocaleString()} card${d.copies === 1 ? "" : "s"}</span>
+          <small>${esc(d.names.join(", "))}${d.more ? ` and ${d.more.toLocaleString()} more` : ""}</small></div>
+        <button class="btn" type="button" data-putback="${esc(d.id)}">Put back</button>
+      </li>`).join("") : `<li class="sub">Nothing deleted in the last ${r.keep_days} days.</li>`;
+  }
+  $("trashBtn").onclick = openTrash;
+  $("trashList").onclick = async e => {
+    const b = e.target.closest("[data-putback]");
+    if (!b) return;
+    b.disabled = true;
+    try {
+      const r = await fetch("/api/collection/trash/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.putback }) });
+      const js = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(js.error || `Error ${r.status}`);
+      setData(js);
+      const n = +(r.headers.get("X-Put-Back") || 0);
+      toast(`Put back ${n.toLocaleString()} card${n === 1 ? "" : "s"}`);
+      b.closest("li").remove();
+      if (!$("trashList").children.length) $("trashList").innerHTML = `<li class="sub">Nothing else to put back.</li>`;
+    } catch (err) { toast(err.message); b.disabled = false; }
+  };
+
   $("results").onclick = async e => {
     const turn = e.target.closest("[data-turn]");
     if (turn) return turnBinder(+turn.dataset.turn);

@@ -35,7 +35,8 @@ POST_NEEDS = {
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
              "/api/decks/save", "/api/decks/delete", "/api/decks/restore", "/api/decks/share",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
-             "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/"],
+             "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/",
+             "/api/collection/trash"],
     "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/shuffler/", "/api/bins", "/api/train", "/api/forget", "/api/label"],
     "admin": ["/api/system/", "/api/accounts", "/api/vault/run", "/api/lock/"],
 }
@@ -45,7 +46,7 @@ POST_NEEDS = {
 # sends this header with the member's username. Only these reads follow it; any other
 # button pressed with it is refused, so nothing of theirs (or yours) changes by mistake.
 VIEW_HEADER = "X-View-Account"
-VIEW_GETS = {"/api/collection", "/api/collection/price-history", "/api/collection/refresh",
+VIEW_GETS = {"/api/collection", "/api/collection/price-history", "/api/collection/refresh", "/api/collection/trash",
              "/api/trades", "/api/sources", "/api/offers/wants"}
 VIEW_POSTS = {"/api/collection/export"}
 # The owner can do everything: on another member's collection these buttons change theirs.
@@ -353,8 +354,6 @@ def install(app, web_dir):
 
 def save_backup(label: str) -> str:
     """A zip of everything in data/backups, before a big change. Returns its name."""
-    folder = config.DATA_DIR / "backups"
-    folder.mkdir(parents=True, exist_ok=True)
-    dest = folder / time.strftime(f"{label}-%Y%m%d-%H%M%S.zip")
-    dest.write_bytes(system.make_backup(with_scans=False).getvalue())
+    dest = config.DATA_DIR / "backups" / time.strftime(f"{label}-%Y%m%d-%H%M%S.zip")
+    system.save_backup(dest)   # read back before it counts
     return dest.name

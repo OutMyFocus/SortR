@@ -3016,6 +3016,8 @@ def main():
     args = parser.parse_args()
 
     applog.to_terminal()   # warnings, errors and crash reports, with the time
+    # The first start of a new version: a checked backup before anything is opened or changed.
+    backups.before_update()
     matcher = open_matcher(config.DB_PATH)   # a damaged database is set aside, and the app still starts
     vault = VaultPrices.load(config.VAULT_PRICES)
     rate, rate_date = load_rate()

@@ -64,6 +64,22 @@
     }
   }
 
+  // The owner's line about backups: the newest one that was read back in full when it was made.
+  function renderBackup() {
+    const b = data.backup, row = $("backupRow");
+    row.hidden = !b;
+    if (!b) return;
+    if (b.off) return setStatus("stBackup", "warn", "Daily backups are switched off");
+    if (b.none) return setStatus("stBackup", b.error ? "bad" : "warn", b.error ? "Couldn't make one: " + b.error : "None yet: the first is made within the hour");
+    const d = new Date(b.made), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+    const when = days <= 0 ? "Today " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+      : days === 1 ? "Yesterday" : `${days} days ago`;
+    const cards = b.cards != null ? ` · ${plural(b.cards, "card")}` : "";
+    const text = `${when}${cards} · ${b.kept} kept`;
+    setStatus("stBackup", b.late || b.error ? "warn" : "ok", b.error ? `${when}. The last try failed: ${b.error}` : text);
+    $("stBackup").title = b.label + ", read back in full when it was made";
+  }
+
   // A change in percent, or in dollars once the start was a small part of today's value (most
   // of the collection scanned since): "+30467% in 23 days" said nothing.
   const change = t => Math.abs(t.pct) <= 300 ? pct(t.pct) : signed(t.diff);
@@ -229,7 +245,7 @@
       // An empty collection gets the first steps in place of charts with nothing in them.
       const none = !data.collection.cards;
       $("startHere").hidden = !none; document.querySelector("main.home").classList.toggle("no-cards", none);
-      renderStatus(); renderHero(); renderNumbers(); renderValue(); renderColors(); renderDays(); renderInsights(); renderCards();
+      renderStatus(); renderBackup(); renderHero(); renderNumbers(); renderValue(); renderColors(); renderDays(); renderInsights(); renderCards();
       document.body.classList.remove("offline", "loading");
       first = false;
     } catch (e) {

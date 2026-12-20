@@ -25,7 +25,7 @@ from pathlib import Path
 
 from flask import Response, jsonify, request, send_from_directory
 
-from . import accounts, config, montreal, region
+from . import accounts, config, montreal, region, trash
 from .collection import COLLECTION_LOCK, COLUMNS, add_card, extra_columns, read_text, replace_csv
 from .database import Card
 from . import sort_rules
@@ -524,19 +524,23 @@ def set_quantity(path: Path, key: str, count: int) -> bool:
             extra["Check"] = ""     # copies added by hand were never in doubt
             rows.append(extra)
         else:
-            drop = have - count
+            drop, gone = have - count, []
             for i in reversed(found):
                 if drop <= 0:
                     break
                 n = qty(rows[i])
                 if n <= drop:
+                    gone.append(rows[i])
                     rows[i] = None
                     drop -= n
                 else:
+                    gone.append(dict(rows[i], Quantity=str(drop)))
                     rows[i]["Quantity"] = str(n - drop)
                     drop = 0
             rows = [r for r in rows if r is not None]
         write_rows(path, rows)
+        if count < have:   # kept 30 days: the Collection page's Recently deleted
+            trash.keep(path, gone, "Deleted" if count == 0 else "Fewer copies")
     return True
 
 
@@ -561,6 +565,7 @@ def delete_many(path: Path, seen: dict[str, int]) -> tuple[int, dict[str, int]]:
         keep = [r for r in rows if _same(r) not in keys]
         if len(keep) != len(rows):
             write_rows(path, keep)
+            trash.keep(path, [r for r in rows if _same(r) in keys], f"Deleted {len(have)} at once")
     return len(have), {}
 
 
@@ -987,6 +992,23 @@ def add_collection_routes(app, scanner, web_dir):
                             "changed": changed}), 409
         res = everything()
         res.headers["X-Deleted"] = str(deleted)
+        return res
+
+    @app.get("/api/collection/trash")
+    def collection_trash():
+        """Recently deleted: what was deleted from this collection in the last 30 days."""
+        return jsonify(deleted=trash.listing(accounts.collection_csv()), keep_days=trash.KEEP_DAYS)
+
+    @app.post("/api/collection/trash/restore")
+    def collection_trash_restore():
+        """Put one of them back: {id}."""
+        entry = str(body().get("id") or "")
+        with scanner.lock:
+            copies = trash.put_back(accounts.collection_csv(), entry)
+        if not copies:
+            return jsonify({"error": "Those cards aren't in Recently deleted any more"}), 404
+        res = everything()
+        res.headers["X-Put-Back"] = str(copies)
         return res
 
     @app.post("/api/collection/details")

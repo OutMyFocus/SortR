@@ -43,6 +43,7 @@
     <symbol id="i-news" viewBox="0 0 24 24"><path d="M5 5.5h11.5V18a2 2 0 0 0 2 2H6.5A1.5 1.5 0 0 1 5 18.5v-13Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /><path d="M16.5 9H19v9a2 2 0 0 1-2.5 2M8 9h5.5M8 12.5h5.5M8 16h3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M4 16l5-5 4 4 7-7M15 8h5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M4 8l5 5 4-4 7 7M15 16h5v-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-safe" viewBox="0 0 24 24"><path d="M12 3.2 5 6v5.6c0 4.3 2.9 8 7 9.2 4.1-1.2 7-4.9 7-9.2V6l-7-2.8Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /><path d="m8.8 12.2 2.3 2.3 4.2-4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
     <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.4 7.4a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.4-7.4a1 1 0 0 1-.3-.7Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /><circle cx="8" cy="8" r="1.5" fill="currentColor" /></symbol>
   </svg>
 
@@ -93,6 +94,11 @@
       <a class="status" href="/machine" id="stServos"><span class="ico"><svg><use href="#i-chip" /></svg></span><span class="txt"><b>Servo board</b><small>…</small></span><i class="dot"></i></a>
       <a class="status" href="/machine" id="stFeeder"><span class="ico"><svg><use href="#i-feed" /></svg></span><span class="txt"><b>Feeder</b><small>…</small></span><i class="dot"></i></a>
       <a class="status" href="/maintenance" id="stHealth"><span class="ico"><svg><use href="#i-pulse" /></svg></span><span class="txt"><b>Pi health</b><small>…</small></span><i class="dot"></i></a>
+    </section>
+
+    <!-- for whoever runs the server: is there a backup to go back to? -->
+    <section class="status-row backup-row panel" id="backupRow" data-needs="admin" hidden>
+      <a class="status" href="/maintenance#keptBox" id="stBackup"><span class="ico"><svg><use href="#i-safe" /></svg></span><span class="txt"><b>Last good backup</b><small>…</small></span><i class="dot"></i></a>
     </section>
 
     <!-- the collection in numbers -->

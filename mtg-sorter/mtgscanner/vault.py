@@ -26,7 +26,7 @@ from pathlib import Path
 
 from flask import Response, jsonify, request, send_from_directory
 
-from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, region, system, wishlist
+from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, region, system, trash, wishlist
 from .collection import COLLECTION_LOCK, append_rows, ensure_columns
 from .library import MAX_TAGS, clean_tag, condition_code, language_code, read_rows, write_rows
 from .live import API, card_from_scryfall
@@ -1361,5 +1361,7 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
             if len(keep) == len(rows):
                 return jsonify({"error": "There's no source called that"}), 404
             write_rows(accounts.collection_csv(), keep)
+            trash.keep(accounts.collection_csv(), [r for r in rows if (r.get("Source") or "").strip() == name],
+                       f"Removed the import {name}")
         return jsonify({"removed": len(rows) - len(keep), "sources": sources(keep)})
 

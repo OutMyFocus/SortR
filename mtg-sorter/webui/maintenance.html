@@ -485,7 +485,7 @@ function madeText(iso) {
 function renderKept() {
   const show = keptAll ? kept : kept.slice(0, 4);
   $("keptList").innerHTML = show.length ? show.map((b) => `<li>
-      <div><b>${esc(madeText(b.made))}</b> <span class="sub">${esc(b.label)} · ${sizeText(b.bytes)}${b.cards ? " · with the card database" : ""}</span></div>
+      <div><b>${esc(madeText(b.made))}</b> <span class="sub">${esc(b.label)} · ${sizeText(b.bytes)}${b.card_count != null ? " · " + Number(b.card_count).toLocaleString() + " cards" : ""}${b.cards ? " · with the card database" : ""}${b.checked ? " · checked" : ""}</span></div>
       <span class="row"><button class="btn ghost" type="button" data-restore="${esc(b.name)}">Restore</button>
         <a class="btn ghost" href="/api/system/backups/${encodeURIComponent(b.name)}" download>Download</a></span>
     </li>`).join("") : `<li><span class="sub">None yet. The first one is made within the hour.</span></li>`;
