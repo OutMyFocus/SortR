@@ -80,6 +80,28 @@ def printing_named(matcher, card: Card, line) -> Card | None:
     return named[0] if len(named) == 1 else None
 
 
+def printing_by_number(matcher, card: Card, frame, corners, flip) -> Card | None:
+    """The printing of `card`'s name whose collector number the bottom of the card shows,
+    when exactly one printing has a number read there and it isn't `card` itself."""
+    if not getattr(config, "SMALL_PRINT_NUMBERS", True):
+        return None
+    try:
+        same = matcher.printings(card.name)
+    except Exception:
+        return None
+    if len(same) < 2:
+        return None
+    # (both ways up: which way it lies was judged by the stock picture of what may be the
+    # wrong printing)
+    seen, _ = collector_line.read_numbers(frame, corners, None, 2 * float(getattr(config, "SMALL_PRINT_SECONDS", 1.5)))
+    if not seen:
+        return None
+    named = [c for c in same if _plain(c.collector_number) in seen]
+    if len(named) != 1 or named[0].id == card.id:
+        return None
+    return named[0]
+
+
 def details(matcher, frame, corners, card: Card) -> Details:
     out = Details()
     if frame is None or corners is None or card is None:
@@ -111,6 +133,15 @@ def details(matcher, frame, corners, card: Card) -> Details:
         if other is not None or _is(card, line):
             mark = line.foil        # the line is this card's for sure: its mark counts
         out.line = f"{line.set_code} {line.number}" + ("" if line.foil is None else " ★" if line.foil else " •")
+    if out.card is None and not (line is not None and line.read and _is(card, line)):
+        # No set code read (or one naming nothing of this card's): a card from before 2014,
+        # say, whose small print has only "85/249". The
+        # art can't tell its printings apart (2026-12-20: Ghoulraiser ISD 102 and
+        # Bloodthrone Vampire M11 85 read as J22 and DDP reprints); the number can.
+        try:
+            out.card = printing_by_number(matcher, card, frame, corners, flip)
+        except Exception:
+            log.exception("Reading a card's collector number failed")
     if out.card is None:
         out.card = main_printing(matcher, card)
     out.foil = foil.decide(mark, out.shine)
