@@ -1,0 +1,160 @@
+"""Sort-run reads made surer (2026-12-20): a card-sized outline slid over where cards lie
+when the card's own edge isn't found, and a couple more looks that must agree with a read
+before the card is saved."""
+
+import threading
+import time
+
+import cv2
+import numpy as np
+
+from mtgscanner import config
+from mtgscanner.recognize import slide_search
+from test_machine import _reading_run, _track, client, data, machine, mault, mault_one  # noqa: F401  (fixtures)
+from test_scanner import db, fake_card  # noqa: F401  (a fixture)
+
+
+def _module(card=None, at=(260, 140), size=(300, 419)):
+    """A black-bordered card lying on a black, speckled module, as the sorter's camera sees it."""
+    rng = np.random.default_rng(5)
+    bed = np.clip(rng.normal(38, 10, (800, 820, 3)), 0, 255).astype(np.uint8)
+    if card is not None:
+        x, y = at
+        bed[y:y + size[1], x:x + size[0]] = cv2.resize(card, size, interpolation=cv2.INTER_AREA)
+    return cv2.GaussianBlur(bed, (3, 3), 0)
+
+
+def _quad(x, y, w, h):
+    return np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], np.float32)
+
+
+def test_slide_search_reads_a_black_card_on_the_black_module_from_where_cards_lay(db):  # noqa: F811
+    """Its edge doesn't show on the module, so only its art was outlined and it went unread
+    (Nic's run, 2026-12-20). Slid from where cards lay before, it reads, both ways up."""
+    for turned in (False, True):
+        card = fake_card(1)
+        frame = _module(cv2.rotate(card, cv2.ROTATE_180) if turned else card)
+        spot = _quad(260 + 70, 140 - 45, 300, 419)       # cards lay a little off from here before
+        found = slide_search(db, frame, spot)
+        assert found is not None, turned
+        corners, hit = found
+        assert hit.id == "id1"
+        assert np.abs(corners.mean(axis=0) - (260 + 150, 140 + 209.5)).max() < 20
+
+
+def test_slide_search_reads_nothing_on_a_bare_module(db):  # noqa: F811
+    assert slide_search(db, _module(), _quad(260, 140, 300, 419)) is None
+
+
+def test_slide_search_stops_at_its_deadline(db):  # noqa: F811
+    start = time.monotonic()
+    slide_search(db, _module(), _quad(260, 140, 300, 419), deadline=time.monotonic() - 1)
+    assert time.monotonic() - start < 0.5
+
+
+def _look(t, looks, run, monkeypatch, card=None):
+    monkeypatch.setattr(config, "SORT_CONFIRM_LOOKS", 2)
+    monkeypatch.setattr(config, "SORT_CONFIRM_SECONDS", 0.8)
+    card = {"fed_at": 0.0} if card is None else card
+
+    def add():
+        for name in looks:
+            time.sleep(0.1)
+            t.looks.append((time.monotonic(), name))
+    threading.Timer(0.05, add).start()
+    start = time.monotonic()
+    got = run._look(card)
+    return got, card, time.monotonic() - start
+
+
+def test_a_read_waits_for_two_more_looks_that_say_the_same(db, machine, mault_one, monkeypatch):  # noqa: F811
+    """Nic, 2026-12-20: "when it does recognize a card i want to try and look again a couple
+    of times as well"."""
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 3.0)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 99)
+    scanner, run = _reading_run(db, machine)
+    t = _track(1, 40, "locked", db.get_card("id1"))
+    scanner.tracks = [t]
+    got, card, took = _look(t, ["card 1", "card 1"], run, monkeypatch)
+    assert got is t and card["confirm"] == "2/2"
+    assert 0.2 <= took < 0.6                      # after the two looks, not before, not much later
+    assert scanner.confirming is False            # the scanner stops looking at read cards again
+
+
+def test_a_read_the_next_looks_dont_repeat_is_no_read_yet(db, machine, mault_one, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 0.3)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 99)
+    monkeypatch.setattr(config, "SORT_SLIDE", False)
+    scanner, run = _reading_run(db, machine)
+    t = _track(1, 40, "locked", db.get_card("id1"))
+    scanner.tracks = [t]
+    got, card, took = _look(t, ["card 2", None], run, monkeypatch)
+    assert card["doubted"] >= 1 and card["confirm"].startswith("0/")
+
+
+def test_a_read_still_counts_when_no_more_looks_come_in_time(db, machine, mault_one, monkeypatch):  # noqa: F811
+    """A card read just before its time is up (or a camera that stopped) isn't lost over it."""
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 0.2)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 99)
+    scanner, run = _reading_run(db, machine)
+    t = _track(1, 40, "locked", db.get_card("id1"))
+    scanner.tracks = [t]
+    got, card, took = _look(t, [], run, monkeypatch)
+    assert got is t and card["confirm"] == "0/0" and took < 1.5
+
+
+def test_the_scanner_looks_again_at_read_cards_while_a_run_checks_them(db, machine):  # noqa: F811
+    scanner, run = _reading_run(db, machine)
+    t = _track(1, 40, "locked", db.get_card("id1"))
+    t.checked_at = t.center
+    scanner.sorting, scanner._table_at = True, time.monotonic()
+    assert not scanner._due(t, time.monotonic())
+    scanner.confirming = True
+    assert scanner._due(t, time.monotonic())
+
+
+def test_a_pressed_bare_bed_that_no_longer_looks_like_the_module_asks_for_a_new_press(db, tmp_path, monkeypatch):  # noqa: F811
+    """2026-12-20: the module looked different from the pressed picture everywhere (light or
+    parts changed), so every card's "what changed" was the whole module. The pressed picture
+    stays the bed (a card is never taken for it), but the page now says to press again."""
+    from test_app import EMPTY, table_app
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    scanner, _ = table_app(db, tmp_path, monkeypatch)
+    assert scanner.pin_bare_bed(EMPTY)
+    pinned = scanner.pinned_bare.copy()
+    scanner._seen = np.full_like(EMPTY, 230)                # the module looks nothing like it now
+    for x in range(0, EMPTY.shape[1], 40):
+        scanner._seen[:, x:x + 15] = 20
+    for n in range(config.BARE_KEEP_MAX):
+        assert scanner.note_bare_bed()
+        assert np.array_equal(scanner.bare_bed, pinned)
+        assert scanner.bare_pin_stale is (n + 1 >= config.BARE_KEEP_MAX)
+    assert scanner.pin_bare_bed(scanner._seen) and scanner.bare_pin_stale is False     # pressed again
+
+
+def test_numbers_of_old_small_print_are_read_with_or_without_the_slash():
+    from mtgscanner.collector_line import numbers
+    assert "85" in numbers("TM & 1993-2010 WIZARDS OF THE COAST LLC 85/249")
+    assert "85" in numbers("LLE 85249 Y")                 # the slash lost
+    assert "115" in numbers("LLC 11549")                  # "115/249" with a digit lost too
+    assert numbers("1993-2010 WIZARDS 2020") == set()     # years are no numbers
+
+
+def test_an_old_card_gets_the_printing_its_number_names(monkeypatch):
+    """2026-12-20: Bloodthrone Vampire (M11 85/249) was read as its DDP reprint: same art,
+    and before 2014 the small print has no set code."""
+    from mtgscanner import card_details, collector_line
+    from mtgscanner.database import Card
+
+    def card(set_code, number):
+        return Card(f"{set_code}{number}", "Bloodthrone Vampire", set_code, set_code, number, "", "", None, None)
+    printings = [card("ddp", "46"), card("m11", "85"), card("m13", "83"), card("roe", "98")]
+
+    class Matcher:
+        def printings(self, name):
+            return printings
+    monkeypatch.setattr(collector_line, "read_numbers", lambda *a: ({"8", "85", "852"}, "LLE 85249"))
+    got = card_details.printing_by_number(Matcher(), printings[0], None, None, None)
+    assert got is printings[1]
+    monkeypatch.setattr(collector_line, "read_numbers", lambda *a: ({"8", "83", "85"}, ""))
+    assert card_details.printing_by_number(Matcher(), printings[0], None, None, None) is None   # two fit: keep it
