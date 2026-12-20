@@ -36,7 +36,7 @@ import cv2
 import numpy as np
 from flask import Flask, Response, abort, jsonify, make_response, request, send_file, send_from_directory
 from werkzeug.exceptions import HTTPException
-from mtgscanner import camera as cameras_mod, config, view
+from mtgscanner import camera as cameras_mod, config, embedder, view
 from mtgscanner.printings import FETCH_SECONDS, StockPictures
 from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa: F401  (tests patch these here)
 from mtgscanner.captures import CaptureLog, true_card
@@ -311,6 +311,7 @@ class Scanner:
         self.look_paused = False
         self.confirming = False     # a sort run checks a read with a few more looks: locked cards get looked at too
         self.two_light = False        # a sort run's look at a glaring card: see _two_light_picture
+        self.picture_locked = False   # exposure and colour held for a sort run (lock_picture)
         self._bare_refused = 0      # bare-bed pictures refused in a row (note_bare_bed)
         self._bare_candidate = None     # the last of those, and how many in a row looked alike
         self._bare_alike = 0
@@ -852,6 +853,16 @@ class Scanner:
             return None
         return np.minimum(shots[0], shots[1])
 
+    def lock_picture(self, on: bool) -> bool:
+        """Hold the camera's exposure, gain and white balance for a sort run (config.
+        CAMERA_LOCK_IN_RUNS); False when this camera can't."""
+        lock = getattr(self.source, "lock_picture", None)
+        try:
+            self.picture_locked = bool(callable(lock) and lock(on)) and on
+        except Exception:
+            self.picture_locked = False
+        return self.picture_locked
+
     def set_two_light(self, on: bool):
         """Start or end the looks under one light bar at a time (a sort run's glaring card)."""
         self.two_light = bool(on) and self.lights is not None and callable(getattr(self.lights, "only", None))
@@ -889,7 +900,7 @@ class Scanner:
             quads = [np.array(t.corners, np.float32) for t in seen]
             if self.card_spot is not None:
                 quads.append(self._spot_rect(frame))
-        seconds = float(getattr(config, "NAME_READ_SECONDS", 6.0))
+        seconds = embedder.timing("NAME_READ_SECONDS", 6.0)
         matcher = Scanner.reading(self)
         found = card_name.read(matcher, frame, quads, seconds, tried)
         if found is None and quads:
@@ -935,7 +946,7 @@ class Scanner:
             return None
         matcher = Scanner.reading(self)
         spot = self._spot_rect(frame)
-        deadline = time.monotonic() + float(getattr(config, "SLIDE_SECONDS", 12.0))
+        deadline = time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0)
         found = slide_search(matcher, frame, spot, deadline=deadline)
         if found is None:
             merged = None
@@ -947,7 +958,7 @@ class Scanner:
                     only(None)
             if merged is not None and merged.shape == frame.shape:
                 frame = merged
-                found = slide_search(matcher, frame, spot, deadline=time.monotonic() + float(getattr(config, "SLIDE_SECONDS", 12.0)))
+                found = slide_search(matcher, frame, spot, deadline=time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0))
         if found is None:
             return None
         corners, hit = found
@@ -1002,6 +1013,8 @@ class Scanner:
         if corners is None:
             h, w = (frame.shape[:2] if frame is not None else (100, 100))
             corners = np.array([[0, 0], [w, 0], [w, h], [0, h]], np.float32)
+        elif frame is not None:
+            embedder.learn(card.id, frame=frame, corners=corners)     # named by hand: the next one reads
         now = time.monotonic()
         with self.lock:
             track = next((t for t, q in zip(seen, quads) if q is corners), None)
@@ -1893,6 +1906,7 @@ class Scanner:
         )  # only what you confirmed yourself
         if self.learn and truth and record["verdict"] != "ignore":
             self.matcher.add_learned(record["crop"], truth, record["_fp"])
+            embedder.learn(truth, cv2.imread(str(self.captures.folder / record["crop"])))
 
     # Called with the lock held.
     def forget_tracks(self):

@@ -51,7 +51,7 @@ import numpy as np
 
 from flask import Response, jsonify, request
 
-from . import accounts, config, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sold, sort_rules
+from . import accounts, config, embedder, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sold, sort_rules
 from .collection import set_bin
 from .sorting import card_price
 from .machine import SENSORS_OFF, PusherOff, claim, release
@@ -175,6 +175,10 @@ class SortRun:
                           "save": self.save, "proxy": bool(getattr(self.scanner, "proxy", False)),
                           "sets": [str(code).upper() for code in getattr(self.scanner, "sets", None) or ()],
                           "sets_bin": getattr(self.scanner, "sets_bin", None)}
+            spot, bed = getattr(self.scanner, "card_spot", None), getattr(self.scanner, "bed_box", None)
+            # where cards lie, kept with the run so its pictures can be read again later (run_recheck.py)
+            self.state["view"] = {"card_spot": None if spot is None else [[float(x), float(y)] for x, y in spot],
+                                  "bed_box": None if bed is None else [float(v) for v in bed]}
             if saved_before:
                 self.state["saved_before"] = True
             self.record = self._new_record(self.state["started_at"])
@@ -348,6 +352,7 @@ class SortRun:
         nothing_in_a_row = 0
         try:
             self.machine.home()
+            self._lock_picture(True)
             while not self.stop_asked:
                 if max_cards and len(self.state["cards"]) >= max_cards:
                     reason = f"did the {max_cards} cards asked for"
@@ -436,6 +441,7 @@ class SortRun:
                 setattr(self.scanner, key, was)
             self._switches_before = {}
             self._pause_looks(False)
+            self._lock_picture(False)
             if hasattr(self.scanner, "note_bare_bed"):
                 self.scanner.note_bare_bed(False)
             release(self.machine, "sort run")    # free before the page sees "done"
@@ -888,6 +894,20 @@ class SortRun:
             with self.lock:
                 self.state["waiting"] = None
 
+    def _lock_picture(self, on: bool):
+        """The camera's exposure and colour held for the run (config.CAMERA_LOCK_IN_RUNS)."""
+        lock = getattr(self.scanner, "lock_picture", None)
+        if not callable(lock) or not getattr(config, "CAMERA_LOCK_IN_RUNS", False):
+            return
+        try:
+            locked = lock(on)
+        except Exception:
+            log.exception("Locking the camera's picture failed")
+            return
+        if on:
+            with self.lock:
+                self.state["picture_locked"] = bool(locked)
+
     def _choose(self, card: dict) -> int:
         """Asked by sort_one once the card is on the stop teeth: wait for the scanner to
         recognize it, save it, and say which bin it goes in. Fills in `card` for the table.
@@ -952,13 +972,13 @@ class SortRun:
         """Wait up to SORT_RECOGNIZE_SECONDS for the card to be read (dimming the bars for
         a second look); the track found (locked or unsure), or None."""
         started = time.monotonic()
-        wait = getattr(config, "MAULT_READ_SECONDS", 3.0) if self._mault() else getattr(config, "SORT_RECOGNIZE_SECONDS", 8.0)
+        wait = embedder.timing("MAULT_READ_SECONDS", 3.0) if self._mault() else embedder.timing("SORT_RECOGNIZE_SECONDS", 8.0)
         deadline = started + float(wait)
-        foil_after = float(getattr(config, "SORT_FOIL_AFTER", 3.0))
+        foil_after = embedder.timing("SORT_FOIL_AFTER", 3.0)
         track = None
         dimmed = None
         two_light = False
-        two_after = float(getattr(config, "SORT_TWO_LIGHT_AFTER", 2.0))
+        two_after = embedder.timing("SORT_TWO_LIGHT_AFTER", 2.0)
         fed_at = card.get("fed_at", 0.0)
         printing_wait = float(getattr(config, "SORT_PRINTING_WAIT", 1.5))
         held, locked_at = None, None     # the track once it was read, and when
@@ -972,7 +992,7 @@ class SortRun:
                     two_light = bool(switch(True)) if callable(switch) else False
                     if two_light:
                         card["two_light"] = True
-                        foil_after = max(foil_after, float(getattr(config, "SORT_TWO_LIGHT_DIM_AFTER", 6.5)))
+                        foil_after = max(foil_after, embedder.timing("SORT_TWO_LIGHT_DIM_AFTER", 6.5))
                     else:
                         two_after = float("inf")
                 if dimmed is None and waited >= foil_after:
@@ -1513,6 +1533,23 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
                 elif out["added"]:
                     run.state.pop("left", None)
         return jsonify(out | {"run": run_add.review(run_log.read(run_id) or {})})
+
+    @app.post("/api/machine/sort/runs/<run_id>/recheck")
+    def sort_run_recheck(run_id):
+        """Read a kept run's unread cards again from their pictures (run_recheck.py), with
+        the recognizer as it is now. Nothing is saved: the page shows what each card reads as."""
+        from . import run_recheck
+        record = machine.sort_run_record(run_id) if run is None else run_log.read(run_id)
+        if not record:
+            return jsonify(error="No such run is kept"), 404
+
+        def picture(name):
+            return machine.sort_run_picture(run_id, name) if run is None else run_log.picture(run_id, name)
+        try:
+            return jsonify(run_recheck.recheck(record, picture, scanner))
+        except Exception:
+            log.exception("Reading run %s again failed", run_id)
+            return jsonify(error="Couldn't read that run's pictures again"), 500
 
     @app.post("/api/machine/sort/runs/<run_id>/sold")
     def sort_run_sold(run_id):

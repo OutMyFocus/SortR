@@ -78,6 +78,25 @@ EMBED_CHECK_LEAST = 0.40       # ...from this up it is sure too when the card's 
 # every right read but one proxy was 0.54 or more)
 EMBED_SHAPE_OFF = 0.06         # outlines further than this from a card's shape (63:88) aren't looked at
 EMBED_NAME_SECONDS = 1.5       # time for that name check
+# With the network reading, a card it can't read in a few seconds isn't read by waiting
+# longer: an unread card used to hold the machine 18-70 s (2026-12-20). These replace the
+# sort run's longer waits below while the network is in use (embedder.timing).
+# A sort run holds the camera's exposure, gain, white balance and focus where they settled
+# when it started (Pi camera only): the lights and bed don't change during a run, and a
+# picture that drifts from card to card makes the reads less steady.
+CAMERA_LOCK_IN_RUNS = True
+# A card named by hand in a sort run, or taught on the Train tab, is kept as one more row of
+# the network's catalog (data/embedder/learned.npz): your own light and camera, learned.
+EMBED_LEARN = True
+EMBED_TIMINGS = {
+    "MAULT_READ_SECONDS": 5.0,
+    "SORT_RECOGNIZE_SECONDS": 5.0,
+    "SORT_TWO_LIGHT_AFTER": 1.0,
+    "SORT_TWO_LIGHT_DIM_AFTER": 3.0,
+    "SORT_FOIL_AFTER": 3.0,
+    "SLIDE_SECONDS": 4.0,
+    "NAME_READ_SECONDS": 3.0,
+}
 EMBED_PRINTING_WINDOW = 0.03   # printings of the card this close to the closest are its look-alikes
 EMBED_OUTLINES = 3             # outlines of one card looked at (card_spot and the bed box among them)
 # A card it isn't sure of is read by its name (card_name.py): the name is taken when the

@@ -64,9 +64,17 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # The headless OpenCV build has no window code, so the image needs no X11 or OpenGL libraries.
+# RapidOCR asks for the full opencv-python, which would then fail to load without libGL:
+# it is taken out again and the headless one put back over it (they share the cv2 folder).
 COPY requirements.txt .
 RUN sed -i 's/^opencv-python>/opencv-python-headless>/' requirements.txt \
-    && pip install -r requirements.txt
+    && pip install -r requirements.txt \
+    && if pip show opencv-python >/dev/null 2>&1; then \
+         pip uninstall -y opencv-python \
+         && pip install --force-reinstall --no-deps "$(grep '^opencv-python-headless' requirements.txt)"; \
+       fi \
+    && python -c "import cv2, onnxruntime; print('cv2', cv2.__version__, 'onnxruntime', onnxruntime.__version__)" \
+    && python -c "from rapidocr import RapidOCR; RapidOCR()"     # its line-reading models, fetched now and kept in the image
 
 # Which commit of main the image was built from (shown on the Maintenance page). Set after
 # the packages so a new commit doesn't make them install again.
