@@ -331,6 +331,79 @@ def search_edges(matcher: Matcher, frame, corners: np.ndarray) -> tuple[np.ndarr
     return at, best
 
 
+SLIDE_REACH = 0.3       # how far slide_search moves the card's outline, as a share of the card's width
+SLIDE_STEPS = (0.08, 0.04)   # its grid, coarse then fine (around the best coarse places)
+SLIDE_KEEP = 4          # coarse places looked at again finely
+SLIDE_SCALES = (1.0, 0.92, 1.08)    # sizes tried: card_spot is learned from outlines a few % off
+SLIDE_GOOD = 60         # a stop this close (and clear of other names) ends the coarse slide early
+
+
+def slide_search(matcher: Matcher, frame, spot: np.ndarray, reach: float = SLIDE_REACH,
+                 steps=SLIDE_STEPS, deadline: float | None = None) -> tuple[np.ndarray, Hit] | None:
+    """A card lying where cards lie (`spot`: an outline the size of a card, from the cards
+    read there before) whose own edge can't be found: the outline is slid over the place,
+    left, right, up and down, and read at each stop, both ways up; the closest stop then
+    has its sides moved onto the card (search_edges). Returns (outline, hit) only when
+    that ends sure.
+
+    Why: on the sorter a black-bordered card lies on the black module. Its edge barely
+    shows, so the outlines found were its art box or text box, or skewed boxes reaching
+    off the module, and clear cards lying flat went to the unread bin (8 of 79 in Nic's
+    run of 2026-12-20, all read sure this way). The camera never moves and every card is
+    the same size, so only where the card lies is unknown, and not by much."""
+    spot = np.asarray(spot, np.float32).reshape(4, 2)
+    across = spot[1] - spot[0]
+    down = spot[3] - spot[0]
+    scale = float(np.linalg.norm(across)) / max(float(np.linalg.norm(down)), 1.0)
+    pictures = {}
+
+    middle = spot.mean(axis=0)
+
+    def look(dx: float, dy: float, size: float):
+        key = (round(dx, 4), round(dy, 4), round(size, 4))
+        if key not in pictures:
+            quad = (spot - middle) * size + middle + across * dx + down * (dy * scale)
+            img = warp_card(frame, quad)
+            up = matcher.rank(fingerprint(img))
+            back = matcher.rank(fingerprint(cv2.rotate(img, cv2.ROTATE_180)))
+            # (the outline keeps its corner order: search_edges decides the way up again)
+            pictures[key] = (min(up, back, key=lambda h: h.distance), quad)
+        return pictures[key]
+
+    def late() -> bool:
+        return deadline is not None and time.monotonic() > deadline
+
+    coarse = steps[0]
+    n = int(round(reach / coarse))
+    places = [(i * coarse, j * coarse, z) for z in SLIDE_SCALES for j in range(-n, n + 1) for i in range(-n, n + 1)]
+    places.sort(key=lambda p: (abs(p[0]) + abs(p[1]), abs(p[2] - 1)))      # near where cards lay first
+    for p in places:
+        if late():
+            break
+        hit, _ = look(*p)
+        if hit.distance <= SLIDE_GOOD and confidence_of(hit.distance, hit.margin) == "sure":
+            break       # clearly the card: no need to look further away
+    for fine in steps[1:]:
+        best = sorted(pictures.items(), key=lambda kv: kv[1][0].distance)[:SLIDE_KEEP]
+        for (dx, dy, z), _ in best:
+            for j in (-1, 0, 1):
+                for i in (-1, 0, 1):
+                    for k in (-1, 0, 1):
+                        if not late() and (i or j or k):
+                            look(dx + i * fine, dy + j * fine, z + k * fine)
+    if not pictures:
+        return None
+    hit, quad = min(pictures.values(), key=lambda v: v[0].distance)
+    if hit.distance > EDGE_GIVE_UP:
+        return None
+    found = search_edges(matcher, frame, quad)
+    if found is not None:
+        return found
+    if confidence_of(hit.distance, hit.margin) == "sure":
+        return quad, hit
+    return None
+
+
 def identify_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refine: bool = True,
                       wait: float = printings.LIVE_WAIT, printing: bool | None = None,
                       deadline: float | None = None, pile: Matcher | None = None) -> Match:

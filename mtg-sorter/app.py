@@ -75,7 +75,7 @@ from mtgscanner.tuning import add_tuning_routes
 from mtgscanner.machine import Machine, add_machine_routes, home_at_startup
 from mtgscanner.remote_machine import RemoteCameraSource, RemoteLights, RemoteMachine, remote_url
 from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify_card, identify_filled,
-                                  identify_outlines)
+                                  identify_outlines, slide_search)
 from mtgscanner.sort_run import add_sort_run_routes
 from mtgscanner.passes import add_passes_routes
 from mtgscanner.sorting import card_price, choose_bin
@@ -309,8 +309,12 @@ class Scanner:
         # the looks at the pictures (pause_looks) whenever it isn't reading a card.
         self.sorting = False
         self.look_paused = False
+        self.confirming = False     # a sort run checks a read with a few more looks: locked cards get looked at too
         self.two_light = False        # a sort run's look at a glaring card: see _two_light_picture
         self._bare_refused = 0      # bare-bed pictures refused in a row (note_bare_bed)
+        self._bare_candidate = None     # the last of those, and how many in a row looked alike
+        self._bare_alike = 0
+        self.bare_pin_stale = False     # the pressed bare bed no longer looks like the module
         # The bare bed as it was when Bed is empty was pressed (pin_bare_bed): kept on disk, so
         # it outlasts a restart and every run, and a run's own "bare" picture is only taken
         # when it looks like this one (Nic, 2026-12-16: "when I check the box that says the
@@ -913,6 +917,69 @@ class Scanner:
             track.checked_at, track.checked_time, track.missing = track.center, now, 0
         return track
 
+    def read_by_slide(self, since: float = 0.0):
+        """A sort run's card that wasn't read while it lies where cards lie: slide a
+        card-sized outline over that place until it reads (recognize.slide_search), then
+        read it there as any card is (its printing too). The track of it, or None. Takes a
+        second or two on the server, a few on the Pi: not to be called with the lock held.
+
+        Seen on Nic's run of 2026-12-20: 8 of 79 cards, lying flat and clear, went unread.
+        Each black-bordered card on the black module was outlined as its art box or text
+        box, or as a skewed box reaching off the module, never as the card; read with its
+        real outline, each read sure. Without card_spot (no card read on the bed yet) there
+        is no card size to slide."""
+        if self.card_spot is None:
+            return None
+        frame = self._fresh_seen()
+        if frame is None:
+            return None
+        matcher = Scanner.reading(self)
+        spot = self._spot_rect(frame)
+        deadline = time.monotonic() + float(getattr(config, "SLIDE_SECONDS", 12.0))
+        found = slide_search(matcher, frame, spot, deadline=deadline)
+        if found is None:
+            merged = None
+            try:
+                merged = self._two_light_picture()
+            finally:
+                only = getattr(self.lights, "only", None)
+                if callable(only):
+                    only(None)
+            if merged is not None and merged.shape == frame.shape:
+                frame = merged
+                found = slide_search(matcher, frame, spot, deadline=time.monotonic() + float(getattr(config, "SLIDE_SECONDS", 12.0)))
+        if found is None:
+            return None
+        corners, hit = found
+        match = identify_outlines(matcher, frame, [np.asarray(corners, np.float32)], refine=False,
+                                  wait=float(getattr(config, "SORT_PRINTING_WAIT", 1.5)) + 1.0)
+        if match.card is None or match.confidence != "sure" or match.corners is None:
+            return None
+        now = time.monotonic()
+        with self.lock:
+            # The card's own track (seen since the feed, outlined wrong) becomes the read
+            # one: a second track beside it would look like two cards on the module.
+            seen = [t for t in self.tracks if not t.missing and t.checked_time >= since]
+            track = seen[0] if seen else None
+            for other in seen[1:]:
+                if other.status != "locked":
+                    self.tracks.remove(other)
+            if track is None:
+                track = Track(next(self._ids), free_number(self.tracks), np.asarray(match.corners, np.float32))
+                self.tracks.append(track)
+            track.corners = np.asarray(match.corners, np.float32)
+            track.card, track.status, track.saved = match.card, "locked", False
+            track.distance, track.margin, track.confidence = match.distance, match.margin, "sure"
+            track.candidates = match.candidates
+            track.lookalikes = tuple(getattr(match, "lookalikes", ()) or ())
+            track.printing_lead = getattr(match, "printing_lead", 0)
+            track.printing_pending = False
+            track.streak_key, track.streak, track.streak_conf = match.card.id, 1, "sure"
+            track.checked_at, track.checked_time, track.missing = track.center, now, 0
+            track.seen = np.asarray(match.corners, np.float32)
+            self._learn_spot(match.corners)
+        return track
+
     def name_card(self, text: str, since: float = 0.0):
         """A sort run's card nobody could read, named by hand: make it a read card of that
         name (the printing the picture is closest to), for the run to save and bin. The
@@ -980,6 +1047,7 @@ class Scanner:
         # (a run under way starts again from it at its next card; outside a run nothing is
         # looked for by what changed, as before)
         self.bare_bed, self._bare_refused = None, 0
+        self.bare_pin_stale, self._bare_candidate, self._bare_alike = False, None, 0
         if save:
             try:
                 config.DATA_DIR.mkdir(exist_ok=True)
@@ -1022,8 +1090,30 @@ class Scanner:
                          else cv2.countNonZero(mask) / float(mask.size))
             if share < config.BARE_NOT_BARE:
                 self.bare_bed, self._bare_refused = bare_look(frame), 0
-            else:
-                self.bare_bed, self._bare_refused = pinned, self._bare_refused + 1
+                self.bare_pin_stale, self._bare_candidate = False, None
+                return True
+            # Not like the pressed one: the pressed one is still the bed (a card lying there
+            # is never taken for it, Nic 2026-12-16). But several such pictures in a row
+            # that look like each other say the module itself looks different now (the
+            # light, the camera, a part changed): the page then asks for a new press. Seen
+            # 2026-12-20: the pressed picture no longer matched the module at all, so the
+            # whole module counted as "changed" for every card.
+            like_last = False
+            if self._bare_candidate is not None:
+                try:
+                    again = changed_mask(frame, self._bare_candidate)
+                except cv2.error:
+                    again = None
+                if again is not None:
+                    m2 = again[0]
+                    near = (changed_share(m2, self._spot_rect(frame), frame.shape) if self.card_spot is not None
+                            else cv2.countNonZero(m2) / float(m2.size))
+                    like_last = near < config.BARE_NOT_BARE
+            self._bare_candidate = bare_look(frame)
+            self._bare_alike = self._bare_alike + 1 if like_last else 1
+            if self._bare_alike >= config.BARE_KEEP_MAX:
+                self.bare_pin_stale = True
+            self.bare_bed, self._bare_refused = pinned, self._bare_refused + 1
             return True
         old = self.bare_bed
         if old is not None and self._bare_refused < config.BARE_KEEP_MAX:
@@ -1385,7 +1475,8 @@ class Scanner:
         card left waiting for a person is looked at as often as any other."""
         if t.needs_check(now):
             return True
-        return (self.sorting and not self.look_paused and (t.status != "locked" or t.printing_pending)
+        return (self.sorting and not self.look_paused
+                and (t.status != "locked" or t.printing_pending or getattr(self, "confirming", False))
                 and now - self._table_at <= config.SORT_EAGER_SECONDS)
 
     def _publish(self, frame, arrivals=-1):
@@ -1664,6 +1755,10 @@ class Scanner:
             time.monotonic(),
         )
         key = card.id if card else "unknown"
+        # Every look's answer (by name: printings of one card are one answer), for a sort
+        # run that checks a read with a few more looks (SortRun._confirmed)
+        t.looks.append((time.monotonic(), name_key(card.name) if card else None))
+        del t.looks[:-12]
         if card and self.live:
             self.live.prefetch(card.id)  # today's price, usually ready by the time it's saved
         settled = t.note_check(key, result.confidence or "unknown")
@@ -1907,6 +2002,7 @@ class Scanner:
                          "min_card": self.min_card, "bed_box": self.bed_box,
                          "empty_bed": self.empty_bed is not None,
                          "bare_pinned": self.pinned() is not None,
+                         "bare_pin_stale": bool(self.bare_pin_stale),
                          "straight_samples": len(self._auto_straight.samples),
                          "straight_refused": self._auto_straight.last_refused},
                 "camera": camera_info(self._next_source or self.source),

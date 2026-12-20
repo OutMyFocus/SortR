@@ -935,7 +935,8 @@
     $("wholeCardsBtn").setAttribute("aria-pressed", v.min_card != null);
     $("wholeCardsBtn").textContent = v.min_card != null ? "Whole cards only: on" : "Whole cards only: off";
     $("emptyBedBtn").hidden = !machineCam || cropping;
-    $("emptyBedBtn").textContent = (v.bare_pinned || v.empty_bed) ? "Bed is empty ✓" : "Bed is empty";
+    $("emptyBedBtn").textContent = v.bare_pin_stale ? "Bed is empty (out of date: press with the bed bare)"
+      : (v.bare_pinned || v.empty_bed) ? "Bed is empty ✓" : "Bed is empty";
   }
   $("wholeCardsBtn").onclick = async () => {
     const on = state?.view?.min_card == null;

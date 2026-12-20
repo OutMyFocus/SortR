@@ -171,3 +171,45 @@ def read(frame, corners, flip: bool | None = None, seconds: float = 1.5) -> Line
             if best is None or (set_code and not best.set_code):
                 best = line
     return best if best is not None and (best.number or best.set_code) else None
+
+
+# Cards from before 2014 have no set code in their small print, only "85/249" at the
+# bottom, often in the middle or on the right after the copyright: the whole width is read.
+WIDE_BANDS = ((0.03, 0.905, 0.97, 0.975), (0.03, 0.875, 0.97, 0.945), (0.03, 0.935, 0.97, 1.0))
+_SLASHED = re.compile(r"(?<![0-9])([0-9]{1,4})\s*/\s*([0-9]{2,4})(?![0-9])")
+_RUN = re.compile(r"(?<![0-9])([0-9]{3,8})(?![0-9])")
+
+
+def numbers(text: str) -> set[str]:
+    """Collector numbers the small print may show, from what was read: "85/249" gives 85,
+    and so does "85249" (the slash is often lost), which also gives 852 and 8524: the
+    caller only takes a number that exactly one printing of the card has."""
+    found = {m.group(1).lstrip("0") or "0" for m in _SLASHED.finditer(text)}
+    for m in _RUN.finditer(text):
+        run = m.group(1)
+        if len(run) < 4 or (len(run) == 4 and 1990 <= int(run) <= 2039):
+            continue        # too short to hold a number and a total, or the copyright's year
+        for cut in range(1, len(run) - 1):
+            if 2 <= len(run) - cut <= 4:
+                found.add(run[:cut].lstrip("0") or "0")
+    return found
+
+
+def read_numbers(frame, corners, flip: bool | None = None, seconds: float = 2.0) -> tuple[set[str], str]:
+    """(numbers that may be the collector number, what was read) across the whole bottom
+    of the card. Empty without Tesseract."""
+    if not available():
+        return set(), ""
+    until = time.monotonic() + seconds
+    try:
+        flats = [flatten(frame, corners, way) for way in ((False, True) if flip is None else (flip,))]
+    except cv2.error:
+        return set(), ""
+    texts = []
+    for band in WIDE_BANDS:
+        for flat in flats:
+            if texts and time.monotonic() > until:
+                break
+            texts.append(_ocr(ink(flat, band)))
+    text = "\n".join(texts)
+    return numbers(text.upper()), text.strip()
