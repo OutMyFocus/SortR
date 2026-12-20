@@ -22,3 +22,11 @@ def pusher_ejector_by_default(monkeypatch):
     from before the flaps were written for the pusher and side paddles, whose code is still
     there, so they start on it; flap tests switch with {"mault_eject": "flaps"}."""
     monkeypatch.setattr(config, "MAULT_EJECT", "pusher")
+
+
+@pytest.fixture(autouse=True)
+def no_confirm_looks_by_default(monkeypatch):
+    """A run's read now waits for a couple more looks that agree (config.SORT_CONFIRM_LOOKS).
+    The run tests from before that have fake cameras that look once: they start without it;
+    the confirm tests (test_read_checks.py) switch it on."""
+    monkeypatch.setattr(config, "SORT_CONFIRM_LOOKS", 0)

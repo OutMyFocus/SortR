@@ -391,6 +391,19 @@ CARD_GONE_SHARE = 0.2      # ...this much of where cards lie still looking diffe
 CARD_GONE_SETTLE = 0.6     # ...seconds before that look, for the flaps and doors to be back
 GATE_OVERRULE_SHARE = 0.08  # gate 1 reads a card after a drop, but less than this of where cards lie differs from the bed shown bare (Bed is empty): the card has gone
 SORT_RUNS_KEPT = 40        # a record of this many sort runs is kept on the sorter (run_log.py); 0: none
+# A card not read SORT_SLIDE_AFTER seconds after it landed has a card-sized outline slid
+# over where cards lie until it reads (recognize.slide_search, Scanner.read_by_slide): on
+# the black module a black-bordered card's own edge is often never found (2026-12-20: 8 of
+# 79 clear cards unread, all read this way). At most SLIDE_SECONDS for each slide (about
+# 4 s on the server, 2-3 times that on the Pi: only cards not read the usual way pay it).
+SORT_SLIDE = True
+# A card read in a run gets SORT_CONFIRM_LOOKS more looks (within SORT_CONFIRM_SECONDS)
+# that must say the same before it is saved and binned; if as many say something else, it
+# isn't read yet and the run keeps looking. Nic, 2026-12-20: look again a couple of times.
+SORT_CONFIRM_LOOKS = 2
+SORT_CONFIRM_SECONDS = 4.0
+SORT_SLIDE_AFTER = 1.5
+SLIDE_SECONDS = 20.0
 SORT_READ_NAMES = True     # a card its art didn't read is read by its name before it counts as unread (card_name.py)
 NAME_READ_SECONDS = 6.0    # ...for at most this long
 NAME_MAX_DISTANCE = 125    # ...and only when the picture isn't further than this from a printing of that name
