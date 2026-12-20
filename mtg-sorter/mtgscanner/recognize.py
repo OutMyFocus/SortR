@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from . import applog, config, printings
+from . import applog, config, embedder, printings
 from .database import Card, Hit, Matcher, _name_key
 from .vision import (ART_BOX, SIDES_GOOD_FIT, boost_contrast, fill_outlines, find_scored_candidates, fingerprint, grow,
                      tame_glare, warp_card)
@@ -34,6 +34,7 @@ class Match:
     verified: float = 0.0               # how alike its art is to the stock picture's, when that made it sure (verify)
     printing_pending: bool = False      # look-alikes not told apart yet: their stock pictures are still on their way
     other_set: bool = False             # read for sure as a card of a set the pile isn't said to hold (identify_outlines' pile)
+    likeness: float | None = None       # read by the recognizer network (embedder.py): how alike, -1 to 1
 
 
 def confidence_of(distance: int, margin: int) -> str | None:
@@ -448,6 +449,10 @@ def _read_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refine: 
     """identify_outlines among the cards one matcher knows."""
     if printing is None:
         printing = refine
+    # The recognizer network first: it reads most cards the fingerprint can't (embedder.py).
+    seen = _embedded(matcher, frame, outlines)
+    if seen is not None and seen[1].sure:
+        return _embedded_match(matcher, frame, *seen, printing, wait)
     best: tuple[np.ndarray, Hit | None] = (outlines[0], None)
     # The outlines are compared plainly first; the slower second looks (more contrast,
     # glare painted over) are only for the one that came closest. Running them on every
@@ -504,6 +509,107 @@ def _read_outlines(matcher: Matcher, frame, outlines: list[np.ndarray], refine: 
         return Match(corners, None, hit.distance, hit.margin, None, [(match.card, hit.distance), *match.candidates])
     if printing and match.card is not None:
         _choose_printing(matcher, frame, match, wait)
+    if (match.confidence in (None, "unsure") and seen is not None
+            and seen[1].margin >= config.EMBED_UNSURE_MARGIN and seen[1].likeness >= config.EMBED_CHECK_LEAST):
+        # Neither is sure: the network's guess goes first (it is right far more often), and
+        # stays a guess: never saved without a second opinion (the card's name, by hand).
+        guess = _embedded_match(matcher, frame, *seen, False, wait)
+        if guess.card is None:
+            return match
+        guess.confidence = "unsure"
+        guess.distance, guess.margin = config.LIKELY_DISTANCE, 0
+        if match.card is not None and match.card.id != guess.card.id:
+            guess.candidates = [(match.card, match.distance), *guess.candidates]
+        return guess
+    return match
+
+
+EMBED_SURE_DISTANCE = 30   # what a sure read by the network counts as on the fingerprint's scale (sure, GOOD_ENOUGH)
+
+
+def _embedded(matcher: Matcher, frame, outlines: list[np.ndarray]):
+    """(outline, embedder.Look) of the outline the network reads most clearly, or None (no
+    network yet, nothing it knows). Stops at the first sure read."""
+    net = embedder.get()
+    if net is None:
+        return None
+    best = None
+    try:
+        for corners in _card_shaped(outlines, config.EMBED_OUTLINES):
+            look = net.look(matcher, warp_card(frame, corners))
+            if look is not None and (best is None or look.margin > best[1].margin):
+                best = (corners, look)
+            if best is not None and best[1].sure:
+                break
+        if best is not None and best[1].leads and not best[1].sure:
+            # Ahead, but not so alike that it can be taken on its own (the outline a little
+            # off the card): its name, read off the picture, has to agree.
+            from . import card_name
+            card = matcher.get_card(best[1].id)
+            best[1].named = card is not None and card_name.agrees(
+                matcher, frame, best[0], card.name, config.EMBED_NAME_SECONDS)
+    except Exception:      # never let this stop a card being read: the fingerprint reads alone
+        applog.problem(log, "Recognizer network skipped")
+        return None
+    return best
+
+
+CARD_SHAPE = 63 / 88
+
+
+def _card_shaped(outlines: list[np.ndarray], limit: int) -> list[np.ndarray]:
+    """Up to `limit` different outlines, the most card-shaped first. On the sorter's bed
+    the detector's own outline is often a skewed shape inside the art (2026-12-20), while
+    card_spot and the bed box are the card's own shape."""
+    def off(o: np.ndarray) -> float:
+        o = np.asarray(o, np.float32)
+        w = (np.linalg.norm(o[1] - o[0]) + np.linalg.norm(o[2] - o[3])) / 2
+        h = (np.linalg.norm(o[3] - o[0]) + np.linalg.norm(o[2] - o[1])) / 2
+        if min(w, h) < 1:
+            return 9.0
+        return abs(min(w, h) / max(w, h) - CARD_SHAPE)
+    kept: list[np.ndarray] = []
+    for o in sorted(outlines, key=off):
+        if off(o) > config.EMBED_SHAPE_OFF:
+            break
+        size = _size(o) or 1.0
+        if all(np.abs(o - k).max() > 0.015 * size for k in kept):
+            kept.append(o)
+        if len(kept) >= limit:
+            break
+    return kept
+
+
+def _embedded_match(matcher: Matcher, frame, corners, look, printing: bool, wait: float) -> Match:
+    """A Match for the network's read, on the fingerprint's scale (EMBED_SURE_DISTANCE), its
+    printing chosen among the look-alikes by their details when `printing`."""
+    def distance(likeness: float) -> int:
+        return min(config.CANDIDATE_DISTANCE, EMBED_SURE_DISTANCE + round(max(0.0, look.likeness - likeness) * 200))
+    candidates = [(matcher.get_card(i), distance(s)) for i, s in look.candidates]
+    match = Match(corners, matcher.get_card(look.id), EMBED_SURE_DISTANCE, max(config.SURE_MARGIN, round(look.margin * 200)),
+                  "sure", [(c, d) for c, d in candidates if c is not None], likeness=round(look.likeness, 3))
+    if match.card is None:
+        match.confidence = None
+        return match
+    if len(look.printings) > 1:
+        match.lookalikes = tuple(i for i, _ in look.printings[:printings.MOST])
+        if printing and matcher.pictures is not None:
+            card_img = warp_card(frame, corners)
+            if look.upside_down:
+                card_img = cv2.rotate(card_img, cv2.ROTATE_180)
+            try:
+                chosen = printings.pick_printing(card_img, [(i, distance(s)) for i, s in look.printings[:printings.MOST]],
+                                                 matcher.pictures, wait, _taught(matcher, match.lookalikes))
+            except Exception:      # never let this stop a card being read
+                applog.problem(log, "Printing check skipped")
+                chosen = None
+            if chosen is None:
+                coming = getattr(matcher.pictures, "coming", None)
+                match.printing_pending = bool(coming and coming(match.lookalikes))
+            else:
+                card_id, match.printing_lead = chosen
+                if card_id != match.card.id:
+                    match.card = matcher.get_card(card_id) or match.card
     return match
 
 

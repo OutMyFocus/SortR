@@ -62,6 +62,47 @@ CANDIDATE_DISTANCE = 90    # other cards no further than this are offered as alt
 # alike. A match to a learned scan therefore has to be closer than this.
 MAX_LEARNED_DISTANCE = 60
 
+# The card recognizer network (embedder.py) reads each card before the fingerprint does.
+# Measured on 55 real cards the sorter had left unread (2026-12-20): with a lead of 0.07
+# over the closest different card it read 42, none wrong; the closest other card often
+# trails the right one by only 0.00-0.04, so a smaller lead is only "unsure".
+EMBEDDER = True
+EMBED_MODEL_URL = "https://huggingface.co/HanClinto/milo/resolve/main/model.onnx"
+EMBED_CATALOG_URL = "https://huggingface.co/HanClinto/milo/resolve/main/catalogs/milo1-scryfall-mtg-2026-07-09.npz"
+EMBED_THREADS = 2              # 2 was faster than 4 on the Pi 5 with the app running beside it
+EMBED_SURE_MARGIN = 0.07       # lead over the closest other card that makes a read sure (a bare bed reached 0.059)
+EMBED_UNSURE_MARGIN = 0.02     # below this the read isn't even offered as a guess
+EMBED_LEAST = 0.54             # likeness (cosine) a sure read needs on its own...
+EMBED_CHECK_LEAST = 0.40       # ...from this up it is sure too when the card's name, read off it, agrees
+# (a card-spot crop a few mm off the card read wrong cards "sure" at 0.45-0.52, 2026-12-20:
+# every right read but one proxy was 0.54 or more)
+EMBED_SHAPE_OFF = 0.06         # outlines further than this from a card's shape (63:88) aren't looked at
+EMBED_NAME_SECONDS = 1.5       # time for that name check
+# With the network reading, a card it can't read in a few seconds isn't read by waiting
+# longer: an unread card used to hold the machine 18-70 s (2026-12-20). These replace the
+# sort run's longer waits below while the network is in use (embedder.timing).
+# A sort run holds the camera's exposure, gain, white balance and focus where they settled
+# when it started (Pi camera only): the lights and bed don't change during a run, and a
+# picture that drifts from card to card makes the reads less steady.
+CAMERA_LOCK_IN_RUNS = True
+# A card named by hand in a sort run, or taught on the Train tab, is kept as one more row of
+# the network's catalog (data/embedder/learned.npz): your own light and camera, learned.
+EMBED_LEARN = True
+EMBED_TIMINGS = {
+    "MAULT_READ_SECONDS": 5.0,
+    "SORT_RECOGNIZE_SECONDS": 5.0,
+    "SORT_TWO_LIGHT_AFTER": 1.0,
+    "SORT_TWO_LIGHT_DIM_AFTER": 3.0,
+    "SORT_FOIL_AFTER": 3.0,
+    "SLIDE_SECONDS": 4.0,
+    "NAME_READ_SECONDS": 3.0,
+}
+EMBED_PRINTING_WINDOW = 0.03   # printings of the card this close to the closest are its look-alikes
+EMBED_OUTLINES = 3             # outlines of one card looked at (card_spot and the bed box among them)
+# A card it isn't sure of is read by its name (card_name.py): the name is taken when the
+# picture is at least this alike (cosine) to one of that name's printings.
+EMBED_NAME_LEAST = 0.3
+
 # The detector's outline often lands a little inside or outside the card's real edge
 # (a sleeve adds a margin), and fingerprints are sensitive to that. Each outline is
 # tried scaled by these factors; the closest match wins.
