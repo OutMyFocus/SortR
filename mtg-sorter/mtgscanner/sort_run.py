@@ -898,6 +898,11 @@ class SortRun:
             track = self._look(card)
             if track is not None and track.status == "locked":
                 break
+            # (once more after the whole look: the first slide may have met a card still settling)
+            slid = None if card.get("slide_tries", 0) >= 2 else self._by_slide(card)
+            if slid is not None:
+                track = slid
+                break
             named = self._by_name(card)
             if named is not None:
                 track = named
@@ -957,6 +962,7 @@ class SortRun:
         fed_at = card.get("fed_at", 0.0)
         printing_wait = float(getattr(config, "SORT_PRINTING_WAIT", 1.5))
         held, locked_at = None, None     # the track once it was read, and when
+        confirm_from, confirm_track = None, None    # since when its read is being checked
         try:
             while time.monotonic() < deadline and not self.stop_asked:
                 waited = time.monotonic() - started
@@ -972,6 +978,13 @@ class SortRun:
                 if dimmed is None and waited >= foil_after:
                     dimmed = self._dim_lights()     # a second look with less glare (foils)
                     card["dimmed"] = dimmed is not None
+                if (held is None and card.get("slid") is None
+                        and waited >= float(getattr(config, "SORT_SLIDE_AFTER", 1.5))):
+                    # Not read yet: the card's edge is likely lost on the module (slide_search)
+                    slid = self._by_slide(card, count=False)
+                    if slid is not None:
+                        track = slid
+                        break
                 with self.scanner.lock:
                     seen = self._read(card, fed_at)
                     if ((seen is None or seen.status != "locked") and held is not None
@@ -989,7 +1002,26 @@ class SortRun:
                         # of its look-alikes: a moment more for those, they set the price.
                         if (not getattr(seen, "printing_pending", False)
                                 or time.monotonic() - locked_at >= printing_wait):
-                            break
+                            # Read. A few more looks at it first: they must say the same.
+                            need = int(getattr(config, "SORT_CONFIRM_LOOKS", 2))
+                            if need <= 0 or not hasattr(seen, "looks"):
+                                break
+                            if confirm_from is None or confirm_track is not seen:
+                                confirm_from, confirm_track = time.monotonic(), seen
+                                self.scanner.confirming = True
+                                deadline = max(deadline, confirm_from + float(getattr(config, "SORT_CONFIRM_SECONDS", 4.0)))
+                            verdict = self._confirmed(seen, confirm_from, need)
+                            if verdict is not None:
+                                agree, total = verdict
+                                card["confirm"] = f"{agree}/{total}"
+                                if agree >= need:
+                                    break
+                                # The looks since say something else: not read after all. The
+                                # scanner settles on what it is; this keeps looking meanwhile.
+                                card["doubted"] = card.get("doubted", 0) + 1
+                                held, locked_at, track = None, None, None
+                                confirm_from, confirm_track = None, None
+                                deadline = max(deadline, time.monotonic() + float(getattr(config, "SORT_CONFIRM_SECONDS", 4.0)))
                     elif seen is not None and seen.status == "unsure":
                         # A guess so far. The time isn't up: a later picture (sharper, or with
                         # the bars dimmed) often reads for sure, and a card left as a guess
@@ -1001,6 +1033,12 @@ class SortRun:
                         track, held, locked_at = None, None, None
                 time.sleep(0.05)
         finally:
+            self.scanner.confirming = False
+            if (track is not None and confirm_from is not None and "confirm" not in card
+                    and hasattr(track, "looks")):
+                # Time ran out before the extra looks came: say how many there were
+                agree, total = self._confirmed(track, confirm_from, 0) or (0, 0)
+                card["confirm"] = f"{agree}/{total}"
             if two_light:
                 try:
                     self.scanner.set_two_light(False)
@@ -1018,6 +1056,25 @@ class SortRun:
                 time.sleep(float(getattr(config, "SORT_LIGHTS_SETTLE", 1.0)))
         card["seconds_reading"] = round(card.get("seconds_reading", 0) + time.monotonic() - started, 1)
         return track
+
+    @staticmethod
+    def _confirmed(track, since: float, need: int):
+        """(agreeing, all) looks at a read card since `since` once `need` of them agree with
+        its read or `need` say something else (another card, or nothing), else None. With
+        `need` 0: the count so far. Nic, 2026-12-20: "when it does recognize a card i want
+        to try and look again a couple of times as well". A read one look made and the
+        next looks don't repeat (a glint, the card still settling) is no read."""
+        name = getattr(track.card, "name", None)
+        if name is None:
+            return None
+        from .decks import name_key
+        mine = name_key(name)
+        after = [n for t, n in list(track.looks) if t > since]
+        agree = sum(1 for n in after if n == mine)
+        other = len(after) - agree
+        if need <= 0 or agree >= need or other >= need:
+            return agree, len(after)
+        return None
 
     def _tilt(self, track) -> float | None:
         """How crooked the card lies in the module, in degrees off straight (0: square with
@@ -1060,6 +1117,30 @@ class SortRun:
         if width <= 0:
             return None
         return round((float(quad[:, axis].mean()) - float(spot[:, axis].mean())) / width, 2)
+
+    def _by_slide(self, card: dict, count: bool = True):
+        """The card isn't read yet: slide a card-sized outline over where cards lie until
+        it reads (Scanner.read_by_slide). At most twice a card; card["slid"] says whether it read.
+        The scanner takes no looks meanwhile, and none after a read, so nothing un-reads it
+        before it is saved (as with _by_name)."""
+        ask = getattr(self.scanner, "read_by_slide", None)
+        if (ask is None or self.stop_asked or not getattr(config, "SORT_SLIDE", True)
+                or getattr(self.scanner, "card_spot", None) is None):
+            return None     # (without card_spot no card has been read on the module yet: no size to slide)
+        started = time.monotonic()
+        self._pause_looks(True)
+        track = None
+        try:
+            track = ask(card.get("fed_at", 0.0))
+        except Exception:
+            log.exception("Sliding the outline over the card failed")
+        card["slid"] = track is not None
+        card["slide_tries"] = card.get("slide_tries", 0) + 1
+        if track is None:
+            self._pause_looks(False)
+        if count:       # (inside _look its time counts with the look's)
+            card["seconds_reading"] = round(card.get("seconds_reading", 0) + time.monotonic() - started, 1)
+        return track
 
     def _by_name(self, card: dict):
         """The card wasn't read by its art in time: read its name (Scanner.read_by_name).
