@@ -162,8 +162,10 @@ label.inline { display: inline-flex; align-items: center; }
 .export-acts .btn.primary { padding: 10px 18px; }
 
 /* filters: inline on a computer, behind the Filters button on a phone */
-.filter-set { display: contents; }
-.filter-btn { display: none; }
+/* the filters fold away behind one button, so the cards come up first */
+.filter-btn { display: inline-flex; padding: 9px 13px; }
+.filter-set { display: none; }
+.find-bar.open .filter-set { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; order: 3; }
 .filter-btn .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff);
   font-size: .72rem; font-weight: 700; display: inline-grid; place-items: center; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
@@ -309,10 +311,6 @@ label.paid input { width: 6.5em; border: 1px solid var(--line); background: var(
   .bar-row { grid-template-columns: minmax(0, 46%) minmax(40px, 1fr) 64px; }
   .search { flex: 1 1 0; }
   .toolbar select { flex: 1 1 40%; }
-  /* the filters fold away behind one button, so the cards come up first */
-  .filter-btn { display: inline-flex; padding: 9px 12px; }
-  .filter-set { display: none; }
-  .find-bar.open .filter-set { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; order: 3; }
   .find-bar #sort { display: none; flex: 1 1 100%; order: 2; }
   .find-bar.open #sort { display: block; }
   .find-bar { position: sticky; top: 58px; z-index: 5; margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0; padding: var(--pad) var(--pad) 10px;
@@ -320,9 +318,14 @@ label.paid input { width: 6.5em; border: 1px solid var(--line); background: var(
   .toolbar.second { margin: 10px 0 12px; }
   .toolbar.second .actions { width: 100%; }
   .toolbar.second .actions .btn { flex: 1 1 auto; }
-  /* Add, Refresh prices and Export share one row (words only), so the cards start a row higher */
-  .toolbar.second #addBtn, .toolbar.second #refreshBtn, .toolbar.second #exportBtn { padding: 8px 10px; }
-  .toolbar.second #addBtn svg, .toolbar.second #refreshBtn svg, .toolbar.second #exportBtn svg { display: none; }
+  /* the view, Select, Add and More share one row (words only), so the cards start higher */
+  .toolbar.second .actions { flex-wrap: nowrap; justify-content: space-between; }
+  .toolbar.second .actions .view-seg { flex: none; }
+  html .toolbar.second .actions .view-seg button { padding: 7px 6px; }
+  .toolbar.second #addBtn, .toolbar.second #selectBtn, .more-acts > summary { padding: 8px 9px; white-space: nowrap; }
+  .toolbar.second #addBtn svg, .toolbar.second #selectBtn svg { display: none; }
+  .coll:not(.charts-open) > .tiles .more-stat { display: none; }
+  .wide-word { display: none; }
   .binder { padding: 10px; }
   .binder-page { gap: 7px; padding: 10px 10px 22px; }
   .binder-wrap { gap: 0; }
@@ -340,7 +343,7 @@ label.paid input { width: 6.5em; border: 1px solid var(--line); background: var(
 }
 
 /* "Whose cards": an admin looking at another member's collection, read-only (members.js) */
-.member-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px var(--pad); margin-bottom: 14px; }
+.member-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .member-bar[hidden] { display: none; }
 .member-pick { display: flex; align-items: center; gap: 10px; }
 .member-pick select { min-width: 200px; border: 1px solid var(--line); background: var(--raised); color: var(--text); border-radius: calc(var(--radius) * .6); font: inherit; padding: 8px 10px; }
@@ -349,7 +352,6 @@ html.viewing #selEdit, html.viewing #selTrade, html.viewing #selDelete, html.vie
 html.viewing .stepper .icon-btn, html.viewing #dFoil, html.viewing #dProxy, html.viewing #dPrintings,
 html.viewing #dTrade, html.viewing #dDelete, html.viewing #dTagInput, html.viewing .hint.center { display: none; }
 html.viewing .copy-details { pointer-events: none; }
-html.viewing .member-bar { border-color: var(--accent, currentColor); }
 @media (max-width: 720px) {
   .member-pick { flex: 1 1 100%; }
   .member-pick select { flex: 1 1 auto; min-width: 0; }
@@ -394,13 +396,12 @@ html.viewing .member-bar { border-color: var(--accent, currentColor); }
 .coll-empty .theirs, :root.viewing .coll-empty .mine { display: none; }
 :root.viewing .coll-empty .theirs { display: block; }
 .coll.no-cards > .tiles, .coll.no-cards > .charts, .coll.no-cards > .charts-fold, .coll.no-cards > .top-cards, .coll.no-cards > .browse, .coll.no-cards > .hint { display: none; }
-/* The charts fold away on a phone, so the cards come first. */
-.charts-fold { display: none; }
+/* The charts fold away, so the cards come first. */
+.charts-fold { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 12px var(--pad); }
+.charts-fold .chev { transition: transform var(--speed) var(--ease); }
+.charts-fold[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.coll:not(.charts-open) > .charts, .coll:not(.charts-open) > .top-cards { display: none; }
 @media (max-width: 700px) {
-  .charts-fold { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 12px var(--pad); }
-  .charts-fold .chev { transition: transform var(--speed) var(--ease); }
-  .charts-fold[aria-expanded="true"] .chev { transform: rotate(180deg); }
-  .coll:not(.charts-open) > .charts, .coll:not(.charts-open) > .top-cards { display: none; }
   .coll-empty .acts .btn { flex: 1 1 100%; }
 }
 
@@ -411,3 +412,13 @@ html.viewing .member-bar { border-color: var(--accent, currentColor); }
 .trash-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .trash-text small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .trash-list .btn { flex: none; }
+
+/* The Collection's More menu: what's used now and then. */
+.more-acts { position: relative; }
+.more-acts > summary { list-style: none; cursor: pointer; user-select: none; }
+.more-acts > summary::-webkit-details-marker { display: none; }
+.more-pop { position: absolute; z-index: 12; right: 0; top: calc(100% + 6px); min-width: 220px; display: grid; gap: 2px; padding: 6px;
+  background: var(--panel-solid); border: 1px solid var(--line); border-radius: calc(var(--radius) * .8); box-shadow: var(--shadow-pop); }
+.more-pop .btn[hidden] { display: none; }
+.toolbar .actions .more-pop .btn { justify-content: flex-start; width: 100%; border-color: transparent; background: none; padding: 10px 12px; }
+.toolbar .actions .more-pop .btn:hover { background: var(--hover); }
