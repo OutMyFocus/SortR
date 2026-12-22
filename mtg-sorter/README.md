@@ -429,6 +429,15 @@ and scans from their phone land in their own collection. Pick a role or tick per
 
 Member = Scan + Edit, Viewer = look only. Each account sees only what it can use: a member
 gets no sorter status, training tab or machine buttons, and a viewer gets no scanning pages.
+
+The owner can also **open anyone's account** (Settings, People and permissions, **Open account**)
+and use SortR as them: their cards, decks, wishlist, trades, games, places, scan piles and country.
+A yellow bar says whose account it is, with **Back to mine**. It lasts for that browser tab. The
+scanner, the machine and the server aren't part of a member's account and stay out of the way
+until you go back, and each change is noted in the App log on the Maintenance page. Other admins
+can't open accounts, and members are told in Settings that the owner can. From the same list
+an admin can rename people, log them out everywhere, or give them a new password.
+
 The card database, prices, bins and the machine
 are shared. Requests from the Pi or server itself always count as the owner. Locked out?
 Delete `data/users.json` and the login is gone (everyone's cards stay; turn accounts on

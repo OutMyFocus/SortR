@@ -44,7 +44,7 @@
     $("bMoney").innerHTML = `<span>Deck value <b>${cad(st.value)}</b></span>${deck.proxied ? "<span>Complete with proxies</span>" : `<span>To finish <b>${cad(st.cost)}</b> for ${st.need.length} cards</span>`}${unpriced ? `<span>${unpriced} not priced in Canada yet</span>` : ""}`;
     $("bProxy").checked = deck.proxied; $("bProxy").disabled = !window.DECKS?.current();
     $("bProxy").parentElement.title = window.DECKS?.current() ? "Counts every card as owned, so nothing shows as missing or to buy" : "Save the deck first";
-    $("bGuide").hidden = !deck.guide; if (deck.guide) $("bGuide").href = deck.guide;
+    $("bGuide").hidden = !deck.guide; if (deck.guide) { const m = window.SortRManage?.who; $("bGuide").href = deck.guide + (m ? "?account=" + encodeURIComponent(m.username) : ""); }
     $("bNote").textContent = S.cards ? "" : "Checks, the curve and card types need the card database. It downloads once, then stays in this browser.";
     groups(ch.bad); curve(); makeup(); colors(); renderPt();
     window.UPGRADES?.render(deck);

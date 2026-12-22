@@ -5,6 +5,7 @@ the tables below say which. Anything not listed needs nothing for looking (GET) 
 admin for changing (POST), so a new button stays safe until it's listed here.
 """
 
+import logging
 import time
 from urllib.parse import quote
 
@@ -12,6 +13,8 @@ from flask import jsonify, make_response, redirect, request, send_from_directory
 
 from . import accounts, config, decks, demo, prefs, region, security, system
 from .remote_machine import server_allowed
+
+log = logging.getLogger(__name__)
 
 OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
               "/lock", "/api/lock", "/join", "/api/join", "/kindle/login", "/api/place/countries"}
@@ -80,9 +83,49 @@ def view_as(username: str, method: str, path: str):
         return jsonify({"error": "Log in to look at other members' cards", "forbidden": True}), 403
     if username not in accounts.usernames():
         return jsonify({"error": f"There's no account called {username}"}), 404
-    region.look_as(me)        # their cards, but priced in the looker's own money
+    if not accounts.manager():
+        region.look_as(me)    # their cards, but priced in the looker's own money
     accounts.set_current(username)
     return None
+
+
+# The owner can open someone's account (Settings, People and permissions, Open account) and
+# use the site as them. The page then sends this header with every request (webui/manage.js).
+# What belongs to a person follows it. Looking at anything else (prices, the machine) works as
+# always, and changing anything else is refused, so nothing of the owner's own changes by mistake.
+MANAGE_HEADER = "X-Manage-Account"
+MANAGE_GETS = ("/api/home", "/api/collection", "/api/decks", "/api/wishlist", "/api/alerts", "/api/games",
+               "/api/trades", "/api/sources", "/api/offers", "/api/places", "/api/review", "/api/history",
+               "/api/sets", "/api/spares", "/api/bins", "/api/piles", "/api/place")
+MANAGE_POSTS = ("/api/collection", "/api/decks", "/api/wishlist", "/api/alerts", "/api/games", "/api/trades",
+                "/api/sources", "/api/offers", "/api/places", "/api/review", "/api/history", "/api/piles",
+                "/api/place", "/api/bins/preview", "/api/bins/wanted/list", "/api/vault/import")
+# These stay the owner's own: how the site looks, this device's notifications, and the accounts.
+MANAGE_OWN_POSTS = ("/api/prefs", "/api/push", "/api/accounts")
+
+
+def open_account(username: str, method: str, path: str):
+    """Switch this request to the account the owner opened, else an error answer (or None
+    to leave the request as it is)."""
+    me = accounts.current()
+    if username == me:
+        return None
+    if me is None or me != accounts.owner():
+        return jsonify({"error": "Only the owner can open someone else's account", "forbidden": True}), 403
+    account = accounts.get(username)
+    if not account:
+        return jsonify({"error": f"There's no account called {username}"}), 404
+    reading = method in ("GET", "HEAD", "OPTIONS")
+    if any(_matches(path, rule) for rule in (MANAGE_GETS if reading else MANAGE_POSTS)):
+        region.look_as(me)    # their cards, in the owner's own money, as on the rest of the page
+        accounts.manage(username)
+        if not reading:
+            log.info("%s changed %s's account: %s", me, username, path)
+        return None
+    if reading or any(_matches(path, rule) for rule in MANAGE_OWN_POSTS):
+        return None
+    return jsonify({"error": f"That isn't part of {account.get('name') or username}'s account. Go back to yours first",
+                    "forbidden": True}), 403
 
 
 def _matches(path: str, rule: str) -> bool:
@@ -144,6 +187,18 @@ def install(app, web_dir):
             resp = make_response(send_from_directory(web_dir, "login.html"))
             resp.status_code = 403
             return resp
+        # (A deck's guide opens as a page of its own, so its link names the account instead.)
+        opened = request.headers.get(MANAGE_HEADER) if api else None
+        if path.startswith("/guides/") and request.args.get("account"):
+            if username != accounts.owner():
+                return make_response("Only the owner can open someone else's guides", 403)
+            if accounts.get(request.args["account"]):
+                accounts.manage(request.args["account"])
+            return None
+        if opened:
+            refused = open_account(opened.strip().lower(), request.method, path)
+            if refused is not None:
+                return refused
         if api and request.headers.get(VIEW_HEADER):
             return view_as(request.headers[VIEW_HEADER].strip().lower(), request.method, path)
         return None
@@ -179,7 +234,11 @@ def install(app, web_dir):
     @app.get("/api/me")
     def me():
         username = accounts.current()
-        return jsonify({"accounts": accounts.enabled(), "me": me_info(username),
+        opened = (request.headers.get(MANAGE_HEADER) or "").strip().lower()
+        if opened and username and username == accounts.owner() and opened != username and accounts.get(opened):
+            accounts.manage(opened)
+            username = opened
+        return jsonify({"accounts": accounts.enabled(), "me": me_info(username), "managing": bool(accounts.manager()),
                         "perms": {p: accounts.can(p) for p in accounts.PERMS} if (username or not accounts.enabled()) else {},
                         "local": security.is_local(), "demo": demo.ON, "no_machine": prefs.no_machine()})
 
@@ -348,6 +407,19 @@ def install(app, web_dir):
             accounts.update(username, name=js.get("name"), perms=perms, password=js.get("password") or None)
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+        return jsonify({"users": accounts.everyone()})
+
+    @app.post("/api/accounts/logout")
+    def accounts_logout():
+        """Log someone out on every device (a lost phone). Their password stays the same."""
+        username = str(body().get("username") or "")
+        if not accounts.get(username):
+            return jsonify({"error": "There's no account called that"}), 400
+        if username == accounts.owner() and accounts.current() != username:
+            return jsonify({"error": "Only the owner can log the owner out"}), 403
+        accounts.log_out_everywhere(username)
+        if username == accounts.current():
+            return signed_in(username)   # ...but stay logged in here
         return jsonify({"users": accounts.everyone()})
 
     @app.post("/api/accounts/remove")
