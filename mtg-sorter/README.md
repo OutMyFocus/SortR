@@ -19,7 +19,7 @@ It has three parts, built in this order:
 (Safari: the Share button). It gets its own icon and opens full screen like an app, with the
 page menu along the bottom.
 
-**Looking after it:** Maintenance, at the bottom of the sidebar on every page (under
+**Looking after it:** Maintenance, a tab of **Settings** in the page menu (under
 More on a phone), has the health check-up, updates, restart, backups and logs. It gets a yellow or red dot
 when something needs a look. What to do when something goes wrong:
 [MAINTENANCE.md](MAINTENANCE.md).
@@ -138,12 +138,18 @@ Then open **http://localhost:5000** in your browser. You get:
   how much of the value sits in bin 3, cards whose price jumped, wishlist cards you already
   own), the newest cards, the most valuable ones, the biggest price changes and each bin's cards
   and value. The scanner itself is at `/scan`.
-- **Page menu**: on a computer, a sidebar with every page in its group: **Home**, **Scanner**,
-  then **Cards** (Collection, Sets, Wishlist, News, Card lookup, Scan history), **Decks** (Decks,
-  Play), **Machine** (Machine, Bins, Lights) and **Settings** (Settings, Maintenance). Its
-  bottom shows SortR's health (green, or what needs a look) and the light/dark switch; the
-  button next to them shrinks it to icons (it does that by itself on a tablet). On a phone it's a
-  bar along the bottom: Home, Scanner, Cards, Decks and More. The bar at the top names the page.
+- **Page menu**: one link per section, and a section's other pages are tabs at the top of it:
+  **Home**, **Scanner** (Check scans, Scan history), **Collection** (Sets, Places), **Decks**
+  (Play), **Trades** (Wishlist), **Explore** (Card lookup, Boosters, News), **Machine** (Bins,
+  Sort in passes, Calibrate, Health, Lights, Shuffler) and **Settings** (Maintenance). Someone
+  without the sorter gets no Machine section; their Scan piles are next to the scanner. On a
+  computer it's a sidebar, which shows SortR's health at the bottom when something needs a look,
+  and shrinks to icons with the button there (it does that by itself on a tablet). On a phone it's
+  a bar along the bottom: Home, Scanner, Collection, Decks and More. The bar at the top names the
+  page and has the light/dark switch.
+- **Folded panels**: what's used now and then shows only its title until you tap it (Home's **More
+  about your collection**, the Play page's **Games log**, every part of Settings). What you leave
+  open stays open, on all your devices.
 - **Search everything** (Ctrl K, ⌘ K on a Mac, the search box at the top, or M on the scanner):
   one box for the cards you own (with their picture and price), every page, and actions like
   Start scanning, Add a card, Export, New deck or Switch light or dark. Anything else you type
@@ -155,7 +161,8 @@ Then open **http://localhost:5000** in your browser. You get:
 - **Collection** (in the menu, or **Whole collection**): everything you've ever saved.
   Search and filter by color, rarity, set, bin, foil and price, sort it, and switch between
   pictures, a list and a **binder** (9-pocket pages, two side by side on a computer: turn them
-  with the arrows, the arrow keys or a swipe). On a phone the filters fold behind **Filters**;
+  with the arrows, the arrow keys or a swipe). The filters fold behind **Filters**, and Import, Export,
+  Recently deleted and Refresh prices are under **More**;
   each filter shows as a chip you can take off, and the page's address keeps them, so Back or a
   bookmark comes back to the same cards. **Select** (S) ticks several cards to put in the trade
   binder, export or delete together. In a card's details, the arrows (or ← →, or a swipe on
@@ -204,7 +211,7 @@ Then open **http://localhost:5000** in your browser. You get:
   Official, Bans, Previews or Arena, or search. The news is fetched every 30 minutes and saved in
   `data/news_cache.json`, so it still shows when the internet is down; `--offline` turns
   fetching off.
-- **Boosters** (under More): for people who like opening packs. Every collector booster, ranked by
+- **Boosters** (under Explore): for people who like opening packs. Every collector booster, ranked by
   the cards worth the most in it. Each pack is one row: its best cards in small, its price and the
   number the list is sorted by. Tap a row for the pack's cards and numbers, or press
   **Show cards** to open every pack at once. Looking for one card? Type its name and each row

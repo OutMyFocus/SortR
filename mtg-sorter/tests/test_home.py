@@ -145,15 +145,35 @@ def test_every_page_can_be_added_to_a_phone_home_screen(client):
     assert client.get("/static/icon-180.png").status_code == 200
 
 
+def menu_sections():
+    js = (WEB / "shell.js").read_text()
+    body = js[js.index("const SECTIONS = ["):js.index("const TAB_NAME")]
+    return {key: re.findall(r'"([a-z]+)"', pages) for key, pages in re.findall(r'key: "([a-z]+)", label: "[A-Za-z]+", pages: \[(.*?)\]', body)}
+
+
 def test_menu_is_short_and_has_every_page_once():
     js = (WEB / "shell.js").read_text()
     keys = re.findall(r'\{ key: "([a-z]+)", href:', js)
-    links = re.findall(r'"([a-z]+)"', re.findall(r'const LINKS = \[(.*?)\]', js)[0])
-    groups = [re.findall(r'"([a-z]+)"', g) for g in re.findall(r'label: "[A-Za-z]+", icon: "[a-z]+", pages: \[(.*?)\]', js)]
-    assert sorted(links + [k for g in groups for k in g]) == sorted(keys)   # every page in exactly one spot
-    # The sidebar: at most 8 links of their own and 2 groups that fold away.
-    assert len(links) <= 8 and len(groups) == 2
-    # The phone's tab bar: the first four links, then More with everything else.
-    assert links[:4] == ["home", "scan", "collection", "decks"]
-    assert "const TABS = LINKS.slice(0, 4)" in js
+    sections = menu_sections()
+    assert sorted(k for pages in sections.values() for k in pages) == sorted(keys)   # every page in exactly one section
+    assert len(sections) <= 8
+    # A section opens its first page; the others are tabs there. Only Machine has more than 4
+    # (counting the scan piles a member without the sorter gets next to the scanner).
+    assert all(len(pages) <= 3 for key, pages in sections.items() if key != "machine")
+    # The phone's tab bar: the first four sections, then More with the others.
+    assert list(sections)[:4] == ["home", "scan", "collection", "decks"]
+    assert "const TABS = SECTIONS.slice(0, 4)" in js
+
+
+def test_folded_panels_have_a_title_and_their_own_name():
+    """A panel with data-fold shows only its title until it's opened, so it needs one, and
+    each needs a name of its own (it's remembered by that name)."""
+    names = []
+    for page in sorted(WEB.glob("*.html")):
+        html = page.read_text(encoding="utf-8")
+        for m in re.finditer(r'<section[^>]*data-fold="([^"]+)"[^>]*>\s*(.{0,200})', html, re.S):
+            names.append(m[1])
+            assert re.match(r"<(h2|h3|div class=\"panel-head\">)", m[2]), (page.name, m[1])
+            assert "data-note=" in m[0], (page.name, m[1])
+    assert len(names) >= 10 and len(names) == len(set(names))
 

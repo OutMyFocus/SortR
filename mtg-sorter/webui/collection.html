@@ -56,7 +56,7 @@
 
   <main class="coll">
     <!-- an admin looking at another member's cards (members.js) -->
-    <section class="member-bar panel" id="memberBar" hidden>
+    <section class="member-bar" id="memberBar" hidden>
       <label class="member-pick"><span class="label">Whose cards</span>
         <select class="field" id="memberPick" aria-label="Whose collection to look at"></select></label>
       <span class="sub" id="memberNote"></span>
@@ -65,8 +65,8 @@
     <section class="tiles">
       <div class="stat panel"><span class="label">Cards</span><b id="tCards">0</b><small class="sub" id="tCardsSub"></small></div>
       <div class="stat panel"><span class="label">Collection value</span><b id="tValue">$0.00</b><small class="sub" id="tValueSub"></small></div>
-      <div class="stat panel"><span class="label">Most valuable</span><b class="small-b" id="tTop">None yet</b><small class="sub" id="tTopSub"></small></div>
-      <div class="stat panel"><span class="label">Sets</span><b id="tSets">0</b><small class="sub" id="tSetsSub"></small></div>
+      <div class="stat panel more-stat"><span class="label">Most valuable</span><b class="small-b" id="tTop">None yet</b><small class="sub" id="tTopSub"></small></div>
+      <div class="stat panel more-stat"><span class="label">Sets</span><b id="tSets">0</b><small class="sub" id="tSetsSub"></small></div>
     </section>
 
     <!-- nothing saved yet: what to do first, instead of empty charts -->
@@ -81,7 +81,7 @@
       </div>
     </section>
 
-    <!-- charts (on a phone they fold away, so the cards come first) -->
+    <!-- charts (folded away until they're wanted, so the cards come first) -->
     <button class="btn ghost charts-fold" id="chartsFold" aria-expanded="false">Charts and top cards<span class="chev" aria-hidden="true">▾</span></button>
     <section class="charts">
       <div class="panel chart-panel">
@@ -158,10 +158,13 @@
             <button data-v="grid" aria-pressed="true" title="Pictures (G)" aria-label="Pictures"><svg><use href="#i-grid" /></svg></button><button data-v="list" aria-pressed="false" title="List (L)" aria-label="List"><svg><use href="#i-list" /></svg></button><button data-v="binder" aria-pressed="false" title="Binder (B)" aria-label="Binder"><svg><use href="#i-binder" /></svg></button>
           </div>
           <button class="btn ghost" id="selectBtn" aria-pressed="false" title="Pick several cards to trade, export or delete (S)"><svg><use href="#i-select" /></svg>Select</button>
-          <button class="btn ghost" id="addBtn" title="Add a card you didn't scan (N)"><svg><use href="#i-plus" /></svg>Add a card</button>
+          <button class="btn ghost" id="addBtn" title="Add a card you didn't scan (N)"><svg><use href="#i-plus" /></svg><span>Add<span class="wide-word"> a card</span></span></button>
+          <details class="more-acts" id="moreActs"><summary class="btn ghost">More<span class="chev" aria-hidden="true">▾</span></summary><div class="more-pop">
+          <button class="btn ghost" id="importBtn" data-needs="edit" title="Bring in a list from ManaBox, Moxfield, Archidekt and others"><svg><use href="#i-plus" /></svg>Import a list</button>
+          <button class="btn ghost" id="exportBtn" title="Export (E)"><svg><use href="#i-download" /></svg>Export</button>
           <button class="btn ghost" id="trashBtn" data-needs="edit" title="Cards deleted in the last 30 days: put any of them back"><svg><use href="#i-trash" /></svg>Recently deleted</button>
           <button class="btn ghost" id="refreshBtn" title="Get today's Scryfall price for every card"><svg><use href="#i-refresh" /></svg><span id="refreshText">Refresh prices</span></button>
-          <button class="btn primary" id="exportBtn" title="Export (E)"><svg><use href="#i-download" /></svg>Export</button>
+          </div></details>
         </div>
       </div>
       <div id="results"></div>
@@ -177,7 +180,7 @@
       </div>
       <div class="more"><button class="btn ghost" id="moreBtn" hidden>Show more</button></div>
     </section>
-    <section class="panel vault sources-panel" id="sources" style="padding: var(--pad)">
+    <section class="panel vault sources-panel" id="sources" style="padding: var(--pad)" data-fold="coll-sources" data-note="Bring in a list, or take a source out">
       <div class="panel-head"><h3>Sources and imports</h3><span class="sub">Where your cards came from. Removing a source deletes its cards.</span></div>
       <div class="toolbar">
         <input type="file" id="mbFile" accept=".csv,.txt,text/csv,text/plain" aria-label="A file exported from another app">

@@ -54,11 +54,16 @@
 .setting .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .setting .note-line { font-size: .88rem; padding: 8px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--text); }
 .field.pin { width: 13em; }
-/* Settings and Lights: their panels sit in two columns on a wide screen instead of one narrow column on the left. */
+/* Lights: its panels sit in two columns on a wide screen instead of one narrow column on the left. */
 @media (min-width: 1100px) {
   .coll.two-col { display: block; columns: 2; column-gap: var(--gap); }
   .coll.two-col > * { break-inside: avoid; width: 100%; max-width: none; margin-bottom: var(--gap); }
 }
+
+/* Settings: one short list, each line opening what's under it. */
+.settings-list { max-width: 880px; }
+.settings-list > .setting { max-width: none; }
+.settings-list > .setting:not(.open) { padding-block: 12px; }
 
 /* lock screen */
 .lock-body { min-height: 100vh; display: grid; place-items: center; padding: 16px; position: relative; overflow-x: hidden; }
