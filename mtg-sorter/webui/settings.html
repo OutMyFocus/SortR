@@ -55,7 +55,7 @@
       </div>
       <div class="row"><button class="btn primary" id="suGo">Turn on accounts</button><span class="sub" id="suMsg"></span></div>
     </section>
-    <section class="panel setting" id="acctMe" hidden>
+    <section class="panel setting own-only" id="acctMe" hidden>
       <h3>Your account</h3>
       <p class="sub" id="meLine"></p>
       <div class="acct-grid">
@@ -83,6 +83,8 @@
       <h3>People and permissions</h3>
       <p class="sub">Everyone here has their own cards. Pick a role, or tick the exact permissions. Taking someone away keeps
         their cards on the server: add the same username again to bring them back.</p>
+      <p class="sub" id="openHint" hidden><b>Open account</b> lets you use SortR as that person: see and change their cards,
+        decks, wishlist, trades and the rest. A yellow bar shows whose account you're in. Only you, the owner, can do this.</p>
       <dl class="perm-key">
         <div><dt>Scan</dt><dd>Scan into their own collection with their phone or photos</dd></div>
         <div><dt>Edit</dt><dd>Change their own collection, decks, wishlist, trades and games</dd></div>
@@ -131,7 +133,7 @@
       </div>
       <div class="row"><button class="btn primary" id="addGo">Add person</button><span class="sub">Send them the address, their username and password. They can change the password themselves.</span></div>
     </section>
-    <section class="panel setting vault" id="pricesPanel">
+    <section class="panel setting vault own-only" id="pricesPanel">
       <h3>Prices and card data</h3>
       <details class="how"><summary>Where the prices come from</summary>
       <p class="sub">Once a week the Pi checks the Near Mint price of every card in your collection, decks, wishlist and
@@ -161,7 +163,7 @@
       <p class="sub" id="vImported"></p>
       </details>
     </section>
-    <section class="panel setting" id="pushPanel">
+    <section class="panel setting own-only" id="pushPanel">
       <h3>Notifications on this device</h3>
       <p class="sub">A notification on your phone or computer even when SortR is closed: a trade offer, a wishlist card at
         your price, news from the sorter. Turn them on here on each device you want them on.</p>
@@ -193,7 +195,7 @@
       <label class="switch"><input type="checkbox" id="aSound"><span></span>Play a chime</label>
       <div class="row"><button class="btn ghost" id="aTest">Try it</button><span class="sub" id="aSaved"></span></div>
     </section>
-    <section class="panel setting" id="pinPanel">
+    <section class="panel setting own-only" id="pinPanel">
       <h3>PIN lock</h3>
       <p class="sub" id="pinState">Checking…</p>
       <p class="sub">With a PIN, every page asks for it before anyone can see or change anything, so other people on your

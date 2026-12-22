@@ -1118,6 +1118,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   background: color-mix(in srgb, var(--accent, #8b5cf6) 18%, var(--bg)); color: var(--text); border-bottom: 1px solid color-mix(in srgb, var(--accent, #8b5cf6) 35%, transparent); }
 .demo-bar a { color: inherit; font-weight: 600; }
 .demo .status-row { display: none; }
+/* The owner in someone else's account (manage.js): always in view, so it can't be missed. */
+.manage-bar { position: sticky; top: 0; z-index: 61; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px;
+  padding: calc(6px + env(safe-area-inset-top)) 14px 6px; font-size: .88rem; background: #f5b942; color: #231800; }
+.manage-bar button { border: 0; border-radius: 999px; padding: 6px 14px; background: #231800; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+.managing header.top { top: var(--manage-bar, 0px); }
+.managing .own-only { display: none !important; }
 .hook-row .field { flex: 1 1 260px; min-width: 0; }
 .push-hook-head { margin: 18px 0 4px; font-size: .95rem; }
 
