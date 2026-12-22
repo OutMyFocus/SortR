@@ -6,7 +6,9 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const money = v => v == null ? "–" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
-  const DRAFT_KEY = "mtg-deck-draft", VIEW_KEY = "mtg-deck-view";
+  // (The owner in a member's account, manage.js, has a separate draft for it.)
+  const MANAGED = window.SortRManage?.who?.username;
+  const DRAFT_KEY = MANAGED ? "managed-deck-draft:" + MANAGED : "mtg-deck-draft", VIEW_KEY = "mtg-deck-view";
   const VIEWS = ["pics", "list", "type"];
   let decks = [], currentId = null, result = null, show = "all", toastT, view = "pics", tab = "list";
   let stale = false, checkSeq = 0, checkT = null, builderOn = false, hasCommander = false, vaultReady = false, heroArt = "";

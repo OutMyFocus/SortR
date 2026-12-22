@@ -336,7 +336,7 @@
     function render() {
       const q = norm(input.value.trim());
       const pages = PAGES.filter(p => !blocked.has(p.key)).map(p => ({ kind: "Pages", label: p.label, desc: p.desc, href: p.href, icon: p.key, s: q ? Math.max(score(p.label, q), score(p.desc, q) && .5) : 1 }));
-      const acts = ACTIONS.map(a => ({ kind: "Actions", ...a, href: a.to, s: q ? Math.max(score(a.label, q), score(a.words, q) && .8) : (a.to === "/scan" || a.run ? 1 : 0) }));
+      const acts = ACTIONS.filter(a => !(window.SortRManage?.who && a.to?.startsWith("/scan"))).map(a => ({ kind: "Actions", ...a, href: a.to, s: q ? Math.max(score(a.label, q), score(a.words, q) && .8) : (a.to === "/scan" || a.run ? 1 : 0) }));
       let own = [];
       if (q.length >= 2 && cards) {
         own = cards.map(c => ({ c, s: score(c.name, q) })).filter(x => x.s).sort((a, b) => b.s - a.s || (b.c.price || 0) - (a.c.price || 0)).slice(0, 8)
@@ -541,6 +541,9 @@
   // ---------- who's logged in ----------
   // (An account that only looks has no scanning pages in its menu.)
   const NEEDS = { machine: "machine", passes: "machine", calibrate: "machine", health: "machine", lights: "machine", shuffler: "machine", maintenance: "admin", scan: "scan", review: "scan", bins: "scan", history: "scan" };
+  // In a member's account (manage.js) the owner has everything of theirs, just not the scanner.
+  const managing = window.SortRManage?.who;
+  if (managing) { NEEDS.scan = "admin"; for (const k of ["review", "bins", "history"]) delete NEEDS[k]; }
   // The page already knows what this account lacks (prefs.js): hide those links at once,
   // before the answer below arrives.
   blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => document.documentElement.classList.contains("lacks-" + perm)).map(([key]) => key));
@@ -580,7 +583,7 @@
     if (blocked.has("maintenance")) healthCard.hidden = true;
     if (!s.me) return;
     const chip = document.createElement("a");
-    chip.className = "who-chip"; chip.href = "/settings"; chip.title = `Logged in as ${s.me.name}: your account`;
+    chip.className = "who-chip"; chip.href = "/settings"; chip.title = managing ? `In ${s.me.name}'s account` : `Logged in as ${s.me.name}: your account`;
     const initial = document.createElement("i"), name = document.createElement("b");
     initial.textContent = (s.me.name || s.me.username).slice(0, 1).toUpperCase(); name.textContent = s.me.name;
     chip.append(initial, name);
