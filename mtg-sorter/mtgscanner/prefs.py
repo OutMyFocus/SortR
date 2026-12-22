@@ -118,7 +118,9 @@ def _snippet() -> bytes:
     text = json.dumps(boot, separators=(",", ":")).replace("<", "\\u003c")
     place = json.dumps(region.boot(), separators=(",", ":")).replace("<", "\\u003c")
     return (b'<script>window.SORTR_PREFS=' + text.encode() + b';</script><script>window.SORTR_PLACE=' + place.encode() + b';</script>'
-            b'<script src="/static/prefs.js"></script>')
+            b'<script src="/static/prefs.js"></script>'
+            # Only the owner can open someone else's account (logins.open_account).
+            + (b'<script src="/static/manage.js"></script>' if me and me == accounts.owner() else b""))
 
 
 def install(app, web_dir):
