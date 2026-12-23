@@ -6,7 +6,9 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const money = v => v == null ? "–" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
-  const DRAFT_KEY = "mtg-deck-draft", VIEW_KEY = "mtg-deck-view";
+  // (The owner in a member's account, manage.js, has a separate draft for it.)
+  const MANAGED = window.SortRManage?.who?.username;
+  const DRAFT_KEY = MANAGED ? "managed-deck-draft:" + MANAGED : "mtg-deck-draft", VIEW_KEY = "mtg-deck-view";
   const VIEWS = ["pics", "list", "type"];
   let decks = [], currentId = null, result = null, show = "all", toastT, view = "pics", tab = "list";
   let stale = false, checkSeq = 0, checkT = null, builderOn = false, hasCommander = false, vaultReady = false, heroArt = "";
@@ -106,7 +108,7 @@
   }
   $("newDeck").onclick = () => {
     if (!discardOk()) return;
-    clearDeck(); toDeck(); $("deckText").focus({ preventScroll: true });
+    wantNew = true; clearDeck(); toDeck(); $("deckText").focus({ preventScroll: true });
   };
   // One save at a time, each sending the list as it is when its turn comes, so an older
   // save can never land after a newer one (the builder saves after every change).
@@ -143,12 +145,17 @@
   $("deleteDeck").onclick = async () => {
     const d = decks.find(x => x.id === currentId);
     if (!d || !confirm(`Delete the saved deck "${d.name}"? Your cards aren't touched.`)) return;
-    try { took(await api("/api/decks/delete", { id: d.id })); clearDeck(); toast(`Deleted ${d.name}`); }
+    try { took(await api("/api/decks/delete", { id: d.id })); wantNew = false; clearDeck(); toast(`Deleted ${d.name}`); }
     catch (e) { toast(e.message); }
   };
 
   // ---------- the open deck: its top, and the tabs ----------
+  // With decks on the shelf and none open, the page is the shelf: the empty box to paste a
+  // list into waits for New deck. The very first deck starts with the box in view.
+  let wantNew = false;
+  const showOpen = () => { $("deckOpen").hidden = !(currentId || wantNew || !decks.length || $("deckText").value.trim()); };
   function renderHero() {
+    showOpen();
     const d = decks.find(x => x.id === currentId), f = facts($("deckText").value, d && d.proxied), kind = kindOf(f);
     const lead = f.lead ? art(f.lead) : "";
     if (lead !== heroArt) { heroArt = lead; $("deckHero").style.setProperty("--art", lead ? `url('${lead}')` : "none"); $("deckHero").classList.toggle("has-art", !!lead); }

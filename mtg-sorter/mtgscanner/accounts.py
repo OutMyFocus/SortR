@@ -62,6 +62,7 @@ MIN_PASSWORD = 6
 USERNAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
 
 _current: ContextVar[str | None] = ContextVar("mtg_account", default=None)
+_manager: ContextVar[str | None] = ContextVar("mtg_manager", default=None)
 _cache: dict = {"mtime": None, "data": None}
 _lock = threading.RLock()
 _tries: dict[str, tuple[int, float]] = {}
@@ -550,6 +551,20 @@ def current() -> str | None:
 
 def set_current(username: str | None):
     _current.set(username)
+    _manager.set(None)
+
+
+def manage(username: str):
+    """The rest of this request works on `username`'s account, for the owner who opened it
+    (logins.py checks that it is the owner)."""
+    me = _current.get()
+    _current.set(username)
+    _manager.set(me)
+
+
+def manager() -> str | None:
+    """The owner, while this request works on an account they opened. None otherwise."""
+    return _manager.get() if enabled() else None
 
 
 @contextmanager
@@ -571,6 +586,10 @@ def can(perm: str, username: str | None = None) -> bool:
         # users.json is damaged: logins.py lets only the Pi itself and the server's machine
         # key through then, so the Pi (and stopping its machine) keeps working.
         return damaged()
+    if username is None and _manager.get():
+        # The owner in someone's account: everything that is that person's, whatever they may
+        # do themselves. The machine and the server stay on the owner's own account.
+        return perm in ("scan", "edit")
     perms = account.get("perms", [])
     return "admin" in perms or perm in perms
 

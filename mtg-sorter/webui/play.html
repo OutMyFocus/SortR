@@ -55,7 +55,9 @@
       <p class="hint">21 commander damage from one commander, or 10 poison, knocks a player out. <button class="link-btn" id="lcLog">Log this game</button></p>
     </section>
 
-    <section class="play-grid">
+    <section class="fold-group" data-fold="play-games" data-note="Log a game, win rates and every game">
+    <h2>Games log</h2>
+    <div class="play-grid">
       <div class="panel">
         <div class="panel-head"><h3>Log a game</h3></div>
         <div class="toolbar">
@@ -75,11 +77,12 @@
         <h4 class="sub">Players</h4><div class="winbars" id="gByPlayer"></div>
         <h4 class="sub" style="margin-top: 16px">Decks</h4><div class="winbars" id="gByDeck"></div>
       </div>
-    </section>
+    </div>
 
     <section class="panel">
       <div class="panel-head"><h3>Every game</h3></div>
       <div id="gList"></div>
+    </section>
     </section>
   </main>
 
