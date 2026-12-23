@@ -22,7 +22,8 @@
     if (s.accounts && s.me) {
       const role = ROLE_OF(s.me.perms);
       $("meLine").innerHTML = `Logged in as <b>${esc(s.me.name)}</b> (${esc(s.me.username)})` +
-        (s.me.owner ? ", the owner, with every permission." : role === "custom" ? `, allowed to: ${s.me.perms.map(p => PERM_LABELS[p]).join(", ") || "look only"}.` : `, ${role}.`);
+        (s.me.owner ? ", the owner, with every permission." : role === "custom" ? `, allowed to: ${s.me.perms.map(p => PERM_LABELS[p]).join(", ") || "look only"}.` : `, ${role}.`) +
+        (s.me.owner ? "" : " The owner of this SortR can open and change every account on it, yours too.");
     } else if (s.accounts && s.local) {
       $("meLine").textContent = "Opened on the sorter itself, which counts as the owner. Log in from another device to use your own account.";
       for (const id of ["pwGo", "outHere", "outAll"]) $(id).disabled = true;
@@ -54,7 +55,7 @@
       toast("Password changed. Your other devices have to log in again");
     } catch (e) { toast(e.message); }
   };
-  $("outHere").onclick = async () => { await api("/api/logout", {}); location.href = "/login"; };
+  $("outHere").onclick = async () => { try { sessionStorage.removeItem("sortr-managing"); } catch (e) {} await api("/api/logout", {}); location.href = "/login"; };
   $("outAll").onclick = async () => {
     try { await api("/api/logout/everywhere", {}); toast("Logged out everywhere else"); } catch (e) { toast(e.message); }
   };
@@ -62,12 +63,14 @@
   // ---------- people and permissions (admins) ----------
   async function loadPeople() {
     const s = await api("/api/accounts");
+    const iOwn = s.users.some(u => u.owner && u.username === s.me) && !!window.SortRManage;
+    $("openHint").hidden = !iOwn || s.users.length < 2;
     $("people").innerHTML = s.users.map(u => {
       const role = ROLE_OF(u.perms), mine = u.username === s.me;
       const tags = [u.owner && "Owner", mine && "You"].filter(Boolean).map(t => `<span class="pill acct-tag">${t}</span>`).join("");
       const perms = s.perms.map(p => `<label class="perm"><input type="checkbox" data-perm="${p}" ${u.perms.includes(p) ? "checked" : ""}
           ${u.owner || (p !== "admin" && u.perms.includes("admin")) ? "disabled" : ""}><span>${PERM_LABELS[p]}</span></label>`).join("");
-      return `<div class="person" data-user="${esc(u.username)}">
+      return `<div class="person" data-user="${esc(u.username)}" data-name="${esc(u.name)}">
         <div class="person-head"><b>${esc(u.name)}</b><span class="sub">${esc(u.username)}</span>${tags}</div>
         <div class="person-perms">
           <select class="field role" aria-label="Role for ${esc(u.name)}" ${u.owner ? "disabled" : ""}>
@@ -77,6 +80,9 @@
           ${perms}
         </div>
         <div class="person-actions">
+          ${iOwn && !mine ? '<button class="btn primary" data-act="open">Open account</button>' : ""}
+          ${!u.owner || mine ? '<button class="btn ghost" data-act="rename">Rename</button>' : ""}
+          ${u.owner || mine ? "" : '<button class="btn ghost" data-act="logout">Log out</button>'}
           ${!u.owner || mine ? '<button class="btn ghost" data-act="password">New password</button>' : ""}
           ${u.owner || mine ? "" : '<button class="btn ghost danger" data-act="remove">Remove</button>'}
         </div>
@@ -129,7 +135,18 @@
   });
   $("people").addEventListener("click", async e => {
     const b = e.target.closest("[data-act]"); if (!b) return;
-    const user = b.closest(".person").dataset.user;
+    const { user, name } = b.closest(".person").dataset;
+    if (b.dataset.act === "open") return window.SortRManage.open(user, name);
+    if (b.dataset.act === "rename") {
+      const to = prompt(`The name to show for ${user} (they still log in as "${user}").`, name);
+      if (to && to.trim() && to.trim() !== name) change(user, { name: to.trim() }, "Name changed");
+      return;
+    }
+    if (b.dataset.act === "logout") {
+      if (!confirm(`Log ${name} out on every device? They can log in again with the same password.`)) return;
+      try { await api("/api/accounts/logout", { username: user }); toast(`${name} is logged out everywhere`); } catch (err) { toast(err.message); }
+      return;
+    }
     if (b.dataset.act === "password") {
       const pw = prompt(`New password for ${user} (at least 6 characters). They'll be logged out on their devices.`);
       if (pw) change(user, { password: pw }, `Password changed for ${user}`);

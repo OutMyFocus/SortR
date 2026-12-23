@@ -66,8 +66,8 @@
 
   // The owner's line about backups: the newest one that was read back in full when it was made.
   function renderBackup() {
-    const b = data.backup, row = $("backupRow");
-    row.hidden = !b;
+    const b = data.backup;
+    $("stBackup").hidden = !b;
     if (!b) return;
     if (b.off) return setStatus("stBackup", "warn", "Daily backups are switched off");
     if (b.none) return setStatus("stBackup", b.error ? "bad" : "warn", b.error ? "Couldn't make one: " + b.error : "None yet: the first is made within the hour");
@@ -234,9 +234,6 @@
     const total = Math.max(1, c.bins.reduce((a, b) => a + b.cards, 0));
     $("binRows").innerHTML = c.bins.map(b => `<a class="bin-row" href="/collection?bin=${b.bin}"><span class="pill bin-${b.bin}">${b.bin}</span><span class="nm">${esc(b.name)}</span><b>${b.cards.toLocaleString()}</b>
       <span class="track"><i style="width:${(b.cards / total * 100).toFixed(1)}%;background:${BINVAR(b.bin)}"></i></span><small class="bin-val">${money(b.value || 0)}</small></a>`).join("");
-    $("scDecks").textContent = data.decks.count ? `${plural(data.decks.count, "saved deck")}. Check what you're missing` : "Check a decklist against your cards";
-    $("scWish").textContent = data.wishlist.items ? `${plural(data.wishlist.items, "card")}` + (data.wishlist.owned ? `, ${data.wishlist.owned} already owned` : "") : "Cards you want, and the price you'd pay";
-    $("scHistory").textContent = data.sessions.count ? `${plural(data.sessions.count, "session")} so far` : "Past scanning sessions";
   }
 
   async function load() {
@@ -256,6 +253,7 @@
   }
   $("rangeSeg").onclick = e => { const b = e.target.closest("button"); if (b && data) { prefs.range = b.dataset.v; save(); renderValue(); } };
   $("colorSeg").onclick = e => { const b = e.target.closest("button"); if (b && data) { prefs.colors = b.dataset.v; save(); renderColors(); } };
+  window.addEventListener("sortr-fold", () => { if (data) { renderColors(); renderDays(); } });
   window.addEventListener("mtg-health", e => { health = e.detail; if (data) renderStatus(); });
   // Redraw the line when its box changes size (the window, or the Colors panel next to it growing).
   let rt, lastW = 0, lastH = 0;

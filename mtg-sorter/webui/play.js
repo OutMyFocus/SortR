@@ -65,7 +65,7 @@
   $("lcLog").onclick = () => {
     const alive = LC.players.findIndex(p => !isOut(p));
     draft = { players: LC.players.map(p => ({ name: p.name, deck: "" })), winner: Math.max(0, alive) };
-    renderForm(); $("gPlayers").scrollIntoView({ behavior: "smooth", block: "center" });
+    renderForm(); window.SortRFold?.open($("gPlayers")); $("gPlayers").scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
   // ---------- keep the screen on ----------

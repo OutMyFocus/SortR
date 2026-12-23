@@ -41,7 +41,7 @@
   </header>
   <script src="/static/shell.js"></script>
 
-  <main class="coll two-col">
+  <main class="coll settings-list">
     <section class="panel setting" id="acctSetup" hidden>
       <h3>Accounts</h3>
       <p class="sub">Give everyone who uses the sorter their own login, with their own collection, decks, wishlist, trade
@@ -55,7 +55,7 @@
       </div>
       <div class="row"><button class="btn primary" id="suGo">Turn on accounts</button><span class="sub" id="suMsg"></span></div>
     </section>
-    <section class="panel setting" id="acctMe" hidden>
+    <section class="panel setting own-only" id="acctMe" data-fold="set-account" data-note="Your password, and logging out" hidden>
       <h3>Your account</h3>
       <p class="sub" id="meLine"></p>
       <div class="acct-grid">
@@ -69,7 +69,7 @@
         <button class="btn ghost" id="outAll">Log out my other devices</button>
       </div>
     </section>
-    <section class="panel setting" id="placePanel">
+    <section class="panel setting" id="placePanel" data-fold="set-place" data-note="Country and city, for prices and trades">
       <h3>Where you are</h3>
       <p class="sub">Your country sets the money prices are shown in and where they come from, and members near you come
         first on the Trades page. Only what you pick here is saved, never your exact location.</p>
@@ -79,10 +79,50 @@
       </div>
       <div class="row"><button class="btn primary" id="plSave">Save</button><span class="sub" id="plMsg"></span></div>
     </section>
-    <section class="panel setting acct-people" id="acctPeople" hidden>
+    <section class="panel setting" data-fold="set-look" data-note="Theme, colors, font and spacing">
+      <h3>Look</h3>
+      <p class="sub">Theme (dark, light or black), accent and bin colors, font, spacing and what the scanner shows.
+        It's kept in each browser, so your phone and laptop can each have their own.</p>
+      <div class="row"><a class="btn ghost" href="/scan?customize">Customize the look</a></div>
+    </section>
+    <section class="panel setting own-only" id="pushPanel" data-fold="set-push" data-note="Trade offers, wishlist prices and sorter news">
+      <h3>Notifications on this device</h3>
+      <p class="sub">A notification on your phone or computer even when SortR is closed: a trade offer, a wishlist card at
+        your price, news from the sorter. Turn them on here on each device you want them on.</p>
+      <p class="push-state" id="pushState"><i class="dot"></i><span>Checking…</span></p>
+      <ol class="sub push-how" id="pushHow" hidden>
+        <li>In Safari, open SortR and tap the <b>Share</b> button.</li>
+        <li>Tap <b>Add to Home Screen</b>.</li>
+        <li>Open SortR from the Home Screen, come back to Settings and turn notifications on.</li>
+      </ol>
+      <div class="row">
+        <button class="btn primary" id="pushOn" hidden>Turn on notifications</button>
+        <button class="btn ghost" id="pushTest" hidden>Send a test</button>
+        <button class="btn ghost" id="pushOff" hidden>Turn off on this device</button>
+      </div>
+      <div id="pushKinds" hidden></div>
+      <p class="sub" id="pushDevices"></p>
+      <h4 class="push-hook-head">Also send to Discord or ntfy</h4>
+      <p class="sub">Paste a Discord channel's webhook address (Channel settings, Integrations, Webhooks) or an ntfy topic like https://ntfy.sh/your-own-topic. It gets the same news, even with SortR closed everywhere.</p>
+      <div class="row hook-row">
+        <input class="field" id="pushHook" type="url" placeholder="https://discord.com/api/webhooks/… or https://ntfy.sh/…" autocomplete="off">
+        <button class="btn" id="pushHookSave">Save</button>
+      </div>
+    </section>
+    <section class="panel setting" data-needs="scan" data-fold="set-alerts" data-note="Valuable cards, wanted cards and the chime">
+      <h3>Alerts while scanning</h3>
+      <p class="sub">The scanner page chimes and shows a banner for these, on every phone and laptop.</p>
+      <label class="row">Valuable card: worth at least <span class="cur-sym">$</span><input class="field price" id="aBig" type="number" min="0" step="1" placeholder="off"></label>
+      <label class="switch"><input type="checkbox" id="aWish"><span></span>A card on your wishlist, or one your decks still need, is scanned</label>
+      <label class="switch"><input type="checkbox" id="aSound"><span></span>Play a chime</label>
+      <div class="row"><button class="btn ghost" id="aTest">Try it</button><span class="sub" id="aSaved"></span></div>
+    </section>
+    <section class="panel setting acct-people" id="acctPeople" data-fold="set-people" data-note="Accounts, invites and what each person can do" hidden>
       <h3>People and permissions</h3>
       <p class="sub">Everyone here has their own cards. Pick a role, or tick the exact permissions. Taking someone away keeps
         their cards on the server: add the same username again to bring them back.</p>
+      <p class="sub" id="openHint" hidden><b>Open account</b> lets you use SortR as that person: see and change their cards,
+        decks, wishlist, trades and the rest. A yellow bar shows whose account you're in. Only you, the owner, can do this.</p>
       <dl class="perm-key">
         <div><dt>Scan</dt><dd>Scan into their own collection with their phone or photos</dd></div>
         <div><dt>Edit</dt><dd>Change their own collection, decks, wishlist, trades and games</dd></div>
@@ -131,7 +171,7 @@
       </div>
       <div class="row"><button class="btn primary" id="addGo">Add person</button><span class="sub">Send them the address, their username and password. They can change the password themselves.</span></div>
     </section>
-    <section class="panel setting vault" id="pricesPanel">
+    <section class="panel setting vault own-only" id="pricesPanel" data-fold="set-prices" data-note="Where prices come from, and checking them now">
       <h3>Prices and card data</h3>
       <details class="how"><summary>Where the prices come from</summary>
       <p class="sub">Once a week the Pi checks the Near Mint price of every card in your collection, decks, wishlist and
@@ -151,49 +191,7 @@
       <h3 class="auto-h">Kept up to date by itself</h3>
       <ul class="auto-list" id="vAuto" aria-label="What SortR keeps up to date by itself"></ul>
     </section>
-    <section class="panel setting vault" id="vaultPanel">
-      <details class="fold">
-      <summary><h3>Bring in Commander Vault</h3><span class="sub">Moving over from the Commander Vault app</span></summary>
-      <p class="sub">Commander Vault is part of this app now. Pick the export file from Commander Vault and everything comes in:
-        each collection source (as its own source on the Collection page), your decks with their guides, your wishlist,
-        your trade binder, games and the latest Canadian prices. Anything already brought in is skipped, so it's safe to do twice.</p>
-      <div class="row"><input type="file" id="vFile" accept=".json,application/json" aria-label="Commander Vault export file"><button class="btn primary" id="vImport" disabled>Import</button></div>
-      <p class="sub" id="vImported"></p>
-      </details>
-    </section>
-    <section class="panel setting" id="pushPanel">
-      <h3>Notifications on this device</h3>
-      <p class="sub">A notification on your phone or computer even when SortR is closed: a trade offer, a wishlist card at
-        your price, news from the sorter. Turn them on here on each device you want them on.</p>
-      <p class="push-state" id="pushState"><i class="dot"></i><span>Checking…</span></p>
-      <ol class="sub push-how" id="pushHow" hidden>
-        <li>In Safari, open SortR and tap the <b>Share</b> button.</li>
-        <li>Tap <b>Add to Home Screen</b>.</li>
-        <li>Open SortR from the Home Screen, come back to Settings and turn notifications on.</li>
-      </ol>
-      <div class="row">
-        <button class="btn primary" id="pushOn" hidden>Turn on notifications</button>
-        <button class="btn ghost" id="pushTest" hidden>Send a test</button>
-        <button class="btn ghost" id="pushOff" hidden>Turn off on this device</button>
-      </div>
-      <div id="pushKinds" hidden></div>
-      <p class="sub" id="pushDevices"></p>
-      <h4 class="push-hook-head">Also send to Discord or ntfy</h4>
-      <p class="sub">Paste a Discord channel's webhook address (Channel settings, Integrations, Webhooks) or an ntfy topic like https://ntfy.sh/your-own-topic. It gets the same news, even with SortR closed everywhere.</p>
-      <div class="row hook-row">
-        <input class="field" id="pushHook" type="url" placeholder="https://discord.com/api/webhooks/… or https://ntfy.sh/…" autocomplete="off">
-        <button class="btn" id="pushHookSave">Save</button>
-      </div>
-    </section>
-    <section class="panel setting" data-needs="scan">
-      <h3>Alerts while scanning</h3>
-      <p class="sub">The scanner page chimes and shows a banner for these, on every phone and laptop.</p>
-      <label class="row">Valuable card: worth at least <span class="cur-sym">$</span><input class="field price" id="aBig" type="number" min="0" step="1" placeholder="off"></label>
-      <label class="switch"><input type="checkbox" id="aWish"><span></span>A card on your wishlist, or one your decks still need, is scanned</label>
-      <label class="switch"><input type="checkbox" id="aSound"><span></span>Play a chime</label>
-      <div class="row"><button class="btn ghost" id="aTest">Try it</button><span class="sub" id="aSaved"></span></div>
-    </section>
-    <section class="panel setting" id="pinPanel">
+    <section class="panel setting own-only" id="pinPanel" data-fold="set-pin" data-note="Ask for a PIN on this network">
       <h3>PIN lock</h3>
       <p class="sub" id="pinState">Checking…</p>
       <p class="sub">With a PIN, every page asks for it before anyone can see or change anything, so other people on your
@@ -209,13 +207,15 @@
         <button class="btn ghost danger" id="pinRemove">Turn the PIN off</button>
       </div>
     </section>
-    <section class="panel setting">
-      <h3>Look</h3>
-      <p class="sub">Theme (dark, light or black), accent and bin colors, font, spacing and what the scanner shows.
-        It's kept in each browser, so your phone and laptop can each have their own.</p>
-      <div class="row"><a class="btn ghost" href="/scan?customize">Customize the look</a></div>
+    <section class="panel setting vault" id="vaultPanel" data-fold="set-vault" data-note="Moving over from the Commander Vault app">
+      <h3>Bring in Commander Vault</h3>
+      <p class="sub">Commander Vault is part of this app now. Pick the export file from Commander Vault and everything comes in:
+        each collection source (as its own source on the Collection page), your decks with their guides, your wishlist,
+        your trade binder, games and the latest Canadian prices. Anything already brought in is skipped, so it's safe to do twice.</p>
+      <div class="row"><input type="file" id="vFile" accept=".json,application/json" aria-label="Commander Vault export file"><button class="btn primary" id="vImport" disabled>Import</button></div>
+      <p class="sub" id="vImported"></p>
     </section>
-    <section class="panel setting about" id="aboutPanel">
+    <section class="panel setting about" id="aboutPanel" data-fold="set-about" data-note="Report a problem, suggest an idea, leave a tip">
       <h3>About SortR</h3>
       <p class="sub">SortR is free and open source (MIT licence). Version <code id="aboutVer">…</code>.</p>
       <p class="sub">Something broken, or an idea that would make it better? Tell me. Every report gets read.</p>

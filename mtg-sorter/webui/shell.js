@@ -1,12 +1,15 @@
-// SortR's frame, the same on every page. On a computer: a sidebar with the pages used every
-// day, the rest folded away under More and Machine, and a bar along the top with the page's
-// name, search (Ctrl K), the light/dark switch and who's logged in. On a phone: the page's
-// name at the top and a tab bar along the bottom (Home, Scanner, Collection, Decks, More),
-// More rising as a sheet with every other page.
-// Also: a dot on Maintenance when the Pi's check-up finds a problem, and the search palette
-// that jumps to any page, any card you own or an action. Load it right after the header.
+// SortR's frame, the same on every page. On a computer: a sidebar with one link per section
+// (Home, Scanner, Collection, Decks, Trades, Explore, Machine, Settings), and a bar along the
+// top with the page's name, search (Ctrl K), the light/dark switch and who's logged in. A
+// section's other pages are a row of tabs under that bar, only while you're in the section.
+// On a phone: the page's name at the top and a tab bar along the bottom (Home, Scanner,
+// Collection, Decks, More), More rising as a sheet with the other sections.
+// Also: a dot on Settings when the Pi's check-up finds a problem, panels that fold down to
+// their title (data-fold), and the search palette that jumps to any page, any card you own or
+// an action. Load it right after the header.
 (() => {
   const ICONS = {
+    explore: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     home: '<path d="M4 11.5 12 5l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-5.5H9v5.5H5.5A1.5 1.5 0 0 1 4 19v-7.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     scan: '<path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12.5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.7"/>',
     collection: '<rect x="7" y="3.5" width="12" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 7v11.5A2.5 2.5 0 0 0 7.5 21H15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
@@ -40,9 +43,9 @@
     enter: '<path d="M19 6v5a3 3 0 0 1-3 3H6m0 0 4-4m-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
     side: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.7"/>',
   };
-  // Every page, then where the menu shows them. The pages used every day are links of their
-  // own; the rest fold away under More and Machine. The first four links are the phone's
-  // tab bar, with everything else in its More sheet.
+  // Every page, then the section each one is in. The menu shows only the sections; a
+  // section's pages are its tabs, the first being the one the menu opens. The first four
+  // sections are the phone's tab bar, with the others in its More sheet.
   const PAGES = [
     { key: "home", href: "/", label: "Home", desc: "Everything at a glance" },
     { key: "scan", href: "/scan", label: "Scanner", desc: "Scan cards with the camera or photos" },
@@ -68,13 +71,19 @@
     { key: "settings", href: "/settings", label: "Settings", desc: "Accounts, alerts, PIN lock and the look" },
     { key: "maintenance", href: "/maintenance", label: "Maintenance", desc: "Health, updates, backups" },
   ];
-  const LINKS = ["home", "scan", "collection", "decks", "cards", "offers", "play", "settings"];
-  const GROUPS = [
-    { key: "g-extra", label: "More", icon: "more", pages: ["wishlist", "sets", "places", "review", "history", "news", "boosters"] },
-    { key: "g-machine", label: "Machine", icon: "machine", pages: ["machine", "passes", "calibrate", "health", "bins", "lights", "shuffler", "maintenance"] },
+  const SECTIONS = [
+    { key: "home", label: "Home", pages: ["home"] },
+    { key: "scan", label: "Scanner", pages: ["scan", "review", "history"] },
+    { key: "collection", label: "Collection", pages: ["collection", "sets", "places"] },
+    { key: "decks", label: "Decks", pages: ["decks", "play"] },
+    { key: "offers", label: "Trades", pages: ["offers", "wishlist"] },
+    { key: "explore", label: "Explore", pages: ["cards", "boosters", "news"] },
+    { key: "machine", label: "Machine", pages: ["machine", "bins", "passes", "calibrate", "health", "lights", "shuffler"] },
+    { key: "settings", label: "Settings", pages: ["settings", "maintenance"] },
   ];
-  const TABS = LINKS.slice(0, 4);                       // the phone's tab bar
-  const REST = LINKS.slice(4);                          // the sheet's first block
+  // Shorter names where the section already says the rest.
+  const TAB_NAME = { scan: "Scan", collection: "Cards", machine: "Controls", passes: "Passes", health: "Health" };
+  const TABS = SECTIONS.slice(0, 4);                    // the phone's tab bar
   const LOOK_KEY = "mtg-scanner-look";
   const page = k => PAGES.find(p => p.key === k);
   const here = location.pathname.replace(/\/+$/, "") || "/";
@@ -82,10 +91,34 @@
   const herePage = page(current);
   const icon = (k, cls = "nav-ico") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k] || ""}</svg>`;
   const cur = p => p.key === current ? ' aria-current="page"' : "";
-  const inGroup = g => g.pages.includes(current);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const root = document.documentElement;
+
+  // ---------- what this account can open ----------
+  // The page already knows what this account lacks (prefs.js), so the menus are drawn right
+  // the first time; /api/me, further down, has the last word.
+  const NEEDS = { machine: "machine", passes: "machine", calibrate: "machine", health: "machine", lights: "machine", shuffler: "machine", maintenance: "admin", scan: "scan", review: "scan", bins: "scan", history: "scan" };
+  // In a member's account (manage.js) the owner has everything of theirs, just not the scanner.
+  const managing = window.SortRManage?.who;
+  if (managing) { NEEDS.scan = "admin"; for (const k of ["review", "bins", "history"]) delete NEEDS[k]; }
+  let blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => root.classList.contains("lacks-" + perm)).map(([key]) => key));
+  // No sorter to set up: the Bins page is this member's own scanning piles, next to the scanner.
+  function noMachine() {
+    const b = page("bins"), from = SECTIONS.find(s => s.key === "machine"), to = SECTIONS.find(s => s.key === "scan");
+    b.label = "Scan piles"; b.desc = "Where each card goes when you scan";
+    if (!from.pages.includes("bins")) return;
+    from.pages = from.pages.filter(k => k !== "bins");
+    to.pages.splice(1, 0, "bins");
+  }
+  if (root.classList.contains("lacks-machine")) noMachine();
+  const pagesOf = s => s.pages.filter(k => !blocked.has(k));       // a section's pages for this account
+  const mySection = () => SECTIONS.find(s => s.pages.includes(current));
+  const secLink = (s, more = "") => {
+    const pages = pagesOf(s); if (!pages.length) return "";
+    const names = pages.map(k => TAB_NAME[k] || page(k).label);
+    return `<a href="${page(pages[0]).href}" data-sec="${s.key}"${s === mySection() ? ` aria-current="${current === pages[0] ? "page" : "true"}"` : ""} title="${esc(pages.length > 1 ? names.join(", ") : s.label)}">${icon(s.key)}<span>${more ? `<b>${esc(s.label)}</b><small>${esc(pages.length > 1 ? names.join(" · ") : page(pages[0]).desc)}</small>` : esc(s.label)}</span></a>`;
+  };
 
   const header = document.querySelector("header.top");
   if (!header) return;
@@ -102,17 +135,12 @@
   // ---------- the sidebar (a computer) ----------
   const side = document.createElement("aside");
   side.className = "side"; side.setAttribute("aria-label", "SortR");
-  const link = p => `<a href="${p.href}" data-key="${p.key}"${cur(p)} title="${esc(p.label)}">${icon(p.key)}<span>${esc(p.label)}</span></a>`;
   side.innerHTML = `
     <a class="side-brand" href="/" aria-label="SortR home"><span class="logo-tile"><svg class="logo" viewBox="0 0 24 24"><use href="#i-logo"/></svg></span><span class="wordmark">Sort<b>R</b></span></a>
-    <button type="button" class="side-search" data-palette title="Search (${isMac ? "⌘" : "Ctrl"} K)">${icon("search")}<span>Search</span><kbd>${isMac ? "⌘" : "Ctrl"} K</kbd></button>
-    <nav class="side-nav" aria-label="Pages">
-      <div class="side-sec">${LINKS.map(k => link(page(k))).join("")}</div>
-      ${GROUPS.map(g => `<div class="side-sec side-fold" data-group="${g.key}"><button type="button" class="fold-btn" aria-expanded="false" aria-controls="fold-${g.key}">${icon(g.icon)}<span>${esc(g.label)}</span><svg class="fold-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="fold-body" id="fold-${g.key}">${g.pages.map(k => link(page(k))).join("")}</div></div>`).join("")}
-    </nav>
+    <nav class="side-nav" aria-label="Sections"></nav>
     <div class="side-foot">
-      <div class="side-who" hidden></div>
-      <div class="side-row"><a class="side-health" href="/maintenance" data-key="maintenance-status" hidden><i class="dot"></i><span><b>Checking…</b><small>SortR health</small></span></a><button type="button" class="side-btn" data-theme-toggle aria-label="Light or dark">${icon("auto")}</button><button type="button" class="side-btn" data-collapse aria-label="Smaller sidebar" title="Smaller sidebar">${icon("side")}</button></div>
+      <a class="side-health" href="/maintenance" hidden><i class="dot"></i><span><b>Checking…</b><small>SortR health</small></span></a>
+      <div class="side-row"><div class="side-who" hidden></div><button type="button" class="side-btn" data-collapse aria-label="Smaller sidebar" title="Smaller sidebar">${icon("side")}</button></div>
     </div>`;
   document.body.prepend(side);
   // "Skip to the page" for the keyboard: the first stop, before the sidebar's links.
@@ -134,24 +162,6 @@
     target.focus();
   };
   document.body.prepend(skip);
-  // More and Machine fold: shut until opened, and each stays the way it was left. The one
-  // holding the page you're on is always open.
-  let folds = {};
-  try { folds = JSON.parse(localStorage.getItem("sortr-folds") || "{}") || {}; } catch (e) {}
-  function setFold(sec, open) {
-    sec.classList.toggle("open", open);
-    sec.querySelector(".fold-btn").setAttribute("aria-expanded", open);
-  }
-  for (const sec of side.querySelectorAll(".side-fold")) {
-    const g = GROUPS.find(x => x.key === sec.dataset.group);
-    setFold(sec, !!folds[g.key] || inGroup(g));
-    sec.querySelector(".fold-btn").onclick = () => {
-      const open = !sec.classList.contains("open");
-      setFold(sec, open);
-      folds[g.key] = open;
-      try { localStorage.setItem("sortr-folds", JSON.stringify(folds)); } catch (e) {}
-    };
-  }
   try { if (localStorage.getItem("sortr-side") === "mini") root.classList.add("side-mini"); } catch (e) {}
   side.querySelector("[data-collapse]").onclick = () => {
     const mini = root.classList.toggle("side-mini");
@@ -171,18 +181,29 @@
   tools.innerHTML = `<button type="button" class="tool-btn search-btn" data-palette aria-label="Search">${icon("search")}<span>Search cards, pages…</span><kbd>${isMac ? "⌘" : "Ctrl"} K</kbd></button>
     <button type="button" class="tool-btn" data-theme-toggle aria-label="Light or dark">${icon("auto")}</button>`;
   header.append(tools);
+  // The section's pages, as tabs under the bar.
+  const subNav = document.createElement("nav");
+  subNav.className = "sub-nav"; subNav.hidden = true;
+  header.after(subNav);
 
   // ---------- the tab bar (a phone) ----------
-  const MORE = { key: "g-more", label: "More", icon: "more",
-    get pages() { return [...REST, ...GROUPS.flatMap(g => g.pages)]; },
-    get sections() { return [{ label: "", pages: [...REST.filter(k => k !== "settings"), ...GROUPS[0].pages, "settings"] }, GROUPS[1]]; } };
-  const BAR = [...TABS.map(k => ({ ...page(k), link: true })), MORE];
   const bar = document.createElement("nav");
-  bar.className = "tab-bar"; bar.setAttribute("aria-label", "Pages");
-  bar.innerHTML = BAR.map(b => b.link
-    ? `<a href="${b.href}" data-key="${b.key}"${cur(b)}>${icon(b.key)}<span>${b.label}</span></a>`
-    : `<button type="button" class="menu-btn" data-group="${b.key}" aria-haspopup="true" aria-expanded="false"${inGroup(b) ? ' aria-current="page"' : ""}>${icon(b.icon)}<span>${b.label}</span></button>`).join("");
+  bar.className = "tab-bar"; bar.setAttribute("aria-label", "Sections");
   document.body.append(bar);
+  // Draws the three menus for what this account can open.
+  function drawMenus() {
+    side.querySelector(".side-nav").innerHTML = `<div class="side-sec">${SECTIONS.map(s => secLink(s)).join("")}</div>`;
+    const rest = SECTIONS.slice(TABS.length), inRest = rest.includes(mySection());
+    bar.innerHTML = TABS.map(s => secLink(s)).join("")
+      + `<button type="button" class="menu-btn" aria-haspopup="true" aria-expanded="false"${inRest ? ' aria-current="true"' : ""}>${icon("more")}<span>More</span></button>`;
+    const sec = mySection(), pages = sec ? pagesOf(sec) : [];
+    subNav.hidden = pages.length < 2 || !pages.includes(current);
+    if (sec) subNav.setAttribute("aria-label", sec.label);
+    subNav.innerHTML = subNav.hidden ? "" : pages.map(k => `<a href="${page(k).href}" data-key="${k}"${cur(page(k))}>${esc(TAB_NAME[k] || page(k).label)}</a>`).join("");
+    const on = subNav.querySelector("[aria-current]");
+    if (on) subNav.scrollLeft = on.offsetLeft - (subNav.clientWidth - on.offsetWidth) / 2;   // on a phone the row can be wider than the screen
+  }
+  drawMenus();
   root.classList.add("has-tab-bar");
   // Scrolling down a page tucks the tab bar away so there's more to read; scrolling up, or
   // reaching the bottom of the page, brings it back.
@@ -199,54 +220,74 @@
     });
   }, { passive: true });
 
-  // The sheet that rises from the tab bar with a group's pages.
-  const groupOf = k => BAR.find(b => b.key === k) || GROUPS.find(g => g.key === k) || MORE;
-  const item = p => `<a href="${p.href}" data-key="${p.key}"${cur(p)}>${icon(p.key)}<span><b>${p.label}</b><small>${p.desc}</small></span></a>`;
+  // The sheet that rises from the tab bar with the other sections.
   const sheet = document.createElement("div");
   sheet.className = "more-sheet"; sheet.hidden = true;
-  sheet.innerHTML = `<div class="more-scrim"></div><nav class="more-list" aria-label="Pages"><i class="grab"></i><div class="more-body"></div></nav>`;
+  sheet.innerHTML = `<div class="more-scrim"></div><nav class="more-list" aria-label="More sections"><i class="grab"></i><div class="more-body"></div></nav>`;
   document.body.append(sheet);
   const list = sheet.querySelector(".more-body");
-  const menuBtns = () => [...document.querySelectorAll(".menu-btn")];
-  let opener = null, openKey = null;
-  function fill(g) {
-    const secs = g.sections || [g];
-    list.innerHTML = secs.map(s => `<div class="menu-sec">${s.label ? `<h4>${s.label}</h4>` : ""}${s.pages.map(k => item(page(k))).join("")}</div>`).join("");
-    hideBlocked(list);
-    for (const sec of list.querySelectorAll(".menu-sec")) sec.hidden = [...sec.querySelectorAll("a")].every(a => a.hidden);
-    if (window.MTGHealth) markHealth(window.MTGHealth);
-  }
-  function setMenu(key, btn) {
-    const open = !!key && !(key === openKey && !sheet.hidden);
-    sheet.hidden = !open;
-    menuBtns().forEach(b => b.setAttribute("aria-expanded", open && b === btn));
-    if (open) {
-      openKey = key; opener = btn || null;
-      fill(groupOf(key));
-      (list.querySelector('[aria-current="page"]') || list.querySelector("a:not([hidden])"))?.focus({ preventScroll: true });
-    } else {
-      openKey = null;
-      if (opener) { opener.focus({ preventScroll: true }); opener = null; }
-    }
+  function setMenu(show) {
+    const btn = bar.querySelector(".menu-btn");
+    sheet.hidden = !show;
+    btn.setAttribute("aria-expanded", show);
+    if (show) {
+      list.innerHTML = SECTIONS.slice(TABS.length).map(s => secLink(s, "more")).join("");
+      if (window.MTGHealth) markHealth(window.MTGHealth);
+      (list.querySelector("[aria-current]") || list.querySelector("a"))?.focus({ preventScroll: true });
+    } else btn.focus({ preventScroll: true });
   }
   document.addEventListener("click", e => {
     const b = e.target.closest(".menu-btn");
-    if (b) { setMenu(b.dataset.group, b); return; }
+    if (b) { setMenu(sheet.hidden); return; }
     if (e.target.closest("[data-palette]")) { palette.open(); return; }
     if (e.target.closest("[data-theme-toggle]")) { cycleTheme(); return; }
-    if (!sheet.hidden && !e.target.closest(".more-list")) setMenu(null);
+    if (!sheet.hidden && !e.target.closest(".more-list")) setMenu(false);
   });
   document.addEventListener("keydown", e => {
     if (sheet.hidden) return;
-    if (e.key === "Escape") { e.stopImmediatePropagation(); setMenu(null); return; }
+    if (e.key === "Escape") { e.stopImmediatePropagation(); setMenu(false); return; }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const links = [...list.querySelectorAll("a:not([hidden])")], i = links.indexOf(document.activeElement);
+      const links = [...list.querySelectorAll("a")], i = links.indexOf(document.activeElement);
       if (!links.length) return;
       e.preventDefault();
       links[(i + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length].focus();
     }
   }, true);
-  addEventListener("resize", () => { if (!sheet.hidden && innerWidth > 700) setMenu(null); });
+  addEventListener("resize", () => { if (!sheet.hidden && innerWidth > 700) setMenu(false); });
+
+  // ---------- panels that fold ----------
+  // data-fold="name" on a panel shows only its title (and the few words in data-note) until
+  // it's opened; style.css keeps the rest out of sight from the start. Each stays the way it
+  // was left, on every device of the account. A link to something inside opens it.
+  const FOLDS = "sortr-open";
+  const readFolds = () => { try { return JSON.parse(localStorage.getItem(FOLDS) || "{}") || {}; } catch (e) { return {}; } };
+  function setFold(el, show, keep) {
+    el.classList.toggle("open", show);
+    el.querySelector(".fold-btn").setAttribute("aria-expanded", show);
+    if (keep) {
+      const f = readFolds(); if (show) f[el.dataset.fold] = 1; else delete f[el.dataset.fold];
+      try { localStorage.setItem(FOLDS, JSON.stringify(f)); } catch (e) {}
+    }
+    if (show) window.dispatchEvent(new CustomEvent("sortr-fold", { detail: el.dataset.fold }));   // charts draw to the width they have now
+  }
+  window.SortRFold = { open: el => { const f = el?.closest?.("[data-fold]"); if (f?.querySelector(".fold-btn")) setFold(f, true); } };
+  function setupFolds() {
+    const was = readFolds();
+    for (const el of document.querySelectorAll("[data-fold]")) {
+      const h = el.querySelector("h2, h3"); if (!h || el.querySelector(".fold-btn")) continue;
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "fold-btn";
+      const words = document.createElement("span"); words.className = "fold-title"; words.append(...h.childNodes); b.append(words);
+      if (el.dataset.note) { const n = document.createElement("small"); n.textContent = el.dataset.note; b.append(n); }
+      b.insertAdjacentHTML("beforeend", '<svg class="fold-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+      b.onclick = () => setFold(el, !el.classList.contains("open"), true);
+      h.append(b);
+      setFold(el, !!was[el.dataset.fold]);
+    }
+    const to = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (to && to.closest("[data-fold]")) { window.SortRFold.open(to); to.scrollIntoView({ block: "start" }); }
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", setupFolds); else setupFolds();
 
   // ---------- light / dark ----------
   // The same saved look the scanner's Customize panel writes; this only changes its theme.
@@ -336,7 +377,7 @@
     function render() {
       const q = norm(input.value.trim());
       const pages = PAGES.filter(p => !blocked.has(p.key)).map(p => ({ kind: "Pages", label: p.label, desc: p.desc, href: p.href, icon: p.key, s: q ? Math.max(score(p.label, q), score(p.desc, q) && .5) : 1 }));
-      const acts = ACTIONS.map(a => ({ kind: "Actions", ...a, href: a.to, s: q ? Math.max(score(a.label, q), score(a.words, q) && .8) : (a.to === "/scan" || a.run ? 1 : 0) }));
+      const acts = ACTIONS.filter(a => !(window.SortRManage?.who && a.to?.startsWith("/scan"))).map(a => ({ kind: "Actions", ...a, href: a.to, s: q ? Math.max(score(a.label, q), score(a.words, q) && .8) : (a.to === "/scan" || a.run ? 1 : 0) }));
       let own = [];
       if (q.length >= 2 && cards) {
         own = cards.map(c => ({ c, s: score(c.name, q) })).filter(x => x.s).sort((a, b) => b.s - a.s || (b.c.price || 0) - (a.c.price || 0)).slice(0, 8)
@@ -417,24 +458,19 @@
   window.MTGMenu = { toggle: () => palette.isOpen() ? palette.close() : palette.open(), isOpen: () => palette.isOpen() };
 
   // ---------- accounts hide pages; the check-up marks Maintenance ----------
-  let blocked = new Set();
-  function hideBlocked(scope = document) {
-    for (const k of blocked) scope.querySelectorAll(`[data-key="${k}"]`).forEach(a => a.hidden = true);
-    if (scope !== document) return;
-    // Other links to a page this account can't open (Home's machine and health tiles) stay
-    // as information but stop being links, so they don't lead to "can't open this page".
+  // Links in the page itself to a page this account can't open (Home's machine and health
+  // tiles) stay as information but stop being links, so they don't lead to "can't open this page".
+  function hideBlocked() {
     for (const k of blocked) {
       const href = PAGES.find(p => p.key === k)?.href;
-      if (href) document.querySelectorAll(`a[href="${href}"]:not([data-key])`).forEach(a => a.removeAttribute("href"));
+      if (href) document.querySelectorAll(`a[href="${href}"]:not([data-key], [data-sec])`).forEach(a => a.removeAttribute("href"));
     }
-    for (const b of menuBtns()) b.hidden = groupOf(b.dataset.group).pages.every(k => blocked.has(k));
-    for (const s of side.querySelectorAll(".side-sec[data-group]")) s.hidden = [...s.querySelectorAll("a")].every(a => a.hidden);
-    // One page left in a group (a member's Machine has only the bins): no fold for one link.
-    for (const s of side.querySelectorAll(".side-fold")) s.classList.toggle("lone", [...s.querySelectorAll("a")].filter(a => !a.hidden).length === 1);
   }
-  // How many saved cards wait on the Check scans page: a count on its link (and on More).
+  // How many saved cards wait on the Check scans page: a count on its link (and on its section, Scanner).
+  let toReview = 0;
   function markReview(n) {
-    for (const a of document.querySelectorAll('[data-key="review"]')) {
+    toReview = n;
+    for (const a of document.querySelectorAll('[data-key="review"], [data-sec="scan"]')) {
       a.querySelector(".nav-count")?.remove();
       if (n > 0) a.insertAdjacentHTML("beforeend", `<span class="nav-count" aria-label="${n} to check">${n > 99 ? "99+" : n}</span>`);
     }
@@ -445,18 +481,12 @@
   function markHealth(h) {
     const state = h.overall === "ok" || blocked.has("maintenance") ? "" : h.overall;
     const tip = state ? "Maintenance: " + h.problems.map(p => p.label + ": " + p.summary).join(" · ") : "";
-    for (const a of document.querySelectorAll('[data-key="maintenance"]')) {
-      if (state) { a.dataset.state = state; a.title = tip; } else { delete a.dataset.state; a.title = "Maintenance"; }
+    for (const a of document.querySelectorAll('[data-key="maintenance"], [data-sec="settings"], .menu-btn')) {
+      if (state) { a.dataset.state = state; if (!a.matches(".menu-btn")) a.title = tip; } else delete a.dataset.state;
     }
-    for (const b of menuBtns()) {
-      if (state && groupOf(b.dataset.group).pages.includes("maintenance")) b.dataset.state = state; else delete b.dataset.state;
-    }
-    // Folded away, the Machine row carries the dot instead.
-    const foldBtn = side.querySelector('.fold-body [data-key="maintenance"]')?.closest(".side-fold")?.querySelector(".fold-btn");
-    if (foldBtn) { if (state) foldBtn.dataset.state = state; else delete foldBtn.dataset.state; }
     if (!blocked.has("maintenance")) {
       const p = h.problems || [];
-      healthCard.hidden = false;
+      healthCard.hidden = h.overall === "ok";      // nothing wrong: nothing to say
       healthCard.dataset.state = h.overall;
       healthCard.title = tip || "Everything checks out";
       healthCard.querySelector("b").textContent = h.overall === "ok" ? "All systems good" : p.length === 1 ? p[0].label : `${p.length} to check`;
@@ -539,15 +569,11 @@
   if (here !== "/lock") setInterval(() => { if (!document.hidden && !newVersion) fetch("/api/me").catch(() => {}); }, 10 * 60000);
 
   // ---------- who's logged in ----------
-  // (An account that only looks has no scanning pages in its menu.)
-  const NEEDS = { machine: "machine", passes: "machine", calibrate: "machine", health: "machine", lights: "machine", shuffler: "machine", maintenance: "admin", scan: "scan", review: "scan", bins: "scan", history: "scan" };
-  // The page already knows what this account lacks (prefs.js): hide those links at once,
-  // before the answer below arrives.
-  blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => document.documentElement.classList.contains("lacks-" + perm)).map(([key]) => key));
   if (blocked.size) hideBlocked();
   fetch("/api/me").then(r => r.ok ? r.json() : null).then(s => {
     if (s && s.demo) {   // the public demo (demo.py): no machine or server pages, and a bar saying so
       blocked = new Set(Object.keys(NEEDS));
+      drawMenus();
       document.documentElement.classList.add("demo");
       hideBlocked();
       healthCard.hidden = true;
@@ -561,26 +587,15 @@
     }
     if (!s || !s.accounts) return;
     blocked = new Set(Object.entries(NEEDS).filter(([, perm]) => !s.perms[perm] || (perm === "machine" && s.no_machine)).map(([key]) => key));
-    if (!s.perms.machine || s.no_machine) {
-      // No sorter to set up: the Bins page is this member's own scanning piles, kept under More.
-      const b = page("bins");
-      b.label = "Scan piles"; b.desc = "Where each card goes when you scan";
-      GROUPS[1].pages = GROUPS[1].pages.filter(k => k !== "bins");
-      GROUPS[0].pages.unshift("bins");
-      const a = side.querySelector('.fold-body a[data-key="bins"]');
-      if (a) {
-        a.title = b.label; a.querySelector("span").textContent = b.label;
-        side.querySelector('[data-group="g-extra"] .fold-body').prepend(a);
-        if (current === "bins") setFold(side.querySelector('[data-group="g-extra"]'), true);
-      }
-    }
+    if (!s.perms.machine || s.no_machine) noMachine();
+    drawMenus(); markReview(toReview);
     hideBlocked();
     window.MTGMe = s;
     if (window.MTGHealth) markHealth(window.MTGHealth);
     if (blocked.has("maintenance")) healthCard.hidden = true;
     if (!s.me) return;
     const chip = document.createElement("a");
-    chip.className = "who-chip"; chip.href = "/settings"; chip.title = `Logged in as ${s.me.name}: your account`;
+    chip.className = "who-chip"; chip.href = "/settings"; chip.title = managing ? `In ${s.me.name}'s account` : `Logged in as ${s.me.name}: your account`;
     const initial = document.createElement("i"), name = document.createElement("b");
     initial.textContent = (s.me.name || s.me.username).slice(0, 1).toUpperCase(); name.textContent = s.me.name;
     chip.append(initial, name);
