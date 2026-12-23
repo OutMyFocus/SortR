@@ -89,16 +89,12 @@
     </section>
 
     <!-- the parts of the machine -->
-    <section class="status-row panel" aria-label="Machine status" data-needs="machine">
-      <a class="status" href="/scan" id="stCamera"><span class="ico"><svg><use href="#i-camera" /></svg></span><span class="txt"><b>Camera</b><small>…</small></span><i class="dot"></i></a>
-      <a class="status" href="/machine" id="stServos"><span class="ico"><svg><use href="#i-chip" /></svg></span><span class="txt"><b>Servo board</b><small>…</small></span><i class="dot"></i></a>
-      <a class="status" href="/machine" id="stFeeder"><span class="ico"><svg><use href="#i-feed" /></svg></span><span class="txt"><b>Feeder</b><small>…</small></span><i class="dot"></i></a>
-      <a class="status" href="/maintenance" id="stHealth"><span class="ico"><svg><use href="#i-pulse" /></svg></span><span class="txt"><b>Pi health</b><small>…</small></span><i class="dot"></i></a>
-    </section>
-
-    <!-- for whoever runs the server: is there a backup to go back to? -->
-    <section class="status-row backup-row panel" id="backupRow" data-needs="admin" hidden>
-      <a class="status" href="/maintenance#keptBox" id="stBackup"><span class="ico"><svg><use href="#i-safe" /></svg></span><span class="txt"><b>Last good backup</b><small>…</small></span><i class="dot"></i></a>
+    <section class="status-row panel" aria-label="Machine and backups">
+      <a class="status" href="/scan" id="stCamera" data-needs="machine"><span class="ico"><svg><use href="#i-camera" /></svg></span><span class="txt"><b>Camera</b><small>…</small></span><i class="dot"></i></a>
+      <a class="status" href="/machine" id="stServos" data-needs="machine"><span class="ico"><svg><use href="#i-chip" /></svg></span><span class="txt"><b>Servo board</b><small>…</small></span><i class="dot"></i></a>
+      <a class="status" href="/machine" id="stFeeder" data-needs="machine"><span class="ico"><svg><use href="#i-feed" /></svg></span><span class="txt"><b>Feeder</b><small>…</small></span><i class="dot"></i></a>
+      <a class="status" href="/maintenance" id="stHealth" data-needs="machine"><span class="ico"><svg><use href="#i-pulse" /></svg></span><span class="txt"><b>Pi health</b><small>…</small></span><i class="dot"></i></a>
+      <a class="status" href="/maintenance#keptBox" id="stBackup" data-needs="admin" hidden><span class="ico"><svg><use href="#i-safe" /></svg></span><span class="txt"><b>Last good backup</b><small>…</small></span><i class="dot"></i></a>
     </section>
 
     <!-- the collection in numbers -->
@@ -114,20 +110,9 @@
         <div class="panel-head"><h3>Value over time</h3><div class="seg small" id="rangeSeg"><button data-v="7" aria-pressed="false">7 days</button><button data-v="30" aria-pressed="true">30 days</button><button data-v="all" aria-pressed="false">All</button></div></div>
         <div class="line-chart" id="valueChart"></div>
       </div>
-      <div class="panel chart-panel">
-        <div class="panel-head"><h3>Colors</h3><div class="seg small" id="colorSeg"><button data-v="value" aria-pressed="true">Value</button><button data-v="cards" aria-pressed="false">Cards</button></div></div>
-        <div class="donut-wrap" id="colorChart"></div>
-      </div>
-    </section>
-
-    <section class="home-grid even">
-      <div class="panel chart-panel">
-        <div class="panel-head"><h3>Cards scanned, last 14 days</h3><a class="more-link" href="/history">History<svg><use href="#i-arrow" /></svg></a></div>
-        <div class="day-bars" id="dayBars"></div>
-      </div>
-      <div class="panel insights-panel">
-        <div class="panel-head"><h3><svg class="spark-ico"><use href="#i-spark" /></svg>Insights</h3><span class="sub">worked out from your cards</span></div>
-        <div class="insights" id="insights"></div>
+      <div class="panel">
+        <div class="panel-head"><h3>Price changes</h3><div class="seg small" id="moverSeg" aria-label="Price changes over"><button data-v="week" aria-pressed="true">This week</button><button data-v="scan" aria-pressed="false">Since scanned</button></div></div>
+        <div class="rank" id="moverList"></div>
       </div>
     </section>
 
@@ -136,26 +121,33 @@
       <div class="strip" id="recent"></div>
     </section>
 
-    <section class="home-grid three">
+    <!-- the rest of the numbers, one tap away -->
+    <section class="fold-group" data-fold="home-more" data-note="Insights, colors, scan days and top cards">
+      <h2>More about your collection</h2>
+      <div class="home-grid even">
+      <div class="panel insights-panel">
+        <div class="panel-head"><h3><svg class="spark-ico"><use href="#i-spark" /></svg>Insights</h3><span class="sub">worked out from your cards</span></div>
+        <div class="insights" id="insights"></div>
+      </div>
+      <div class="panel chart-panel">
+        <div class="panel-head"><h3>Colors</h3><div class="seg small" id="colorSeg"><button data-v="value" aria-pressed="true">Value</button><button data-v="cards" aria-pressed="false">Cards</button></div></div>
+        <div class="donut-wrap" id="colorChart"></div>
+      </div>
+      </div>
+      <div class="home-grid three">
+      <div class="panel chart-panel">
+        <div class="panel-head"><h3>Cards scanned, last 14 days</h3><a class="more-link" href="/history">History<svg><use href="#i-arrow" /></svg></a></div>
+        <div class="day-bars" id="dayBars"></div>
+      </div>
       <div class="panel">
         <div class="panel-head"><h3>Most valuable</h3><a class="more-link" href="/collection">All<svg><use href="#i-arrow" /></svg></a></div>
         <div class="rank" id="topList"></div>
-      </div>
-      <div class="panel">
-        <div class="panel-head"><h3>Price changes</h3><div class="seg small" id="moverSeg" aria-label="Price changes over"><button data-v="week" aria-pressed="true">This week</button><button data-v="scan" aria-pressed="false">Since scanned</button></div></div>
-        <div class="rank" id="moverList"></div>
       </div>
       <div class="panel" data-needs="machine">
         <div class="panel-head"><h3>Bins</h3><a class="more-link" href="/bins">Rules<svg><use href="#i-arrow" /></svg></a></div>
         <div class="bin-rows" id="binRows"></div>
       </div>
-    </section>
-
-    <section class="shortcuts" aria-label="More">
-      <a class="panel shortcut" href="/decks"><span class="sc-ico"><svg><use href="#i-deck" /></svg></span><span><b>Decks</b><small id="scDecks">Check a decklist against your cards</small></span></a>
-      <a class="panel shortcut" href="/wishlist"><span class="sc-ico"><svg><use href="#i-heart" /></svg></span><span><b>Wishlist</b><small id="scWish">Cards you want</small></span></a>
-      <a class="panel shortcut" href="/history" data-needs="scan"><span class="sc-ico"><svg><use href="#i-clock" /></svg></span><span><b>History</b><small id="scHistory">Past scanning sessions</small></span></a>
-      <a class="panel shortcut" href="/news"><span class="sc-ico"><svg><use href="#i-news" /></svg></span><span><b>News</b><small>New sets, previews and bans</small></span></a>
+      </div>
     </section>
   </main>
 
