@@ -58,6 +58,10 @@ from .machine import SENSORS_OFF, PusherOff, claim, release
 
 log = logging.getLogger(__name__)
 
+GATE_STUCK = ("gate 1 keeps reading a card. If the module is empty, its sensor is set too sensitive: turn "
+              "gate 1's blue screw counter-clockwise a little at a time until Calibrate > Sensors shows it "
+              "clear with nothing on the module (lay a card on it: it should read card), then press Start again")
+
 DIMMED = "dimmed"           # _dim_lights: the bars were dimmed with Lights.dim
 
 
@@ -486,7 +490,14 @@ class SortRun:
             raise StopHere(SENSORS_OFF)
         empty = None
         if gate:
-            # a card is lying there already (put on by hand, or it came out late): sort that one
+            # a card is lying there already (put on by hand, or it came out late): sort that one.
+            # Unless the camera sees the bed bare: then the gate's sensor is reading "card" over
+            # nothing, and the run would tip its flaps on an empty module card after card
+            # without ever feeding (Nic, 2026-12-20: "it's reading that there's a card in gate 1
+            # when there's not").
+            if self._camera_sees_bare(card):
+                health.event("sort", "Gate 1 reads a card, but the camera sees the bare bed: run stopped", "warn")
+                raise StopHere(GATE_STUCK)
             fed = {"result": "landed", "pulses": 0, "seconds": 0.0, "already": True}
         else:
             empty = self._module_picture()       # the empty module, to tell later that the card has gone
@@ -540,6 +551,13 @@ class SortRun:
                 break
             health.event("sort", f"Card {card['n']} is still {where} after the push: pushing again", "warn")
         out.update({"bin": bin_no, "dropped": dropped, "drop_tries": tries})
+        if fed.get("already") and (not dropped or card.get("gate_overruled")):
+            # Nothing was fed: gate 1 already read a card, and it still does after the flap
+            # tipped. A real card would have left (or the camera would see it there): the
+            # sensor is stuck on "card". Stop, or the next card goes the same way, for ever.
+            card.update({"result": out["result"], "bin": bin_no, "dropped": dropped, "drop_tries": tries})
+            health.event("sort", "Gate 1 still reads a card after the flap tipped on a card that was never fed: run stopped", "warn")
+            raise StopHere(GATE_STUCK)
         return out
 
     def _keep_picture(self, card: dict):

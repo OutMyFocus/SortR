@@ -2070,6 +2070,33 @@ def test_mault_sort_run_sorts_a_card_already_in_the_gate_without_feeding(mault_o
     assert len(module.drops) == 1 and module.feeds == []
 
 
+def test_mault_sort_run_stops_when_gate_1_reads_a_card_over_an_empty_module(mault_one, machine, monkeypatch):
+    """Nic, 2026-12-20: "it's reading that there's a card in gate 1 when there's not". The
+    run took it for a card already lying there, tipped the flap on nothing, and did the same
+    for the next "card" without ever feeding. It now stops and says to turn the blue screw."""
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=3, stuck=True)
+    module.in_gate = True                                          # the sensor reads "card" all the time
+    client.post("/api/machine/sort", json={})
+    d = sort_done(client)
+    assert "blue screw" in d["done"] and "gate 1" in d["done"], d
+    assert module.feeds == [] and len(module.drops) == config.MAULT_DROP_TRIES
+    assert len(d["cards"]) == 1
+
+
+def test_mault_sort_run_stops_at_once_when_the_camera_sees_the_bed_bare_under_a_card_reading_gate(
+        mault_one, machine, monkeypatch):
+    from mtgscanner.sort_run import SortRun
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=3)
+    module.in_gate = True
+    monkeypatch.setattr(SortRun, "_camera_sees_bare", lambda self, card=None: True)
+    client.post("/api/machine/sort", json={})
+    d = sort_done(client)
+    assert "blue screw" in d["done"], d
+    assert module.feeds == [] and module.drops == []
+
+
 def test_mault_sort_run_needs_the_gate_sensor(mault_one, machine, monkeypatch):
     client = mault_one
     module = FakeModule(machine, monkeypatch, fitted=False)
