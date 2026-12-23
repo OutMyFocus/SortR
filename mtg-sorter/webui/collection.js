@@ -964,7 +964,7 @@
     // Home links here with one filter set (/collection?color=U, ?bin=3); applied once the lists are filled.
     var linked = { fColor: ps.get("color"), fBin: ps.get("bin"), fRarity: ps.get("rarity"), fSet: ps.get("set"), fFoil: ps.get("foil"),
       fTag: ps.get("tag"), fPlace: ps.get("place"), fCond: ps.get("cond"), fLang: ps.get("lang"), fProxy: ps.get("proxy") }; }
-  // On a phone the charts and the top cards fold away, so the cards come first (remembered).
+  // The charts and the top cards fold away, so the cards come first (remembered).
   const FOLD_KEY = "mtg-coll-charts";
   function showCharts(open) {
     document.querySelector("main.coll").classList.toggle("charts-open", open);
@@ -978,7 +978,12 @@
   };
   try { showCharts(localStorage.getItem(FOLD_KEY) === "open"); } catch (e) {}
   $("emptyAdd").onclick = () => openAdd();
-  $("emptyImport").onclick = () => $("sources").scrollIntoView({ behavior: "smooth", block: "start" });
+  function toImport(behavior = "smooth") { window.SortRFold?.open($("sources")); $("sources").scrollIntoView({ behavior, block: "start" }); }
+  $("emptyImport").onclick = $("importBtn").onclick = () => toImport();
+  // The More menu shuts after a pick, a click elsewhere or Esc.
+  const moreActs = $("moreActs");
+  document.addEventListener("click", e => { if (moreActs.open && (!moreActs.contains(e.target) || e.target.closest(".more-pop"))) moreActs.open = false; });
+  moreActs.addEventListener("keydown", e => { if (e.key === "Escape" && moreActs.open) { moreActs.open = false; moreActs.querySelector("summary").focus(); } });
 
   // The search palette's "Export the collection" and "Add a card" land here as #export / #add.
   load().then(() => {
@@ -988,7 +993,7 @@
     else renderChips();
     if (location.hash === "#export" && data) openExport();
     else if (location.hash === "#add" && !readOnly()) openAdd();
-    else if (location.hash === "#import") $("sources").scrollIntoView({ block: "start" });   // Home's "Bring a list from another app"
+    else if (location.hash === "#import") toImport("auto");   // Home's "Bring a list from another app"
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
     syncUrl();   // drops any filter that didn't match (a set no longer in the collection)
   });

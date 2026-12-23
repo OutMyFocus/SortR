@@ -559,6 +559,7 @@
       if (want !== MODE) { MODE = want; js = await api(BASE()); }
       saved = null; $("binCards").innerHTML = "";
       take(js, { isSaved: true }); renderWanted(true);
+      if (draft.wanted.on) window.SortRFold?.open($("wantedPanel"));   // in use: in view
       $("setups").open = !js.custom;     // first time here: the ready-made setups are the way in
       history.replaceState(null, "", piles() ? "#piles" : location.pathname + location.search);
     } catch (e) {
