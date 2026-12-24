@@ -31,7 +31,7 @@
     constructed = !looksCommander && size >= 40;
     // The Decks page shows the builder's tabs (checks, upgrades, test hand) only when they fit.
     const active = looksCommander || constructed;
-    window.DECKS?.builder?.(active, !!deck.commander);
+    window.DECKS?.builder?.(active, looksCommander);
     if (!active) return;
     const ci = V.cmdCI(deck), ch = constructed ? V.constructedChecks(deck) : V.deckChecks(deck), st = V.deckStats(deck);
     $("bTitle").textContent = constructed ? "Deck checks" : "Commander checks";
@@ -155,6 +155,7 @@
 
   // For the upgrade path (upgrades.js): make swaps, each [card to cut, card to add].
   window.BUILDER = {
+    commander(name) { write([{ commander: name }], `${name} is now the commander`); },   // for the upgrade path's question
     add(name) { read(); add(name); },   // for the combos panel (combos.js)
     apply(pairs, msg) {
       read();
