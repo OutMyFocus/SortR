@@ -19,6 +19,7 @@
 .rule2 .tools svg { width: 15px; height: 15px; }
 .rule2 .r-say { font-size: .86rem; color: var(--muted); line-height: 1.4; }
 .rule2 .r-say b { color: var(--text); font-weight: 600; }
+.rule2 .r-note { padding: 6px 10px; border-radius: 8px; font-size: .84rem; color: var(--muted); border: 1px dashed var(--line); }
 .rule2 .r-warn { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 8px; font-size: .86rem; line-height: 1.4; background: color-mix(in srgb, #e8a33d 16%, transparent); border: 1px solid color-mix(in srgb, #e8a33d 55%, transparent); }
 .r-match { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .88rem; color: var(--muted); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }

@@ -250,8 +250,26 @@
     });
     return out;
   }
+  // A type condition set to "all of" types no card has together (Nic, 2026-12-24: his bin 5
+  // rule asked for Land AND Basic AND Token, so no card ever went there, and in a deck too).
+  const SPELLS = ["Instant", "Sorcery"], PERMANENT = ["Creature", "Artifact", "Enchantment", "Planeswalker", "Land", "Battle"];
+  function clash(types) {
+    const has = t => types.includes(t);
+    if (has("Instant") && has("Sorcery")) return "Instant and Sorcery";
+    for (const sp of SPELLS) for (const p of PERMANENT) if (has(sp) && has(p)) return `${sp} and ${p}`;
+    if (has("Basic") && has("Token")) return "Basic and Token";
+    if (has("Basic")) { const odd = types.find(t => !["Basic", "Land", "Snow", "Legendary"].includes(t)); if (odd) return `Basic and ${odd}`; }
+    if (has("Token") && has("Land")) return "Token and Land";
+    return "";
+  }
+  function impossible(r) {
+    if (r.match === "any") return r.conds.length && r.conds.every(c => !c.not && c.f === "type" && c.mode === "all" && clash(c.types)) ? r.conds.map(c => clash(c.types))[0] : "";
+    const c = r.conds.find(c => !c.not && c.f === "type" && c.mode === "all" && clash(c.types));
+    return c ? clash(c.types) : "";
+  }
   function renderRules() {
     const hits = info.rule_hits || [], under = shadowed();
+    const owned = Object.values(info.preview || {}).reduce((n, b) => n + (b.cards || 0), 0);
     $("rules").innerHTML = draft.rules.length ? draft.rules.map((r, i) => `<div class="rule2${r.on ? "" : " off"}" data-i="${i}" style="--c: var(--bin${r.bin})">
       <div class="r-head">
         <span class="no">${i + 1}</span>
@@ -266,7 +284,9 @@
         </span>
       </div>
       <div class="r-say">${sayRule(r)} <span>→ ${W()} ${r.bin}</span></div>
-      ${under[i] ? `<div class="r-warn"><b>This rule never gets a card.</b> The price rules above it take every card that has a price first: rules are checked from the top. <button type="button" class="btn" data-top>Move it to the top</button></div>` : ""}
+      ${under[i] ? `<div class="r-warn"><b>This rule never gets a card.</b> The price rules above it take every card that has a price first: rules are checked from the top. <button type="button" class="btn" data-top>Move it to the top</button></div>`
+        : r.on && impossible(r) ? `<div class="r-warn"><b>This rule never gets a card.</b> It asks for cards that are ${esc(impossible(r))} at the same time, and no card is both. To catch either kind, set the card type to <b>any of</b>. <button type="button" class="btn" data-anyof>Change it to any of</button></div>`
+        : r.on && owned && !hits[i] ? `<div class="r-note">None of your ${owned.toLocaleString()} cards fit this rule. If that's not what you meant, check “any” and “all” here.</div>` : ""}
       ${r.conds.length > 1 ? `<div class="r-match">Cards that match
         <span class="seg"><button type="button" data-match="all" aria-pressed="${r.match !== "any"}">all</button><button type="button" data-match="any" aria-pressed="${r.match === "any"}">any</button></span>
         of these</div>` : ""}
@@ -335,6 +355,7 @@
     else if (match) r.match = match.dataset.match;
     else if (cdel) r.conds.splice(+cdel.closest(".cond2").dataset.j, 1);
     else if (t.closest("[data-top]")) draft.rules.unshift(draft.rules.splice(i, 1)[0]);
+    else if (t.closest("[data-anyof]")) r.conds.forEach(c => { if (!c.not && c.f === "type" && c.mode === "all" && clash(c.types)) c.mode = "any"; });
     else if (move) { const j = i + +move.dataset.move; [draft.rules[i], draft.rules[j]] = [draft.rules[j], draft.rules[i]]; }
     else if (dup) draft.rules.splice(i + 1, 0, clone(r));
     else if (del) draft.rules.splice(i, 1);
