@@ -122,11 +122,31 @@ window.UPGRADES = (() => {
     return bits.join(" · ");
   }
 
+  // A Commander deck pasted without saying which card is the commander (most sites copy it that
+  // way): the panel asks, and one press on the right card answers. The cards that could lead
+  // this deck come first: a commander's colors cover every card's, and lists often start with it.
+  function leaders(d) {
+    const cards = d.list.map(([n]) => V.lookup(n)).filter(Boolean), colors = new Set(cards.flatMap(c => [...c.ci]));
+    const can = c => { const t = c.t.split(" // ")[0]; return /Legendary/.test(t) && /Creature|Vehicle|Spacecraft/.test(t) || /can be your commander/i.test(c.o); };
+    const all = cards.filter(can), fits = all.filter(c => [...colors].every(x => c.ci.includes(x)));
+    return fits.length ? fits : all;
+  }
+  function ask(d) {
+    last = null; $("uSrc").textContent = ""; $("uFit").innerHTML = $("uNotes").innerHTML = "";
+    if (!S.cards) { $("uSteps").innerHTML = '<p class="sub">The upgrade path needs the card database. It loads above.</p>'; return; }
+    const found = leaders(d);
+    $("uSteps").innerHTML = `<div class="upg-ask"><h4>Which card is the commander?</h4>
+      <p class="sub">${found.length ? "The list doesn't say, and upgrades depend on it. Pick it once and they show here."
+        : "The list doesn't say, and upgrades depend on it. On the Cards tab, type its name in the Add a card box and press Set commander."}</p>
+      <div class="upg-leads">${found.map(c => `<button class="btn ghost" data-lead="${esc(c.n)}">${esc(c.n)} ${V.pips(c.ci)}</button>`).join("")}</div></div>`;
+  }
+
   function render(d) {
     deck = d; const box = $("upg"); if (!box) return;
     const cmdName = d.commander;
-    if (!cmdName) { box.hidden = true; return; }
     box.hidden = false;
+    $("upg").classList.toggle("asking", !cmdName);
+    if (!cmdName) { ask(d); return; }
     if (!S.cards) { $("uSteps").innerHTML = '<p class="sub">The upgrade path needs the card database. It loads above.</p>'; $("uFit").innerHTML = ""; $("uSrc").textContent = ""; return; }
     $("uSteps").innerHTML = last && norm(last.cmd) === norm(cmdName) ? $("uSteps").innerHTML : '<p class="sub">Looking at what other decks with this commander play…</p>';
     fetchRecs(cmdName).then(info => { if (deck === d) draw(d, info); });
@@ -181,6 +201,7 @@ window.UPGRADES = (() => {
 
   const toBuy = s => s.part.filter(x => !x.add.own);
   $("uSteps").addEventListener("click", async e => {
+    const lead = e.target.closest("[data-lead]"); if (lead) return window.BUILDER.commander(lead.dataset.lead);
     const sw = e.target.closest("[data-swap]"), st = e.target.closest("[data-step]"), sh = e.target.closest("[data-shop]"), wi = e.target.closest("[data-wish]");
     if (sw) { const x = swaps[+sw.dataset.swap]; window.BUILDER.apply([[x.cut.n, x.add.c.n]], `Swapped ${x.cut.n} for ${x.add.c.n}`); }
     if (st) { const s = steps[+st.dataset.step]; window.BUILDER.apply(s.part.map(x => [x.cut.n, x.add.c.n]), `Made ${s.part.length} swaps`); }

@@ -265,7 +265,8 @@ Then open **http://localhost:5000** in your browser. You get:
   sooner. It compares the deck with what EDHREC's decks for the same commander play (kept on the
   Pi for a week, in data/edhrec/), or with the most played Commander cards when EDHREC can't be
   reached. Set a most-per-card budget, keep Game Changers out, and press **Swap** or **Make
-  these swaps** to change the deck.
+  these swaps** to change the deck. When a pasted list doesn't say which card is the commander,
+  the tab asks, and one press on the right card is enough.
   **Build a deck from your cards** (on the Decks page, under the open deck) suggests Commander decks your
   collection can make, best first: for each commander you own, and the most played ones you
   don't, it picks your cards that fit its colors and theme (a creature type like Goblins, go wide

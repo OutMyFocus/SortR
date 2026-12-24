@@ -11,7 +11,7 @@
   const DRAFT_KEY = MANAGED ? "managed-deck-draft:" + MANAGED : "mtg-deck-draft", VIEW_KEY = "mtg-deck-view";
   const VIEWS = ["pics", "list", "type"];
   let decks = [], currentId = null, result = null, show = "all", toastT, view = "pics", tab = "list";
-  let stale = false, checkSeq = 0, checkT = null, builderOn = false, hasCommander = false, vaultReady = false, heroArt = "";
+  let stale = false, checkSeq = 0, checkT = null, builderOn = false, commanderDeck = false, vaultReady = false, heroArt = "";
   let site = "", metaHtml = null, openedBy = null;
   try { const v = localStorage.getItem(VIEW_KEY); if (VIEWS.includes(v)) view = v; } catch (e) {}
 
@@ -43,15 +43,16 @@
     const v = V(), out = { lead: "", count: 0, pips: "", commander: false, format: "", own: null, need: 0 };
     if (!v) return out;
     const p = v.parseDeck(text);
-    out.commander = !!p.commander;
     out.lead = p.commander || (p.list[0] && p.list[0][0]) || "";
     out.count = p.list.reduce((s, x) => s + x[1], 0) + v.cmds(p).length;
+    // Around 100 cards is a Commander deck too when its list doesn't say who leads it (as builder.js counts it).
+    out.commander = !!p.commander || p.list.reduce((s, x) => s + x[1], 0) >= 90;
     if (v.S.cards && out.count) {
       let ci = v.cmdCI(p);
       if (!ci) { ci = new Set(); for (const [n] of p.list) { const c = v.lookup(n); if (c) for (const x of c.ci) ci.add(x); } }
       out.pips = v.pips([..."WUBRG"].filter(c => ci.has(c)).join(""));
       // A 60-card deck says the first format every card is legal in (Standard, Pioneer, Modern…).
-      if (!p.commander && out.count >= 40) out.format = v.constructedChecks(p).legal[0] || "";
+      if (!out.commander && out.count >= 40) out.format = v.constructedChecks(p).legal[0] || "";
     }
     if (vaultReady && out.count) { const st = v.deckStats({ ...p, proxied: !!proxied }); out.own = st.own; out.need = st.need.length; }
     return out;
@@ -175,9 +176,9 @@
   }
   function allowed() {
     if (!hasCards()) return ["list"];
-    return ["cards", ...(builderOn ? ["checks"] : []), ...(builderOn && hasCommander ? ["upgrades"] : []), ...(builderOn ? ["test"] : []), "list"];
+    return ["cards", ...(builderOn ? ["checks"] : []), ...(builderOn && commanderDeck ? ["upgrades"] : []), ...(builderOn ? ["test"] : []), "list"];
   }
-  // Show what fits this deck: the builder's tabs need 40 cards or a commander, upgrades a commander.
+  // Show what fits this deck: the builder's tabs need 40 cards or a commander, upgrades a Commander deck (upgrades.js asks which card leads it when the list doesn't say).
   function syncTabs() {
     const can = allowed();
     if (!can.includes(tab)) tab = can[0];
@@ -445,7 +446,7 @@
       return x ? x.image : "";
     },
     // The builder says whether its tools fit this list (40 cards or more, or a commander).
-    builder(on, commander) { builderOn = !!on; hasCommander = !!commander; syncTabs(); },
+    builder(on, commander) { builderOn = !!on; commanderDeck = !!commander; syncTabs(); },
     // Your cards, the prices or the card list arrived: the shelf and the top can say more.
     refresh() { vaultReady = true; renderDecks(); renderHero(); },
     toDeck,
