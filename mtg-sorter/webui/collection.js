@@ -3,6 +3,8 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const money = v => v == null ? "No price" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
+  // A card no Canadian store gave a price for: the converted US price, marked as an estimate
+  const priceOf = c => (c.estimate ? "≈ " : "") + money(c.price);
   const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + money(Math.abs(v));
   const small = url => url ? url.replace("version=grid", "version=thumb") : "";
   // The small picture where it's enough, the sharp one on a phone's screen or a big tile:
@@ -188,7 +190,7 @@
     const on = selecting && picked.has(c.key);
     return `<button class="tile${c.foil ? " foil" : ""}${c.proxy ? " proxy" : ""}${on ? " picked" : ""}${extra}" data-key="${esc(c.key)}" title="${esc(c.name)}"${selecting && !extra ? ` aria-pressed="${on}"` : ""}>
       <span class="art">${picture(c, sizes)}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ""}${c.foil ? '<span class="foil-badge">FOIL</span>' : ""}${badges(c)}${proxyBadge(c)}${selecting && !extra ? PICK_MARK : ""}</span>
-      <b>${esc(c.name)}</b><span>${esc(c.set)} #${esc(c.number)}<em>${money(c.price)}</em></span></button>`;
+      <b>${esc(c.name)}</b><span>${esc(c.set)} #${esc(c.number)}<em>${priceOf(c)}</em></span></button>`;
   }
   function renderTop() {
     const top = data.summary.top.map(byKey).filter(Boolean);
@@ -345,7 +347,7 @@
         <td class="hide-sm">${esc(c.set)} #${esc(c.number)}</td>
         <td class="rar hide-sm">${esc(c.rarity)}</td>
         <td class="qty-cell"><button data-step="-1" aria-label="One fewer"><svg><use href="#i-minus"/></svg></button><b>${c.qty}</b><button data-step="1" aria-label="One more"><svg><use href="#i-plus"/></svg></button></td>
-        <td class="num">${money(c.price)}</td>
+        <td class="num"${c.estimate ? ` title="Estimate from the US price: no Canadian store price yet"` : ""}>${priceOf(c)}</td>
         <td class="num mtl-cell">${window.Montreal ? Montreal.cell(c) : ""}</td>
         <td class="num hide-sm">${c.value == null ? "" : money(c.value)}</td>
         <td class="num chg hide-sm ${c.change > 0 ? "up" : c.change < 0 ? "down" : ""}">${c.change ? signed(c.change) : ""}</td>
@@ -375,9 +377,9 @@
       if (p >= pages) return '<div class="binder-page blank" aria-hidden="true"></div>';
       return `<div class="binder-page" aria-label="Page ${p + 1}">${cards.map(c => {
         const on = selecting && picked.has(c.key);
-        return `<button class="pocket${c.foil ? " foil" : ""}${c.proxy ? " proxy" : ""}${on ? " picked" : ""}" data-key="${esc(c.key)}" title="${esc(c.name)} · ${esc(c.set)} #${esc(c.number)} · ${esc(money(c.price))}"${selecting ? ` aria-pressed="${on}"` : ""}>
+        return `<button class="pocket${c.foil ? " foil" : ""}${c.proxy ? " proxy" : ""}${on ? " picked" : ""}" data-key="${esc(c.key)}" title="${esc(c.name)} · ${esc(c.set)} #${esc(c.number)} · ${esc(priceOf(c))}"${selecting ? ` aria-pressed="${on}"` : ""}>
           ${picture(c, "(max-width: 900px) 30vw, 180px")}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ""}${c.foil ? '<span class="foil-badge">FOIL</span>' : ""}${badges(c)}${proxyBadge(c)}${selecting ? PICK_MARK : ""}
-          <span class="pocket-price">${esc(money(c.price))}</span></button>`;
+          <span class="pocket-price">${esc(priceOf(c))}</span></button>`;
       }).join("")}${'<span class="pocket empty" aria-hidden="true"></span>'.repeat(POCKETS - cards.length)}<small class="page-no">${p + 1}</small></div>`;
     };
     const first = at * pps, last = Math.min(pages, first + pps);
@@ -584,9 +586,9 @@
     $("dImg").alt = c.name;
     $("dArt").classList.toggle("foil", c.foil);
     $("dSet").textContent = `${c.set_name || c.set} · ${c.set} #${c.number}${c.rarity ? " · " + c.rarity : ""}`;
-    $("dPrice").textContent = money(c.price) + (!c.proxy && c.qty > 1 && c.value != null ? `  ×${c.qty} = ${money(c.value)}` : "");
+    $("dPrice").textContent = priceOf(c) + (!c.proxy && c.qty > 1 && c.value != null ? `  ×${c.qty} = ${money(c.value)}` : "");
     $("dSource").textContent = c.proxy ? "Proxy: that's the real card's price, not counted in your collection's value" : "";
-    if (!c.proxy) $("dSource").textContent = c.price_source || "";
+    if (!c.proxy) $("dSource").textContent = (c.estimate ? "Estimate, no Canadian store price yet. " : "") + (c.price_source || "");
     renderSpark(c);
     window.Montreal?.show($("dMontreal"), c);
     const facts = [

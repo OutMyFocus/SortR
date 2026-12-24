@@ -223,7 +223,10 @@ def add_montreal_routes(app, scanner, montreal: Montreal | None = None):
         if "★" in number and live is not None and hasattr(live, "finishes_at"):
             base = live.finishes_at(set_code, number.replace("★", ""))   # what the number without the star is
         missed = []
-        stores, fresh = montreal.lookup(name, set_code, set_name, number, foil, missed=missed, base_finishes=base)
+        # A printing that only comes in foil is a foil, whatever the page has ticked.
+        made = live.finishes(card.id) if card is not None and hasattr(live, "finishes") else None
+        stores, fresh = montreal.lookup(name, set_code, set_name, number, ca_prices.made_foil(foil, made),
+                                        missed=missed, base_finishes=base)
         if fresh and card is not None:
             keep(scanner, printing_key(card.name, card.set_code, card.collector_number, foil), stores, missed)
         if not stores and missed:   # the stores didn't answer: fall back to this week's prices

@@ -38,7 +38,7 @@ from dataclasses import dataclass
 # The version of these matching rules. A printing's price saved under older rules might be
 # another printing's, so it's thrown out and looked up again (ca_prices.printings_of).
 # Raise it whenever the rules get stricter.
-RULES = 2
+RULES = 3
 
 FAILED = object()      # find(): the store didn't answer (not "the store doesn't list it")
 MAX_PAGES = 6          # product pages read for one card at one store
@@ -468,10 +468,13 @@ def find(shop, store: str, host: str, want: Want):
     state = {"pages": 0, "unread": False}
 
     def read(handle: str, product: dict | None = None) -> bool:
-        """Read one product page and keep its copies of this printing. False if it didn't load."""
+        """Read one product and keep its copies of this printing. False if it didn't load.
+        A search that already brought the product's copies saves reading its page."""
         seen.add(handle)
-        state["pages"] += 1
-        page = shop.page(host, handle)
+        page = (product or {}).get("page")
+        if not page:
+            state["pages"] += 1
+            page = shop.page(host, handle)
         if not page:
             state["unread"] |= page is None   # (an empty page: the store has no such product)
             return False
@@ -503,7 +506,7 @@ def find(shop, store: str, host: str, want: Want):
             if other_finish(store, title, want.foil):
                 seen.add(handle)
                 others.append(handle)    # not this finish, but this finish may live one step away
-            elif state["pages"] >= MAX_PAGES:
+            elif state["pages"] >= MAX_PAGES and not p.get("page"):
                 state["unread"] = True   # too many look-alikes to read them all: don't guess
             else:
                 read(handle, p)

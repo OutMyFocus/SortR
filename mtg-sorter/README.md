@@ -500,10 +500,11 @@ in `mtgscanner/config.py`. Defaults:
 Once a week the app checks the Near Mint price of every card in your collection, decks,
 wishlist and trade binder at Face to Face Games (the main price), then 401 Games, The Mythic
 Store, Hobbiesville, Card Brawlers and L'Univers de la Carte, and saves them in `data/vault_prices.json`. Every printing
-you own also gets its own price (up to 2,000 printings, the most valuable first), and that
-is the price your card is valued at. Between the weekly checks, every day, the printings worth
-$5 or more are looked up again, and so are cards added since the last check (scanned, imported
-or typed in), so a new card gets its store price the next day instead of waiting a week:
+you own also gets its own price (up to 8,000 printings, the most valuable first), and that
+is the price your card is valued at. Between the weekly checks, the printings worth $1 or more
+are looked up again every day, and cards you add (scanned, imported or typed in) get their
+store price within about an hour. The stores are asked through Shopify's public Storefront API,
+which answers with every copy a store has in one request:
 
 1. **Face to Face Games' price for that exact printing**, in stock or sold out.
 2. If Face to Face Games doesn't list that printing: the next Montreal store that does

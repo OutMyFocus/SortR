@@ -11,9 +11,13 @@ Hobbiesville's. Everything is saved to data/vault_prices.json, which the scanner
 bins and every page use (see vault_prices.py). Last week's main prices are kept as "prev"
 for the price trends.
 
-The stores all run on Shopify, whose search and product pages answer in JSON, so no
-web pages are scraped. Requests are spaced out so a full check takes a while (about
-half an hour for 700 cards) and never hammers a store.
+The stores all run on Shopify, which has a public API for reading a store's products (the
+Storefront API, open without a key). One question to it answers with up to 25 products and
+every copy of each: SKU, price, in stock or not. The older way (search, then open each
+product's page) takes several requests a card, and Shopify turns a home connection away
+after a few product pages ("too many requests", 429): for weeks the server got almost no
+store price that way. It is only used for a store whose API doesn't answer. Requests are
+spaced out, and a store that says "too many requests" is left alone as long as it asks.
 """
 
 import json
@@ -48,10 +52,11 @@ SKIP = re.compile(r"art series|art card|oversized|token|displayed|proxy|playmat|
 BASICS = {"plains", "island", "swamp", "mountain", "forest", "wastes", "snow-covered plains", "snow-covered island",
           "snow-covered swamp", "snow-covered mountain", "snow-covered forest"}
 FAILED = object()      # printing_price hit an error (not "no store lists it")
-MAX_PRINTINGS = 2000   # exact printings checked each week (the most valuable first)
+MAX_PRINTINGS = 8000   # exact printings checked each week (the most valuable first)
 # Asked, in this order, for the price of one exact printing: the Montreal stores (Face to
 # Face Games first), then Hobbiesville. The first that lists the printing is its price.
 PRINTING_STORES = ("f2f", "cb", "udc", "hob")
+BUSY_WAITS = 12        # a store that says "too many requests" this many times in a row is given up on
 KEEP_DAYS = 21         # a printing's price the stores stopped answering for is dropped after this
 _file_lock = threading.RLock()   # data/vault_prices.json: one change at a time
 
@@ -60,26 +65,54 @@ def norm(s: str) -> str:
     return re.sub(r"\s+", " ", str(s).lower().replace("’", "'")).strip()
 
 
-def _retry_after(e) -> float | None:
-    """How long a store asked us to wait (HTTP 429 and its Retry-After), at most 30 s."""
+API_PATH = "/api/2026-10/graphql.json"     # Shopify's Storefront API
+_PRODUCT = ("title handle vendor variants(first: %d) { pageInfo { hasNextPage } "
+            "nodes { title sku availableForSale price { amount currencyCode } } }")
+SEARCH_QUERY = ("query($q: String!) { search(query: $q, first: 25, types: PRODUCT) "
+                "{ nodes { ... on Product { " + _PRODUCT % 40 + " } } } }")
+PAGE_QUERY = "query($h: String!) { product(handle: $h) { " + _PRODUCT % 250 + " } }"
+
+
+def _retry_after(e) -> float:
+    """How long a store asked us to wait (HTTP 429 and its Retry-After), at most 90 s."""
     try:
-        return max(0.0, min(30.0, float(e.response.headers.get("Retry-After") or 5)))
+        return max(0.0, min(90.0, float(e.response.headers.get("Retry-After") or 5)))
     except (AttributeError, TypeError, ValueError):
         return 5.0
 
 
+def _api_page(node: dict) -> dict:
+    """A product from the Storefront API the way Shop.page() gives it. Only prices in
+    Canadian dollars count."""
+    out = []
+    for v in (node.get("variants") or {}).get("nodes") or []:
+        try:
+            price, currency = float(v["price"]["amount"]), v["price"]["currencyCode"]
+        except (KeyError, TypeError, ValueError):
+            continue   # a variant without a usable price
+        if currency == "CAD":
+            out.append({"title": str(v.get("title") or ""), "sku": str(v.get("sku") or ""), "price": price,
+                        "available": bool(v.get("availableForSale"))})
+    return {"title": str(node.get("title") or ""), "vendor": str(node.get("vendor") or ""), "variants": out}
+
+
 class Shop:
-    """Talks to the stores' Shopify JSON, politely (a short pause before every request).
+    """Asks the stores for their products, politely (a short pause before every request):
+    the Storefront API first, and the search and product pages' JSON for a store whose API
+    doesn't answer. A Shop given its own `get` (the tests) only has the JSON, unless it's
+    given a `post` too.
 
     Only network trouble, a busy store (429) and store errors (5xx) are tried again; a store
     that says "no such page" (404 and the like) is not. A store that fails `limit` requests
     in a row is left alone for `cooldown` seconds, so a store that's down doesn't hold up
     the whole check."""
 
-    def __init__(self, get=None, pause: float = 0.25, tries: int = 3, timeout: float = 25,
+    def __init__(self, get=None, post=None, pause: float = 0.25, tries: int = 3, timeout: float = 25,
                  limit: int = 5, cooldown: float = 300):
         self.session = requests.Session()
         self._get = get or self._http
+        self._post = post or (None if get else self._http_post)
+        self._no_api: dict[str, float] = {}  # host -> until when its JSON pages are used (its API refused)
         self.pause, self.tries, self.timeout = pause, max(1, tries), timeout
         self.limit, self.cooldown = limit, cooldown
         self.sleep = time.sleep
@@ -87,33 +120,71 @@ class Shop:
         self._lock = threading.Lock()
         self._fails: dict[str, int] = {}     # host -> failed requests in a row
         self._down: dict[str, float] = {}    # host -> time it's tried again
+        self._busy: dict[str, int] = {}      # host -> times in a row it stayed at "too many requests"
 
     def _http(self, url: str):
         r = self.session.get(url, headers=HEADERS, timeout=self.timeout)
         r.raise_for_status()
         return r.json()
 
+    def _http_post(self, url: str, body: dict):
+        r = self.session.post(url, json=body, headers=HEADERS, timeout=self.timeout)
+        r.raise_for_status()
+        return r.json()
+
     def get(self, url: str, absent=None):
         """The store's JSON answer. None if it didn't answer (or refused); `absent` if it
         answered that there's no such page (404)."""
+        return self._ask(url, lambda: self._get(url), absent)
+
+    def _has_api(self, host: str) -> bool:
+        return bool(self._post) and self._no_api.get(host, 0) <= time.time()
+
+    def _api(self, host: str, query: str, variables: dict) -> dict | None:
+        """The "data" of a Storefront API answer. None if the store didn't answer; a store
+        that has no such API (or didn't understand) is asked the older way for an hour."""
+        url = host + API_PATH
+        refused = {}
+        got = self._ask(url, lambda: self._post(url, {"query": query, "variables": variables}), refused, refused)
+        if got is None:
+            return None
+        errors = got.get("errors") if isinstance(got, dict) else None
+        if isinstance(errors, list) and any("THROTTLED" in str(e) for e in errors):
+            return None                    # busy, not refusing: asked again for the next card
+        if got is refused or not isinstance(got, dict) or errors or not isinstance(got.get("data"), dict):
+            self._no_api[host] = time.time() + 3600
+            return None
+        return got["data"]
+
+    def _ask(self, url: str, send, absent=None, refused=None):
+        """Send one request, with the waits and new tries. None if there was no answer,
+        `absent` for a page that isn't there (404), `refused` for any other refusal."""
         host = urlsplit(url).netloc
         with self._lock:
-            if self._down.get(host, 0) > time.time():
+            wait = self._down.get(host, 0) - time.time()
+            busy = self._busy.get(host, 0)
+            if wait > 0 and (not busy or busy > BUSY_WAITS or self.tries < 2):
                 return None
+        if wait > 0:      # a check with time to spare waits, or every card in its list would be skipped
+            self.sleep(wait)
         for attempt in range(self.tries):
             if self.pause:
                 self.sleep(self.pause)
             try:
-                got = self._get(url)
+                got = send()
             except requests.HTTPError as e:
                 code = getattr(e.response, "status_code", 0) or 0
-                if code == 429:
+                if code in (429, 430):     # too many requests: wait as long as it asks
                     if attempt + 1 < self.tries:
                         self.sleep(_retry_after(e))
-                    continue
+                        continue
+                    with self._lock:       # (still too many: nobody asks it again before then)
+                        self._down[host] = max(self._down.get(host, 0), time.time() + _retry_after(e))
+                        self._busy[host] = self._busy.get(host, 0) + 1
+                    return None
                 if 0 < code < 500:      # the store answered: it has no such page, or won't say
                     self._ok(host, answered=False)
-                    return absent if code in (404, 410) else None
+                    return absent if code in (404, 410) else refused
             except OSError:             # can't connect, timed out, connection dropped
                 pass
             except Exception:           # an answer that isn't JSON (a bot check, a broken page)
@@ -133,12 +204,32 @@ class Shop:
         with self._lock:
             self._fails.pop(host, None)
             self._down.pop(host, None)
+            self._busy.pop(host, None)
             if answered:
                 self.answered += 1
 
     def search(self, host: str, q: str, fields: str | None = None) -> list[dict] | None:
-        """A store's ten best matches for these words (None if it didn't answer). `fields`
-        searches something other than the titles: "variants.sku" finds a product by its SKU."""
+        """A store's best matches for these words (None if it didn't answer). `fields`
+        searches something other than the titles: "variants.sku" finds a product by its SKU.
+        Asked through the API, each match carries its "page" (see page()), so nothing more
+        has to be read."""
+        if self._has_api(host):
+            data = self._api(host, SEARCH_QUERY, {"q": q})     # (it looks in the SKUs too)
+            if data is not None:
+                out = []
+                for n in (data.get("search") or {}).get("nodes") or []:
+                    if not n or not n.get("handle"):
+                        continue
+                    page = _api_page(n)
+                    p = {"title": page["title"], "handle": n["handle"], "vendor": page["vendor"]}
+                    if page["variants"]:
+                        p["price_min"] = min(v["price"] for v in page["variants"])
+                    if not ((n.get("variants") or {}).get("pageInfo") or {}).get("hasNextPage"):
+                        p["page"] = page        # (with more copies than fit, the page is read)
+                    out.append(p)
+                return out
+            if self._has_api(host):
+                return None
         params = {"q": q, "resources[type]": "product", "resources[limit]": "10"}
         if fields:
             params["resources[options][fields]"] = fields
@@ -151,6 +242,12 @@ class Shop:
         """A product's page: {"title", "vendor", "variants": [{"title", "sku", "price" in
         dollars, "available"}]}. None if the page didn't load, {} if the store has no such
         product."""
+        if self._has_api(host):
+            data = self._api(host, PAGE_QUERY, {"h": handle})
+            if data is not None:
+                return _api_page(data["product"]) if data.get("product") else {}
+            if self._has_api(host):
+                return None
         d = self.get(f"{host}/products/{handle}.js", absent={})
         if not isinstance(d, dict):
             return None
@@ -166,8 +263,8 @@ class Shop:
                         "available": bool(v.get("available"))})
         return {"title": str(d.get("title") or ""), "vendor": str(d.get("vendor") or ""), "variants": out}
 
-    def variants(self, host: str, handle: str) -> list[tuple[str, float, bool]]:
-        page = self.page(host, handle)
+    def variants(self, host: str, handle: str, page: dict | None = None) -> list[tuple[str, float, bool]]:
+        page = page or self.page(host, handle)
         return [(v["title"], v["price"], v["available"]) for v in (page or {}).get("variants", []) if v["price"]]
 
 
@@ -197,11 +294,13 @@ def _near_mint(variant_title: str) -> bool:
     return re.match(r"^(nm|near mint)\b", variant_title.strip(), re.I) is not None
 
 
-def store_price(shop: Shop, store: str, name: str) -> list | None:
+def store_price(shop: Shop, store: str, name: str):
     """[Near Mint price, in stock 1/0, foil Near Mint price] at one store; None if the
-    store doesn't list the card (or didn't answer)."""
+    store doesn't list the card, FAILED if it didn't answer."""
     host = STORES[store][1]
     products = shop.search(host, name.split(" // ")[0])
+    if products is None:
+        return FAILED
     if not products:
         return None
     want = {norm(name), norm(name.split(" // ")[0])}
@@ -216,17 +315,17 @@ def store_price(shop: Shop, store: str, name: str) -> list | None:
         except (TypeError, ValueError):
             continue
         if p.get("handle"):
-            cands.append((low, p["handle"], _title_foil(store, title)))
+            cands.append((low, p["handle"], _title_foil(store, title), p.get("page")))
     if not cands:
         return None
-    cands.sort()
+    cands.sort(key=lambda c: c[:3])
     regular = [c for c in cands if not c[2]][:3]
     foils = [c for c in cands if c[2]][:2]
     if store in VARIANT_FOIL:
         regular, foils = cands[:3], []
     opts, foil_opts = [], []
-    for _, handle, is_foil in regular + foils:
-        for title, price, available in shop.variants(host, handle):
+    for _, handle, is_foil, page in regular + foils:
+        for title, price, available in shop.variants(host, handle, page):
             if not _near_mint(title) or OTHER_LANGUAGE.search(title):
                 continue
             foil = is_foil or (store in VARIANT_FOIL and "foil" in title.lower())
@@ -237,25 +336,41 @@ def store_price(shop: Shop, store: str, name: str) -> list | None:
     return [best[1] if best else None, 1 if best and not best[0] else 0, min(foil_opts)[1] if foil_opts else None]
 
 
-def card_prices(shop: Shop, name: str) -> dict:
-    """{store: [price, in stock, foil price]} for every store that lists the card."""
+def card_prices(shop: Shop, name: str, old: dict | None = None) -> dict:
+    """{store: [price, in stock, foil price]} for every store that lists the card. A store
+    that didn't answer keeps the price it had in `old`."""
     out = {}
     for store in STORES:
-        if (got := store_price(shop, store, name)) is not None:
+        got = store_price(shop, store, name)
+        if got is FAILED:
+            got = (old or {}).get(store)
+        if got is not None:
             out[store] = got
     return out
 
 
-def printing_price(shop: Shop, key: str, set_name: str = "", base_finishes: tuple | None = None) -> list | None:
+def made_foil(foil: bool, finishes=None) -> bool:
+    """Whether to look for a foil: what the copy is marked as, unless its printing was never
+    made that way (`finishes` is Scryfall's list for it). A foil-only promo scanned with Foil
+    off is a foil, and the store sells it as one."""
+    if finishes and "nonfoil" not in finishes:
+        return True
+    if finishes and not {"foil", "etched"} & set(finishes):
+        return False
+    return foil
+
+
+def printing_price(shop: Shop, key: str, set_name: str = "", base_finishes: tuple | None = None,
+                   finishes=None) -> list | None:
     """[price, in stock, store name] for one exact printing, key "name|SET|number|foil".
     Face to Face Games is asked first, then the other Montreal stores (Card Brawlers,
     L'Univers de la Carte), then Hobbiesville, and each has to list this very printing:
     the card's name, set, collector number and finish (see exact.py). Another printing is
-    never used. None when none of them lists it. FAILED when Face to Face Games didn't
+    never used. `finishes`: what this printing was made in, when known (see made_foil). None when none of them lists it. FAILED when Face to Face Games didn't
     answer (what the last check found then stays), or when another store didn't and no
     store that answered lists the printing."""
     name, set_code, number, foil = key.split("|")
-    want = exact.Want(name, set_code, number, foil == "1", set_name, base_finishes)
+    want = exact.Want(name, set_code, number, made_foil(foil == "1", finishes), set_name, base_finishes)
     failed = False
     for store in PRINTING_STORES:
         label, host = STORES[store]
@@ -279,16 +394,22 @@ def main_price(stores: dict) -> float | None:
 
 # --- Which cards to check ---------------------------------------------------------------
 
+def token_set(set_code: str) -> bool:
+    """True for a set of tokens: a T in front of its set's code (TFRA goes with FRA). TSR,
+    TDM and TRK are sets of real cards: their codes have three letters."""
+    return len(set_code) >= 4 and set_code.startswith("T")
+
+
 def wanted(rows: list[dict], deck_names: list[str], wish_names: list[str], trade_names: list[str]):
     """(card names, exact-printing keys) to price this week."""
     names = {r.get("Name", "").strip() for r in rows} | set(deck_names) | set(wish_names) | set(trade_names)
     names = sorted(n for n in names if n and norm(n) not in BASICS)
-    # Every printing you own is checked, so each card gets the price of its own printing.
+    # Every printing you own is checked (basic lands too: some are worth a lot), so each card gets the price of its own printing.
     # Past MAX_PRINTINGS, the most valuable ones (then foils and special numbers) go first.
     keys = {}
     for r in rows:
         name, set_code, number = r.get("Name", "").strip(), (r.get("Set code") or "").upper(), r.get("Collector number", "")
-        if not (name and set_code and number) or set_code.startswith("T") or norm(name) in BASICS:
+        if not (name and set_code and number) or token_set(set_code):
             continue
         foil = (r.get("Foil") or "").lower() in ("foil", "etched", "yes", "true", "1")
         try:
@@ -359,13 +480,16 @@ def save(data: dict, path: Path | None = None):
 
 
 def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=None, workers: int = 4,
-          sets: dict[str, str] | None = None, stars: dict[str, tuple | None] | None = None) -> dict:
+          sets: dict[str, str] | None = None, stars: dict[str, tuple | None] | None = None,
+          finishes: dict[str, list] | None = None) -> dict:
     """Price every name and printing, and save the result over the old prices (cards the
     stores didn't answer for keep last week's price). Returns the new price data, plus
-    "failed": how many cards hit an error (those keep last week's price too).
+    "failed": how many cards hit an error (those keep last week's price too), and
+    "unanswered": how many printings the stores didn't answer for.
 
     `sets` is {set code: set name}. `stars` is, for a printing whose number has a ★,
     {key: the finishes of the card with that number without the star} (see exact.Want).
+    `finishes` is {key: the finishes that printing was made in}, where known.
 
     Only what was asked for is kept: a card that left the collection and every list loses
     its saved price, so nothing old is shown as this week's.
@@ -397,7 +521,7 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
 
     def one(name):
         try:
-            return name, card_prices(shop, name)
+            return name, card_prices(shop, name, old_prices.get(name))
         except Exception as e:   # one odd product never stops the whole check
             fail(e)
             return name, {}
@@ -406,14 +530,15 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
 
     def printing(key):
         try:
-            return key, printing_price(shop, key, (sets or {}).get(key.split("|")[1], ""), (stars or {}).get(key))
+            return key, printing_price(shop, key, (sets or {}).get(key.split("|")[1], ""), (stars or {}).get(key),
+                                       (finishes or {}).get(key))
         except Exception as e:
             fail(e)
             return key, FAILED
         finally:
             tick(key)
 
-    updated = set()
+    updated, unanswered = set(), 0
     with ThreadPoolExecutor(workers) as pool:
         for name, found in pool.map(one, names):
             if found:
@@ -421,6 +546,7 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
                 updated.add(name)
         for key, found in pool.map(printing, keys):
             if found is FAILED:   # an error: the last price of this printing stays, for a few weeks
+                unanswered += 1
                 if (row := old_rows.get(key)) and _still_good(row, today):
                     printings[key] = row
             elif found:
@@ -446,4 +572,4 @@ def check(names: list[str], keys: list[str], shop: Shop | None = None, progress=
                 "checked": time.strftime("%Y-%m-%dT%H:%M:%S"), "condition": "Near Mint", "rules": exact.RULES,
                 "stores": [s[0] for s in STORES.values()], "prices": prices, "printings": printings, "prev": prev}
         save(data)
-    return data | {"failed": failed[0]}
+    return data | {"failed": failed[0], "unanswered": unanswered}
