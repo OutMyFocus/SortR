@@ -100,21 +100,21 @@ def test_valuable_cards_are_priced_again_every_day(db, monkeypatch):  # noqa: F8
     old = two_days.date().isoformat()
     ca_prices.save({"rules": exact.RULES, "checked": two_days.isoformat(timespec="seconds"), "prices": {"Sol Ring": {}},
                     "printings": {"Mana Crypt|2XM|270|0": [240.0, 1, "Face to Face Games", old],
-                                  "Sol Ring|C21|263|0": [2.5, 1, "Face to Face Games", old],
+                                  "Sol Ring|C21|263|0": [0.5, 1, "Face to Face Games", old],
                                   "Rhystic Study|PCY|45|0": [61.0, 1, "Face to Face Games", time.strftime("%Y-%m-%d")]}})
     assert weekly.due() == "valuable"
 
     asked = []
 
-    def price(shop, key, set_name="", base=None):
+    def price(shop, key, set_name="", base=None, finishes=None):
         asked.append(key)
         return [255.0, 1, "Face to Face Games"]
     monkeypatch.setattr(ca_prices, "printing_price", price)
     assert weekly._valuable(shop=object()) == 1
-    assert asked == ["Mana Crypt|2XM|270|0"]                  # not the $2.50 card, not the one found today
+    assert asked == ["Mana Crypt|2XM|270|0"]                  # not the 50 cent card, not the one found today
     saved = ca_prices.load()["printings"]
     assert saved["Mana Crypt|2XM|270|0"][:3] == [255.0, 1, "Face to Face Games"]
-    assert saved["Sol Ring|C21|263|0"][0] == 2.5
+    assert saved["Sol Ring|C21|263|0"][0] == 0.5
 
     weekly._note("valuable_checked", "1 card")
     assert weekly.due() is None                               # once a day
@@ -150,14 +150,14 @@ def test_cards_added_since_the_weekly_check_get_a_store_price_the_next_day(db, m
     (config.DATA_DIR / "carddb.json").write_text("{}")
     two_days = datetime.now() - timedelta(days=2)
     ca_prices.save({"rules": exact.RULES, "checked": two_days.isoformat(timespec="seconds"), "prices": {"Sol Ring": {}},
-                    "printings": {"Sol Ring|C21|263|0": [2.5, 1, "Face to Face Games", two_days.date().isoformat()]}})
+                    "printings": {"Sol Ring|C21|263|0": [0.5, 1, "Face to Face Games", two_days.date().isoformat()]}})
     _own("a" * 36, "Sol Ring", "C21", "263", 2.0)          # priced by the weekly check: not asked again
     _own("b" * 36, "Arcane Signet", "M3C", "283", 0.5)     # scanned since: no store price yet
     _own("c" * 36, "Odd Promo", "PLST", "9", 1.0)          # scanned since, no store lists it
     answers = {"Arcane Signet|M3C|283|0": [1.25, 1, "Face to Face Games"], "Odd Promo|PLST|9|0": None}
     asked = []
 
-    def price(shop, key, set_name="", base=None):
+    def price(shop, key, set_name="", base=None, finishes=None):
         asked.append(key)
         return answers[key]
     monkeypatch.setattr(ca_prices, "printing_price", price)
@@ -165,6 +165,17 @@ def test_cards_added_since_the_weekly_check_get_a_store_price_the_next_day(db, m
     assert weekly._valuable(shop=object()) == 1
     assert sorted(asked) == ["Arcane Signet|M3C|283|0", "Odd Promo|PLST|9|0"]
     assert ca_prices.load()["printings"]["Arcane Signet|M3C|283|0"][:3] == [1.25, 1, "Face to Face Games"]
+
+    weekly._note("valuable_checked", "1 card")
+    assert weekly.due() is None
+    _own("d" * 36, "Urborg, Tomb of Yawgmoth", "TSR", "287", 80.0)     # scanned a minute ago: priced within the hour
+    answers["Urborg, Tomb of Yawgmoth|TSR|287|0"] = ca_prices.FAILED
+    assert weekly.due() == "new"
+    asked.clear()
+    assert weekly._valuable(shop=object(), new_only=True) == 0 and asked == ["Urborg, Tomb of Yawgmoth|TSR|287|0"]
+    assert weekly.due() == "new"                            # the store didn't answer: asked again
+    answers["Urborg, Tomb of Yawgmoth|TSR|287|0"] = [99.99, 1, "Face to Face Games"]
+    assert weekly._valuable(shop=object(), new_only=True) == 1 and weekly.due() is None
 
     asked.clear()                                           # the next day: the one no store lists isn't asked again
     assert weekly._valuable(shop=object()) == 0 and asked == []

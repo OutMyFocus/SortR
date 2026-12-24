@@ -2354,7 +2354,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         s["learned"] = scanner.matcher.learned_count
         rate = f"US$1 = CA${config.USD_TO_CAD:.4f}"
         s["prices"] = region.prices_line(
-            f"Commander Vault prices, {scanner.vault.date}"
+            f"Canadian store prices, {scanner.vault.date}"
             if scanner.vault
             else f"Scryfall {'live ' if live else ''}prices in CAD ({rate})"
         )

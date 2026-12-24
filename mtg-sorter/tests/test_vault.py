@@ -151,8 +151,11 @@ def test_wanted_names_and_every_printing():
                   {"Name": "Bulk", "Set code": "FDN", "Collector number": "9", "Foil": "normal", "Price CAD": "0.10"}]
     names, keys = ca_prices.wanted(collection, ["Arcane Signet", "Forest"], ["Mana Crypt"], ["Bulk"])
     assert names == ["Arcane Signet", "Bulk", "Mana Crypt", "Sol Ring"]
-    # Every printing you own (not basic lands), the most valuable first.
-    assert keys == ["Sol Ring|C21|263|0", "Bulk|FDN|9|0"]
+    # Every printing you own (basic lands too), the most valuable first.
+    assert keys == ["Sol Ring|C21|263|0", "Bulk|FDN|9|0", "Island|FDN|1|1"]
+    # Tokens are left out (TFRA goes with FRA), sets of real cards that start with a T are not.
+    assert ca_prices.wanted([{"Name": "Urborg", "Set code": "TSR", "Collector number": "287"},
+                             {"Name": "Map", "Set code": "TFRA", "Collector number": "14"}], [], [], [])[1] == ["Urborg|TSR|287|0"]
     assert ca_prices.set_names([{"Set code": "sld", "Set name": "Secret Lair Drop"}]) == {"SLD": "Secret Lair Drop"}
 
 
@@ -624,11 +627,11 @@ def test_one_odd_card_never_stops_the_price_check(monkeypatch):
                             {"title": "NM", "price": 299, "available": True}]})
     real = ca_prices.card_prices
     monkeypatch.setattr(ca_prices, "card_prices",
-                        lambda s, name: (_ for _ in ()).throw(KeyError("handle")) if name == "Broken" else real(s, name))
+                        lambda s, name, old=None: (_ for _ in ()).throw(KeyError("handle")) if name == "Broken" else real(s, name))
     data = ca_prices.check(["Broken", "Sol Ring"], [], shop=shop, workers=1)
     assert data["prices"]["Sol Ring"]["f2f"][0] == 2.99 and data["failed"] == 1
     assert json.loads(config.VAULT_PRICES.read_text())["prices"]["Sol Ring"]
-    monkeypatch.setattr(ca_prices, "card_prices", lambda s, name: {}["handle"])
+    monkeypatch.setattr(ca_prices, "card_prices", lambda s, name, old=None: {}["handle"])
     with pytest.raises(RuntimeError):                                   # every card failing is a real bug
         ca_prices.check(["A", "B"], [], shop=shop, workers=1)
 
@@ -664,7 +667,7 @@ def test_shop_retries_only_what_can_get_better():
     assert make_shop([http_error(503), http_error(503), {"ok": 2}]).get("https://a.ca/x") == {"ok": 2}
     slept.clear()
     assert make_shop([http_error(429, 600), {"ok": 3}]).get("https://a.ca/x") == {"ok": 3}
-    assert max(slept) == 30.0                       # Retry-After is capped
+    assert max(slept) == 90.0                       # Retry-After is capped
     # A store that's down is left alone after a few failures in a row.
     calls.clear()
     dead = make_shop([])

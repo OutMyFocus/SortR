@@ -242,6 +242,9 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
             "qty": g["qty"],
             "price": price,
             "price_source": source,
+            # In Canada the price is a store's; when no store gave one it's the US price
+            # converted, and the pages mark it as the estimate it is
+            "estimate": price is not None and place["market"] == region.CANADA and "US price" in source,
             # The day that price is from (2026-12-14, "" when nobody noted it) and its money: they
             # go into the exports, so a price in a spreadsheet says how old it is
             "price_date": price_date if price is not None else "",
@@ -891,7 +894,7 @@ def add_collection_routes(app, scanner, web_dir):
             "history": note_value(summary),
             "live": bool(live),
             "refresh": dict(refresh),
-            "prices": region.prices_line(f"Commander Vault prices, {scanner.vault.date}" if scanner.vault else
+            "prices": region.prices_line(f"Canadian store prices, {scanner.vault.date}" if scanner.vault else
                                          f"Scryfall {'live ' if live else ''}prices, US$1 = CA${config.USD_TO_CAD:.4f}"),
             "exports": [{"id": k, "label": v[0], "hint": v[1], "prices": k in PRICED} for k, v in EXPORTS.items()],
             "bins": [{"bin": int(n), "label": label} for n, label in sort_rules.names().items()],

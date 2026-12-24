@@ -32,14 +32,14 @@ from .library import MAX_TAGS, clean_tag, condition_code, language_code, read_ro
 from .live import API, card_from_scryfall
 from .montreal import add_montreal_routes
 from .sorting import card_price
-from .vault_prices import VaultPrices
+from .vault_prices import VaultPrices, printing_key
 
 WEEK = 7 * 24 * 3600
 SCRYFALL_EVERY = 12 * 3600    # today's Scryfall prices for the collection are fetched this often
 DAY = 24 * 3600
-VALUABLE_FROM = 5.0           # CAD: printings worth this or more have their store price looked up every day
-VALUABLE_MOST = 250           # at most this many a day, the most valuable first
-NEW_MOST = 300                # cards added since the weekly check: at most this many a day get their store price
+VALUABLE_FROM = 1.0           # CAD: printings worth this or more have their store price looked up every day
+VALUABLE_MOST = 1500          # at most this many a day, the most valuable first
+NEW_MOST = 1500               # cards added since the weekly check: at most this many at once get their store price
 NEW_AGAIN = 6                 # days before a new card no store lists is asked about again (the weekly check does it too)
 SCANNED = "Scanned with the sorter"
 log = logging.getLogger(__name__)
@@ -895,7 +895,8 @@ class Weekly:
             state = "off" if self.offline else "ok" if last and _age(last) < limit else "late"
             return {"key": key, "label": label, "every": every, "last": last, "state": state, "note": note}
         rows = [
-            row("stores", "Store prices of every card you own", "every week", checked, WEEK + 2 * DAY),
+            row("stores", "Store prices of every card you own", "every week", checked, WEEK + 2 * DAY,
+                st.get("prices_unanswered") or ""),
             row("valuable", f"Store prices of your valuable cards (${VALUABLE_FROM:.0f} and up) and of cards added since",
                 "every day", daily, 2 * DAY),
             row("scryfall", "Scryfall prices, for cards no store lists", "twice a day", st.get("scryfall_checked_at", ""), 2 * DAY),
@@ -938,10 +939,13 @@ class Weekly:
             elif job == "valuable":
                 n = self._valuable()
                 self._note("valuable_checked", f"{n} card{'' if n == 1 else 's'}")
+            elif job == "new":
+                self._valuable(new_only=True)
             else:
                 self._prices()
         except Exception as e:   # the network, a store, Scryfall: try again next time
-            what = {"prices": "Price check", "valuable": "The daily price check of valuable and new cards"}.get(job, "Card database update")
+            what = {"prices": "Price check", "valuable": "The daily price check of valuable and new cards",
+                    "new": "The price check of cards just added"}.get(job, "Card database update")
             self.error = f"{what} didn't finish: {e}"
             self._note(f"{job}_error", str(e))
         finally:
@@ -973,34 +977,34 @@ class Weekly:
             self.message = f"Checking Canadian prices: {done} of {total}"
             system.hold_updates()   # a new version waits until the check is through
         data = ca_prices.check(names, keys, progress=progress, sets=ca_prices.set_names(rows),
-                               stars=self._stars(keys))
+                               stars=self._stars(keys), finishes=self._finishes(rows))
         reload_prices(self.scanner)
-        failed = data.get("failed") or 0
+        failed, silent = data.get("failed") or 0, data.get("unanswered") or 0
         self._note("prices_checked", f"{len(data['prices'])} cards"
                    + (f", {failed} hit an error and kept last week's price" if failed else ""))
+        self._note("prices_unanswered", f"The stores didn't answer for {silent:,} of {len(keys):,} cards last time. "
+                                        "Those are asked again every hour." if silent else "")
 
-    def _valuable(self, shop=None) -> int:
+    def _valuable(self, shop=None, new_only: bool = False) -> int:
         """The daily look at the cards that matter most: every owned printing a store had
-        at $5 or more (the 250 most valuable) is looked up again at Face to Face Games and
+        at $1 or more (the 1,500 most valuable) is looked up again at Face to Face Games and
         the other stores, so a card that moved is right the next day, not next week. A
         printing no store lists just now keeps its price until the weekly check decides.
         Cards added since the weekly check (scanned, imported, typed in) get their first
         store price the same way, so they don't wait up to a week on the Scryfall estimate.
+        `new_only`: just those, which are looked for every hour.
         Returns how many prices were looked up and saved."""
         saved = ca_prices.printings_of(ca_prices.load())
         today = time.strftime("%Y-%m-%d")
         keys = sorted((k for k, row in saved.items()
                        if isinstance(row, list) and len(row) >= 4 and row[3] != today
                        and isinstance(row[0], (int, float)) and row[0] >= VALUABLE_FROM),
-                      key=lambda k: -saved[k][0])[:VALUABLE_MOST]
-        rows = []
-        for _ in accounts.each_user():
-            with self.scanner.lock:
-                rows += read_rows(accounts.collection_csv())
+                      key=lambda k: -saved[k][0])[:0 if new_only else VALUABLE_MOST]
+        rows = self._all_rows()
         new = self._new_printings(rows, saved) if saved else []
         if not keys and not new:
             return 0
-        sets, stars = ca_prices.set_names(rows), self._stars(keys + new)
+        sets, stars, made = ca_prices.set_names(rows), self._stars(keys + new), self._finishes(rows)
         shop = shop or ca_prices.Shop()
         done, asked, fresh = 0, {}, set(new)
         todo = keys + new
@@ -1009,10 +1013,11 @@ class Weekly:
             self.message = f"Checking today's store prices of your valuable and new cards: {i} of {len(todo)}"
             system.hold_updates()
             try:
-                found = ca_prices.printing_price(shop, key, sets.get(key.split("|")[1], ""), stars.get(key))
+                found = ca_prices.printing_price(shop, key, sets.get(key.split("|")[1], ""), stars.get(key),
+                                                 made.get(key))
             except Exception:   # one odd product never stops the rest
                 continue
-            if found is ca_prices.FAILED:   # no answer: a new card is asked again tomorrow
+            if found is ca_prices.FAILED:   # no answer: a new card is asked again in an hour
                 continue
             if key in fresh:
                 asked[key] = today
@@ -1023,6 +1028,28 @@ class Weekly:
         if done:
             reload_prices(self.scanner)
         return done
+
+    def _all_rows(self) -> list[dict]:
+        """Everyone's cards."""
+        rows = []
+        for _ in accounts.each_user():
+            with self.scanner.lock:
+                rows += read_rows(accounts.collection_csv())
+        return rows
+
+    def _finishes(self, rows: list[dict]) -> dict:
+        """{printing: the finishes it was made in}, for the cards Scryfall has answered about
+        (every card in a collection is fetched twice a day): a foil-only promo saved with
+        Foil off is looked up as the foil it is."""
+        live, out = getattr(self.scanner, "live", None), {}
+        if live is None or not hasattr(live, "finishes"):
+            return out
+        for r in rows:
+            if made := live.finishes((r.get("Scryfall ID") or "").strip()):
+                foil = (r.get("Foil") or "").lower() in ("foil", "etched", "yes", "true", "1")
+                out[printing_key(r.get("Name", "").strip(), r.get("Set code") or "", r.get("Collector number", ""),
+                                 foil)] = made
+        return out
 
     def _new_printings(self, rows: list[dict], saved: dict) -> list[str]:
         """Printings in someone's collection that have no store price yet and weren't asked
@@ -1135,6 +1162,9 @@ class Weekly:
         if (age > DAY and _age(st.get("valuable_checked_at")) > DAY
                 and not _recent(st.get("valuable_error_at"))):
             return "valuable"
+        saved = ca_prices.printings_of(prices)
+        if saved and self._new_printings(self._all_rows(), saved):
+            return "new"      # cards scanned or added in the last hour
         return None
 
     def loop(self, first_wait: float = 120):

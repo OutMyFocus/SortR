@@ -458,3 +458,111 @@ def test_every_store_says_failed_when_it_is_down(store):
     assert find(stores, store, "Sol Ring", "C21", "263", False, "Commander 2021") is None
     stores.down.add(ca_prices.STORES[store][1])
     assert find(stores, store, "Sol Ring", "C21", "263", False, "Commander 2021") is FAILED
+
+
+# --- The Storefront API: one question brings the products and all their copies ----------------------
+
+class Api:
+    """The same stores behind Shopify's Storefront API. `answers` are given first, in order."""
+
+    def __init__(self, stores: Stores, *answers):
+        self.stores, self.answers, self.calls = stores, list(answers), []
+
+    def shop(self, **kw) -> ca_prices.Shop:
+        return ca_prices.Shop(get=self.stores, post=self, **{"pause": 0, "tries": 1} | kw)
+
+    @staticmethod
+    def node(p: dict, currency="CAD", more=False) -> dict:
+        return {"title": p["title"], "handle": p["handle"], "vendor": p["vendor"], "variants": {
+            "pageInfo": {"hasNextPage": more},
+            "nodes": [{"title": v["title"], "sku": v["sku"], "availableForSale": v["available"],
+                       "price": {"amount": str(v["price"]), "currencyCode": currency}} for v in p["variants"]]}}
+
+    def __call__(self, url: str, body: dict):
+        self.calls.append(body["variables"])
+        if self.answers:
+            a = self.answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        products = self.stores.catalogues[url.removesuffix(ca_prices.API_PATH)]
+        if "h" in body["variables"]:
+            hit = next((p for p in products if p["handle"] == body["variables"]["h"]), None)
+            return {"data": {"product": hit and self.node(hit)}}
+        words = _words(body["variables"]["q"])
+        return {"data": {"search": {"nodes": [self.node(p) for p in products
+                if any(_found(words, _words(t)) for t in [p["title"]] + [v["sku"] for v in p["variants"]])]}}}
+
+
+def refusal(code: int, retry_after=None):
+    headers = {} if retry_after is None else {"Retry-After": str(retry_after)}
+    return requests.HTTPError(str(code), response=SimpleNamespace(status_code=code, headers=headers))
+
+
+KRENKO = item("Krenko, Mob Boss [2407] [Borderless] [Goblin Storm] [Secret Lair Drop] [Foil]",
+              ("NM", "SIN-MTG-SLD-2407-ENG-NM-F", 84.99, True), ("PL", "SIN-MTG-SLD-2407-ENG-PL-F", 76.49, False))
+WANT = Want("Krenko, Mob Boss", "SLD", "2407", True, "Secret Lair Drop")
+F2F = ca_prices.STORES["f2f"][1]
+
+
+def test_the_api_prices_a_card_without_opening_product_pages():
+    api = Api(Stores(f2f=[KRENKO]))
+    got = exact.find(api.shop(), "f2f", F2F, WANT)
+    assert price(got) == (84.99, True)
+    assert len(api.calls) == 2 and api.stores.calls == []      # its likely address, then one search
+    assert ca_prices.store_price(api.shop(), "f2f", "Krenko, Mob Boss") == [None, 0, 84.99]
+    assert api.stores.calls == []
+
+
+def test_only_canadian_dollars_count():
+    answer = {"data": {"search": {"nodes": [Api.node(KRENKO, currency="USD")]}}}
+    assert Api(Stores(f2f=[]), answer).shop().search(F2F, "Krenko")[0]["page"]["variants"] == []
+
+
+def test_a_product_with_more_copies_than_fit_is_read_whole():
+    api = Api(Stores(f2f=[KRENKO]), {"data": {"product": None}}, {"data": {"search": {"nodes": [Api.node(KRENKO, more=True)]}}})
+    assert price(exact.find(api.shop(), "f2f", F2F, WANT)) == (84.99, True)
+    assert api.calls[-1] == {"h": KRENKO["handle"]}
+
+
+def test_a_store_without_the_api_is_asked_the_older_way():
+    for no in (refusal(404), refusal(403), {"errors": [{"message": "no"}]}):
+        api = Api(Stores(f2f=[KRENKO]), no)
+        assert price(exact.find(api.shop(), "f2f", F2F, WANT)) == (84.99, True)
+        assert len(api.calls) == 1 and api.stores.calls        # asked once, not for every card
+
+
+def test_a_busy_api_is_not_given_up_on():
+    api = Api(Stores(f2f=[KRENKO]), {"errors": [{"message": "Throttled", "extensions": {"code": "THROTTLED"}}]})
+    shop = api.shop()
+    assert exact.find(shop, "f2f", F2F, WANT) is FAILED
+    assert price(exact.find(shop, "f2f", F2F, WANT)) == (84.99, True) and api.stores.calls == []
+
+
+def test_too_many_requests_waits_and_never_skips_the_rest_of_the_list():
+    busy = [refusal(429, 60)] * 3
+    api = Api(Stores(f2f=[KRENKO]), *busy)
+    shop, slept = api.shop(tries=3), []
+    shop.sleep = slept.append
+    assert exact.find(shop, "f2f", F2F, WANT) is FAILED         # still busy after three tries
+    assert price(exact.find(shop, "f2f", F2F, WANT)) == (84.99, True)   # the next card waits its turn
+    assert slept[:2] == [60, 60] and 55 < slept[2] <= 60
+    # The scanner doesn't wait: it's told at once, and the store is left alone.
+    api = Api(Stores(f2f=[KRENKO]), refusal(429, 60))
+    shop = api.shop()
+    assert exact.find(shop, "f2f", F2F, WANT) is FAILED and exact.find(shop, "f2f", F2F, WANT) is FAILED
+    assert len(api.calls) == 1
+
+
+def test_a_store_that_does_not_answer_keeps_its_last_name_price():
+    api = Api(Stores(f2f=[KRENKO]), *[ConnectionError()] * 6)
+    old = {"f2f": [5.0, 1, None]}
+    assert ca_prices.card_prices(api.shop(), "Krenko, Mob Boss", old)["f2f"] == [5.0, 1, None]
+
+
+def test_a_foil_only_printing_is_looked_up_as_the_foil():
+    shop, key = Api(Stores(f2f=[KRENKO], cb=[], udc=[], hob=[])).shop(), "Krenko, Mob Boss|SLD|2407|0"
+    assert ca_prices.printing_price(shop, key, "Secret Lair Drop") is None
+    assert ca_prices.printing_price(shop, key, "Secret Lair Drop", None, ["foil"]) == [84.99, 1, "Face to Face Games"]
+    assert ca_prices.made_foil(True, ["nonfoil"]) is False and ca_prices.made_foil(False, ["etched"]) is True
+    assert ca_prices.made_foil(True, ["nonfoil", "foil"]) is True and ca_prices.made_foil(False, None) is False
