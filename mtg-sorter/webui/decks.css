@@ -125,6 +125,10 @@
 }
 
 /* Upgrade path (deck builder) */
+.upg.asking .upg-intro, .upg.asking .toolbar, .upg.asking #uFit, .upg.asking #uNotes { display: none; }
+.upg-ask { display: grid; gap: 8px; }
+.upg-ask h4 { margin: 0; font-size: 1rem; }
+.upg-leads { display: flex; flex-wrap: wrap; gap: 8px; }
 .upg { padding: var(--pad); display: grid; gap: 12px; }
 .upg[hidden] { display: none; }
 .upg .panel-head { margin: 0; }
