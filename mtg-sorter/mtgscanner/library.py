@@ -221,7 +221,7 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
             k = sort_rules.name_key(card.name)
             copy = seen.get(k, 0) + 1
             seen[k] = seen.get(k, 0) + g["qty"]
-        bin_no, bin_label = bin_for(card, foil, price, rules, copy, live)
+        bin_no, bin_label = bin_for(card, foil, price, sort_rules.no_finds(rules) if proxy else rules, copy, live, owned=True)
         set_code = card.set_code.upper()
         paid = round(g["bought_sum"] / g["bought_n"], 2) if g["bought_n"] else None
         conds = sorted(g["cond"].items(), key=lambda kv: (-kv[1], list(CONDITIONS).index(kv[0])))

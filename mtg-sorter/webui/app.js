@@ -270,7 +270,7 @@
       const b = $("cardBin"); b.textContent = `${BIN_WORD} ${c.bin} · ${c.bin_label}`; b.className = "bin bin-" + c.bin;
       b.href = BIN_WORD === "Pile" ? "/bins#piles" : "/bins";
       const m = $("cardMatch"); m.className = "match opt-match " + (c.match || "good");
-      const why = lookingFor(c);
+      const why = lookingFor(c) || c.find || "";
       $("cardWanted").hidden = !why; $("cardWanted").textContent = why;
       $("cardWanted").title = c.needed?.length ? `Still missing from: ${c.needed.join(", ")}` : "";
       $("cardView").classList.toggle("looked-for", !!why);
@@ -288,7 +288,7 @@
       const thumb = x.card ? `<img src="${esc(x.card.image.replace("version=grid", "version=thumb"))}" alt="" loading="lazy">` : "<i></i>";
       const end = x.saved ? '<span class="done" title="Saved"><svg><use href="#i-check"/></svg></span>'
         : x.card ? `<span class="pill bin-${x.card.bin}">${x.card.bin}</span><button class="mini" data-save="${x.track}" title="Save this card"><svg><use href="#i-check"/></svg></button>` : "";
-      return `<div class="tcard s-${x.status}${x.saved ? " saved" : ""}${x.track === selected ? " sel" : ""}${lookingFor(x.card) ? " wanted" : ""}" data-track="${x.track}"${lookingFor(x.card) ? ` title="${esc(lookingFor(x.card))}"` : ""}>
+      return `<div class="tcard s-${x.status}${x.saved ? " saved" : ""}${x.track === selected ? " sel" : ""}${tagFor(x.card) ? " wanted" : ""}" data-track="${x.track}"${tagFor(x.card) ? ` title="${esc(tagFor(x.card))}"` : ""}>
         <span class="num">${x.number}</span><span class="thumb">${thumb}</span>
         <span class="info"><b>${name}${x.other_set ? '<span class="other-tag small" title="Not one of the sets chosen for this pile">other set</span>' : ""}</b><small>${sub}</small></span>${end}</div>`;
     }).join(""));
@@ -324,8 +324,8 @@
 
     announce(s);
     const more = (s.session_count || s.session.length) - s.session.length;
-    setHTML($("sessionRows"), (s.session.length ? s.session.map(r => `<tr${lookingFor(r) ? ' class="wanted"' : ""}>
-        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}${lookingFor(r) ? `<span class="wanted-tag small">${esc(lookingFor(r))}</span>` : ""}</td>
+    setHTML($("sessionRows"), (s.session.length ? s.session.map(r => `<tr${tagFor(r) ? ' class="wanted"' : ""}>
+        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}${tagFor(r) ? `<span class="wanted-tag small">${esc(tagFor(r))}</span>` : ""}</td>
         <td>${esc(r.set)} #${esc(r.number)}</td>
         <td class="num">${money(r.price)}</td>
         <td><span class="pill bin-${r.bin}">${r.bin} · ${esc(r.bin_label || BIN_NAMES[r.bin])}</span></td>
@@ -343,6 +343,9 @@
     if (n.length) return `Needed for ${n[0]}${n.length > 1 ? ` +${n.length - 1} more` : ""}`;
     return c.wanted ? "On your wishlist" : "";
   }
+  // The same, or what else it could do for a deck: a nicer copy, a better card to swap in.
+  // (No alert for those: they come up a lot more often.)
+  const tagFor = c => lookingFor(c) || c?.find || "";
 
   // ---------- alerts: a valuable card or a wishlist card was just saved (Settings page) ----------
   // Each saved card has a number that only goes up (seq), so two cards saved in the same
@@ -1083,10 +1086,10 @@
     }
     const last = cards[cards.length - 1];
     const tally = (d.tally || []).map(t => `bin ${t.bin}: ${t.cards}`).join(", ");
-    const now = running ? (last?.name ? `Last: <b>${esc(last.name)}</b> ${cash(last.price)} → bin ${esc(last.bin)}${last.wanted ? " (wanted)" : ""}${last.other_set ? " (other set)" : ""}.` : "Working…")
+    const now = running ? (last?.name ? `Last: <b>${esc(last.name)}</b> ${cash(last.price)} → bin ${esc(last.bin)}${last.wanted ? " (wanted)" : ""}${last.other_set ? " (other set)" : ""}.${last.find ? ` <span class="wanted-tag small">${esc(last.find)}</span>` : ""}` : "Working…")
       : `Done: ${esc(d.done || "")}.`;
     const others = cards.filter(k => k.other_set).length;
-    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${others ? ` · ${others} from other sets` : ""}${d.warning ? ` · <b>${esc(d.warning)}</b>` : ""}`;
+    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${others ? ` · ${others} from other sets` : ""}${d.finds?.length ? ` · <a href="/machine#sortFinds"><b>${d.finds.length}</b> good for your decks</a>` : ""}${d.warning ? ` · <b>${esc(d.warning)}</b>` : ""}`;
     const w = running && d.waiting;
     $("sortWait").hidden = !w;
     if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;

@@ -26,6 +26,7 @@ def preview(rules: dict, items: list[dict], taken: dict | None = None, live=None
     taken = {} if taken is None else taken
     seen: dict[str, int] = {}
     counting = sort_rules.uses(rules, "copies")
+    plain = sort_rules.no_finds(rules)      # for proxies
 
     def add(b, qty, it):
         slot = out[str(b)]
@@ -49,7 +50,8 @@ def preview(rules: dict, items: list[dict], taken: dict | None = None, live=None
         groups = [1] * qty if counting else ([qty] if qty > 0 else [])
         for n in groups:
             seen[name] = seen.get(name, 0) + n
-            hit = sort_rules.rule_for(card, it["foil"], it["price"], rules, seen[name], live)
+            hit = sort_rules.rule_for(card, it["foil"], it["price"], plain if it.get("proxy") else rules,
+                                      seen[name], live, owned=True)
             b = rules["rules"][hit - 1]["bin"] if hit else rules["fallback"]
             if w.get("on") and w.get("only") and b == w["bin"] and want:
                 b = w["others"]
@@ -191,6 +193,8 @@ def add_bins_routes(app, scanner, web_dir):
         return jsonify({
             "name": card.name, "set": (card.set_code or "").upper(), "foil": foil, "price": price,
             "bin": tray, "label": rules["names"].get(str(tray), label), "rule": hit, "wanted": wanted,
+            # what it could do for a deck: "Nicer copy for Dragons: special art"
+            "find": (sort_rules.Ask(card, foil, price, live=live).deck_find(sort_rules.deck_finds.KINDS) or {}).get("text"),
             "type": facts.get("type") or "", "token": bool(facts.get("token")), "known": bool(facts.get("known")),
         })
 

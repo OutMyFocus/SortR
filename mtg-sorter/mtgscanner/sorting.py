@@ -116,11 +116,12 @@ def card_price_dated(card: Card, foil: bool, vault: VaultPrices | None = None, l
 
 
 def bin_for(card: Card, foil: bool, price: float | None, rules: dict | None = None, copy: int | None = None,
-            live=None) -> tuple[int, str]:
+            live=None, owned: bool = False) -> tuple[int, str]:
     """Return (bin number, bin name) for a card whose price you already know. Pass the
     rules (sort_rules.load()) when doing many cards, so they're looked up once. `copy`:
-    which copy of the card this is (for "copies beyond N"), if known."""
-    return sort_rules.pick(card, foil, price, rules, copy=copy, live=live)
+    which copy of the card this is (for "copies beyond N"), if known. `owned`: it is
+    in the collection already."""
+    return sort_rules.pick(card, foil, price, rules, copy=copy, live=live, owned=owned)
 
 
 def bin_for_price(price: float | None) -> tuple[int, str]:

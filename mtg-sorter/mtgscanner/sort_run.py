@@ -51,7 +51,7 @@ import numpy as np
 
 from flask import Response, jsonify, request
 
-from . import accounts, config, embedder, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sold, sort_rules
+from . import accounts, config, deck_finds, embedder, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sold, sort_rules
 from .collection import set_bin
 from .sorting import card_price
 from .machine import SENSORS_OFF, PusherOff, claim, release
@@ -100,6 +100,7 @@ class SortRun:
         self.decision = None        # what was chosen for a card waiting on the bed
         self.rules = None           # the Bins page rules for this run (fixed at the start)
         self.taken = {}             # wanted cards pulled this run: {name key: copies}
+        self.found = {}             # cards found for a deck this run (deck_finds.py)
         self.owned, self.seen = {}, {}   # {name key: copies} before the run, and saved in it
         self.pictures = {}          # {card number: JPEG} what the camera saw of the cards it couldn't read
         self.record = None          # this run's record on disk (run_log.py)
@@ -152,7 +153,7 @@ class SortRun:
             claim(self.machine, "sort run")
             self.stop_asked = False
             self.decision = None
-            self.rules, self.taken = rules, {}
+            self.rules, self.taken, self.found = rules, {}, {}
             self.follows = follows
             self.pictures = {}
             self.save = bool(save)
@@ -253,6 +254,8 @@ class SortRun:
         s["wanted"] = {"bin": rules["wanted"]["bin"], "cards": sum(want.values()),
                        "found": sum(min(self.taken.get(k, 0), q) for k, q in want.items()),
                        "pulled": [c["name"] for c in cards if c.get("wanted")]} if want else None
+        s["finds"] = [{"n": c.get("n"), "name": c["name"], "text": c["find"], "kind": c.get("find_kind"),
+                       "bin": c.get("bin")} for c in cards if c.get("find")]
         s["value"] = round(sum(c.get("price") or 0 for c in cards if c.get("status") == "saved"), 2)
         # The Mault sorter's sensor pins are its hopper and gates, not bin-full sensors: read
         # as bins they said "Bin 1, 2 is full" whenever a card sat in the hopper or the gate
@@ -1312,12 +1315,19 @@ class SortRun:
                 proxy = bool(saved.get("proxy"))
                 # this run's rules (and wanted copies left), not the bin the scan was saved with
                 wanted = None if proxy else sort_rules.wanted_for(shown, rules, self.taken)
+                live, owned = getattr(self.scanner, "live", None), not getattr(self, "save", True)
                 key = sort_rules.name_key(shown.name)
                 self.seen[key] = self.seen.get(key, 0) + 1
                 copy = self.owned.get(key, 0) + self.seen[key]
                 bin_no, label = sort_rules.pick(shown, foil, 0.0 if proxy else saved.get("price"),
-                                                {**rules, "wanted": {}} if proxy else rules, self.taken, copy,
-                                                getattr(self.scanner, "live", None))
+                                                {**rules, "wanted": {}, "finds": {}} if proxy else rules, self.taken, copy,
+                                                live, owned, self.found)
+                # What it could do for one of the decks, whatever bin it goes to: the page says so
+                find = None if proxy else deck_finds.find(shown, foil, saved.get("price"), rules.get("finds"),
+                                                          owned=owned, taken=self.found, live=live)
+                if find:
+                    deck_finds.note(self.found, shown, find)
+                    card["find"], card["find_kind"] = find["text"], find["kind"]
                 if foil:
                     card["foil"] = True
                 if wanted:
