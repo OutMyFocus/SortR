@@ -1953,6 +1953,45 @@ def test_mault_pulsed_feed_gives_up_and_says_nothing_came(machine, mault_one, mo
     assert machine.feeding is False
 
 
+def test_mault_first_empty_feed_leaves_the_card_half_out_for_the_next_one(mault_one, machine, monkeypatch):
+    """2026-12-24: 1 feed in 5 came up empty with cards in the hopper. The pull-back after it
+    undid what the feed had done, so the next one started the card over."""
+    module = FakeModule(machine, monkeypatch, pulses=4, cards=1)
+    monkeypatch.setattr(config, "MAULT_FEED_MAX_PULSES", 3)
+    out = machine.feed_pulsed(speed=0.3, keep_half_out=True)
+    assert out["result"] == "none" and out["pullback"] == 0 and not any(back for _, _, back in module.feeds)
+    assert machine.feed_pulsed(speed=0.3)["result"] == "landed"         # one pulse more was all it needed
+    assert module.feeds[-1][2] is True                                  # a card that lands: pulled back as always
+    module.in_gate, module.cards = False, 0                             # an empty hopper: pulled back too
+    machine.feed_pulsed(speed=0.3, keep_half_out=True)
+    assert module.feeds[-1][2] is True
+
+
+def test_mault_sort_run_pulls_back_again_after_a_second_empty_feed(mault_one, machine, monkeypatch):
+    module = FakeModule(machine, monkeypatch, pulses=99, cards=5)
+    monkeypatch.setattr(config, "MAULT_FEED_MAX_PULSES", 2)
+    assert mault_one.post("/api/machine/sort", json={}).status_code == 200
+    d = sort_done(mault_one)
+    assert len(d["cards"]) == 3 and "gate 1 saw no card arrive" in d["done"]
+    assert [x for x in module.log if x in ("pulse", "back")] == ["pulse"] * 2 + (["pulse"] * 2 + ["back"]) * 2
+
+
+def test_mault_recentre_waits_only_for_parts_that_move(machine, mault_one, monkeypatch):
+    """After a drop every part stands where it goes already: waiting for each again cost every
+    card 1.4 s (2026-12-25). A part that does move still gets its time, and so does the bed."""
+    monkeypatch.setattr(config, "MAULT_RECENTRE_PAUSE", 0.2)
+    monkeypatch.setattr(config, "MAULT_RECENTRE_SETTLE", 0.3)
+    machine.recentre_mault()
+    time.sleep(0.35)
+    start = time.monotonic()
+    machine.recentre_mault()
+    assert time.monotonic() - start < 0.15              # all there, and long settled
+    machine.move("m1_door", "open")
+    start = time.monotonic()
+    machine.recentre_mault()
+    assert time.monotonic() - start >= 0.29             # the door shut: settled before the feeder turns
+
+
 def test_mault_pulsed_feed_stops_when_asked(machine, mault_one, monkeypatch):
     module = FakeModule(machine, monkeypatch, cards=0)
     out = machine.feed_pulsed(speed=0.3, should_stop=lambda: len(module.feeds) >= 2)
