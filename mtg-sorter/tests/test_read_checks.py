@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from mtgscanner import config
-from mtgscanner.recognize import slide_search
+from mtgscanner.recognize import slide_network, slide_search
 from test_machine import _reading_run, _track, client, data, machine, mault, mault_one  # noqa: F401  (fixtures)
 from test_scanner import db, fake_card  # noqa: F401  (a fixture)
 
@@ -158,3 +158,61 @@ def test_an_old_card_gets_the_printing_its_number_names(monkeypatch):
     assert got is printings[1]
     monkeypatch.setattr(collector_line, "read_numbers", lambda *a: ({"8", "83", "85"}, ""))
     assert card_details.printing_by_number(Matcher(), printings[0], None, None, None) is None   # two fit: keep it
+
+
+def _network(monkeypatch, reads):
+    """A stand-in recognizer network: `reads(outline middle)` -> (printing id, likeness) or None."""
+    from types import SimpleNamespace
+    from mtgscanner import embedder, recognize
+    from mtgscanner.embedder import Look
+    asked = []
+
+    def look(matcher, middle):
+        asked.append(middle)
+        got = reads(middle)
+        return None if got is None else Look(got[0], got[1], 0.2, False)
+    monkeypatch.setattr(embedder, "get", lambda: SimpleNamespace(look=look))
+    monkeypatch.setattr(recognize, "warp_card", lambda frame, quad: np.asarray(quad).mean(axis=0))
+    return asked
+
+
+def test_the_network_finds_a_card_near_where_cards_lie_once_two_places_agree(db, monkeypatch):  # noqa: F811
+    """2026-12-25: half the cards of a run waited 4-8 s for the fingerprint's slide."""
+    spot = _quad(100, 100, 300, 419)
+    middle = spot.mean(axis=0)
+    # it reads only a little to the right of where cards lay
+    asked = _network(monkeypatch, lambda m: ("id1", 0.7 + (m[0] - middle[0]) / 1000) if m[0] > middle[0] + 5 else None)
+    found = slide_network(db, None, spot)
+    assert found is not None and found.mean(axis=0)[0] > middle[0] + 5
+    assert len(asked) <= 9
+    # one place alone is no read, and two that disagree aren't either
+    hits = iter([("id1", 0.8)])
+    _network(monkeypatch, lambda m: next(hits, None))
+    assert slide_network(db, None, spot) is None
+    hits = iter([("id1", 0.8), ("id2", 0.8), ("id1", 0.8)])
+    _network(monkeypatch, lambda m: next(hits, None))
+    assert slide_network(db, None, spot) is None
+    asked = _network(monkeypatch, lambda m: ("id1", 0.8))
+    assert slide_network(db, None, spot, deadline=time.monotonic() - 1) is None and asked == []
+
+
+def test_the_lights_stay_as_they_are_once_a_card_is_read(db, machine, mault_one, monkeypatch):  # noqa: F811
+    """A read card being checked by a few more looks got the bars switched and dimmed under
+    it, which made those looks slow: 14 of 44 cards in one run (2026-12-24)."""
+    monkeypatch.setattr(config, "MAULT_READ_SECONDS", 2.0)
+    monkeypatch.setattr(config, "SORT_TWO_LIGHT_AFTER", 0.1)
+    monkeypatch.setattr(config, "SORT_FOIL_AFTER", 0.2)
+    monkeypatch.setattr(config, "SORT_CONFIRM_LOOKS", 2)
+    scanner, run = _reading_run(db, machine)
+    switched = []
+    scanner.set_two_light = lambda on: switched.append(on) or True
+    monkeypatch.setattr(run, "_dim_lights", lambda: switched.append("dim"))
+    t = _track(1, 40, "locked", db.get_card("id1"))
+    t.looks = []
+    scanner.tracks = [t]
+    from mtgscanner.decks import name_key
+    name = name_key(t.card.name)
+    threading.Timer(0.5, lambda: t.looks.extend([(time.monotonic(), name)] * 2)).start()
+    row = {"fed_at": 0.0}
+    assert run._look(row) is t and row["confirm"] == "2/2"
+    assert switched == [] and "two_light" not in row

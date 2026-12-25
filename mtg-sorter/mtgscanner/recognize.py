@@ -339,6 +339,45 @@ SLIDE_SCALES = (1.0, 0.92, 1.08)    # sizes tried: card_spot is learned from out
 SLIDE_GOOD = 60         # a stop this close (and clear of other names) ends the coarse slide early
 
 
+def slide_network(matcher: Matcher, frame, spot: np.ndarray, deadline: float | None = None) -> np.ndarray | None:
+    """The outline of a card lying about where cards lie (`spot`), found by the recognizer
+    network alone: it is tried there and a few mm around it (config.SLIDE_NETWORK_STEPS),
+    nearest first. The outline that read best once two places read sure as the same card;
+    None when they never do, when two read as different cards, or without the network."""
+    net = embedder.get()
+    if net is None:
+        return None
+    spot = np.asarray(spot, np.float32).reshape(4, 2)
+    across, down = spot[1] - spot[0], spot[3] - spot[0]
+    # the same number of pixels both ways: a share of the card's short side
+    short = min(float(np.linalg.norm(across)), float(np.linalg.norm(down)))
+    right, below = (v * short / max(float(np.linalg.norm(v)), 1.0) for v in (across, down))
+    name, best = None, None
+    try:
+        for step in config.SLIDE_NETWORK_STEPS:
+            around = [(0, 0)] if not step else [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]
+            for i, j in around:
+                if deadline is not None and time.monotonic() > deadline:
+                    return None
+                quad = (spot + right * (i * step) + below * (j * step)).astype(np.float32)
+                look = net.look(matcher, warp_card(frame, quad))
+                # (a higher bar than a plain read's: no outline was found here, the places are
+                # only tried, and a patch of bare bed must never count)
+                clear = (look is not None and look.likeness >= config.SLIDE_NETWORK_LEAST
+                         and look.margin >= config.SLIDE_NETWORK_MARGIN)
+                card = matcher.get_card(look.id) if clear else None
+                if card is None:
+                    continue
+                if name is not None:
+                    if _name_key(card.name) != name:
+                        return None         # two cards by turns: neither is sure
+                    return quad if look.likeness > best[0] else best[1]
+                name, best = _name_key(card.name), (look.likeness, quad)
+    except Exception:      # never let this stop a card being read: the fingerprint slides alone
+        applog.problem(log, "Recognizer network skipped")
+    return None
+
+
 def slide_search(matcher: Matcher, frame, spot: np.ndarray, reach: float = SLIDE_REACH,
                  steps=SLIDE_STEPS, deadline: float | None = None) -> tuple[np.ndarray, Hit] | None:
     """A card lying where cards lie (`spot`: an outline the size of a card, from the cards

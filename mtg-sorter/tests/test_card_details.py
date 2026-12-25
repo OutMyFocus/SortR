@@ -198,3 +198,38 @@ def test_a_card_not_read_at_once_gets_looks_under_one_light_bar_at_a_time(monkey
     row = {"fed_at": 0.0}
     run._look(row)
     assert ("two", True) in calls and any(c[0] == "brightness" for c in calls) and row["dimmed"] is True
+
+
+def test_small_print_strips_are_read_side_by_side(monkeypatch):
+    """One after another, a card whose small print couldn't be read held the sorter for 4-5 s
+    (2026-12-25). The likeliest strip is still tried alone first; the rest go together."""
+    import threading
+    import time
+    import numpy as np
+    from mtgscanner import collector_line
+    monkeypatch.setattr(collector_line, "available", lambda: True)
+    at_once, most = [0], [0]
+    lock = threading.Lock()
+
+    def slow(black, text=""):
+        with lock:
+            at_once[0] += 1
+            most[0] = max(most[0], at_once[0])
+        time.sleep(0.2)
+        with lock:
+            at_once[0] -= 1
+        return text
+    monkeypatch.setattr(collector_line, "_ocr", slow)
+    frame = np.full((400, 300, 3), 90, np.uint8)
+    corners = np.array([[20, 20], [280, 20], [280, 380], [20, 380]], np.float32)
+    start = time.monotonic()
+    assert collector_line.read(frame, corners, False, seconds=5) is None       # nothing readable: every strip tried
+    assert time.monotonic() - start < 0.55 and most[0] == 2                    # 1 alone, then 2 together (0.6 s in a row)
+    start = time.monotonic()
+    assert collector_line.read_numbers(frame, corners, False, seconds=5) == (set(), "")
+    assert time.monotonic() - start < 0.4 and most[0] == 3
+    # read on the first strip: the others are never begun
+    monkeypatch.setattr(collector_line, "_ocr", lambda black: slow(black, "R 0355\nFRA EN Artist"))
+    start = time.monotonic()
+    line = collector_line.read(frame, corners, False, seconds=5)
+    assert (line.number, line.set_code) == ("355", "fra") and time.monotonic() - start < 0.35
