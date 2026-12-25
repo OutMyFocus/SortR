@@ -125,15 +125,15 @@ def test_the_scanner_says_whether_the_card_has_left_the_module(monkeypatch):
     monkeypatch.setattr(config, "CARD_GONE_SETTLE", 0.0)
     asked = []
     looker = SimpleNamespace(lock=threading.Lock(), card_left_share=lambda: asked.append(1) or 0.6)
-    # measured and kept with the card, but not acted on unless switched on (it stopped a run
-    # on a card that had dropped, 2026-12-16)
+    # not even measured unless switched on: it stopped a run on a card that had dropped
+    # (2026-12-16), and the look held every card up for a second (2026-12-25)
     run = SortRun(None, looker, SimpleNamespace(module_empty=lambda before: None))
     row = {"n": 1}
-    assert run._module_empty(None, row) is None and row["left_share"] == 0.6 and asked == [1]
+    assert run._module_empty(None, row) is None and "left_share" not in row and asked == []
     monkeypatch.setattr(config, "SORT_CHECK_CARD_GONE", True)
-    assert run._module_empty(None, row) is False and asked == [1, 1]
+    assert run._module_empty(None, row) is False and row["left_share"] == 0.6 and asked == [1]
     run = SortRun(None, looker, SimpleNamespace(module_empty=lambda before: True))
-    assert run._module_empty(object()) is True and asked == [1, 1]      # the machine's own word stands
+    assert run._module_empty(object()) is True and asked == [1]      # the machine's own word stands
 
 
 def test_the_camera_overrules_a_gate_that_reads_a_card_over_the_bare_bed():

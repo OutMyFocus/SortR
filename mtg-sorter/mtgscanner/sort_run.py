@@ -96,6 +96,7 @@ class SortRun:
         self.lock = threading.Lock()
         self.thread = None
         self.stop_asked = False
+        self._empty_feeds = 0       # feeds in a row that brought no card
         self.decision = None        # what was chosen for a card waiting on the bed
         self.rules = None           # the Bins page rules for this run (fixed at the start)
         self.taken = {}             # wanted cards pulled this run: {name key: copies}
@@ -353,7 +354,7 @@ class SortRun:
 
     def _run(self, speed, max_cards):
         reason = "finished"
-        nothing_in_a_row = 0
+        nothing_in_a_row = self._empty_feeds = 0
         try:
             self.machine.home()
             self._lock_picture(True)
@@ -410,6 +411,7 @@ class SortRun:
                     reason = "the camera saw more than one flat card (a hand, two cards or a card standing up): clear the bed"
                     return
                 nothing_in_a_row = nothing_in_a_row + 1 if out["result"] == "none" else 0
+                self._empty_feeds = nothing_in_a_row
                 if out.get("dropped") is False and self._mault():
                     reason = left_on_module(getattr(self.machine, "mault_eject", lambda: "pusher")() == "flaps")
                     return
@@ -490,7 +492,10 @@ class SortRun:
         # and was still going when the card had landed (2-3 s on the Pi, of the 6 it gets).
         self._pause_looks(True)
         self.scanner.any_spot = True    # the card is looked for in the whole picture, not in the Scan page's slots
+        began = time.monotonic()
+        spent = card["spent"] = {}      # where this card's seconds went, for the run's record
         m.recentre_mault()
+        spent["ready"] = round(time.monotonic() - began, 1)
         gate = m.gates().get(1)
         if gate is None:
             raise StopHere(SENSORS_OFF)
@@ -511,7 +516,14 @@ class SortRun:
             note = getattr(self.scanner, "note_bare_bed", None)
             if note is not None:
                 note()
-            fed = m.feed_pulsed(speed=speed, should_stop=lambda: self.stop_asked)
+            # The first feed that comes up empty leaves its card half out for the next one;
+            # the one after that pulls back again, so a gate that misses cards can't have
+            # the feeder push a pile out.
+            feeding = time.monotonic()
+            fed = m.feed_pulsed(speed=speed, should_stop=lambda: self.stop_asked,
+                                **({"keep_half_out": True} if self._empty_feeds == 0 else {}))
+            spent["feed"] = round(time.monotonic() - feeding, 1)
+            card["pulses"] = fed.get("pulses")
         out = fed | {"bin": None, "dropped": None, "drop_tries": 0}
         if fed["result"] != "landed":
             if fed["result"] == "none" and m.gates().get("hopper") is False:
@@ -525,8 +537,10 @@ class SortRun:
             self.scanner.forget_tracks()
         card["fed_at"] = time.monotonic()
         self._pause_looks(False)
+        choosing = time.monotonic()
         try:
             bin_no = self._choose(card)
+            spent["choose"] = round(time.monotonic() - choosing, 1)
         finally:
             self._pause_looks(True)     # while it's pushed out and the next one is fed
         bins = m.bins()
@@ -535,6 +549,7 @@ class SortRun:
             bin_no = self.real_bin(bin_no, bins)
             card["bin"] = bin_no
         tries = 0
+        dropping = time.monotonic()
         limit = max(1, int(getattr(config, "MAULT_DROP_TRIES", 2)))
         while True:
             tries += 1
@@ -556,6 +571,7 @@ class SortRun:
                 dropped = False
                 break
             health.event("sort", f"Card {card['n']} is still {where} after the push: pushing again", "warn")
+        spent["drop"] = round(time.monotonic() - dropping, 1)
         out.update({"bin": bin_no, "dropped": dropped, "drop_tries": tries})
         if fed.get("already") and (not dropped or card.get("gate_overruled")):
             # Nothing was fed: gate 1 already read a card, and it still does after the flap
@@ -662,9 +678,11 @@ class SortRun:
             return seen
         # Without Camera calibrate the machine can't say: the scanner compares the picture
         # with the bare module it saw before the feed (Scanner.card_gone).
-        # It is measured and kept with the card for now (the run's record), and only acted
-        # on with config.SORT_CHECK_CARD_GONE: on its first run it took a bare module for
-        # a card still lying there and stopped the run on card 1 (2026-12-16).
+        # Only with config.SORT_CHECK_CARD_GONE: on its first run it took a bare module for
+        # a card still lying there and stopped the run on card 1 (2026-12-16), and measuring
+        # it all the same held every card up for a second (2026-12-25).
+        if not getattr(config, "SORT_CHECK_CARD_GONE", False):
+            return None
         measure = getattr(self.scanner, "card_left_share", None)
         if measure is None:
             return None
@@ -678,8 +696,6 @@ class SortRun:
             return None
         if card is not None:
             card["left_share"] = share
-        if not getattr(config, "SORT_CHECK_CARD_GONE", False):
-            return None
         return share < float(getattr(config, "CARD_GONE_SHARE", 0.2))
 
     def _camera_sees_bare(self, card: dict | None = None) -> bool:
@@ -843,6 +859,16 @@ class SortRun:
             except Exception:
                 pass
 
+    def _lights_settle(self) -> float:
+        """Seconds for the picture to be right again once the bars are back up. With the
+        camera's exposure held for the run (CAMERA_LOCK_IN_RUNS) nothing has to adjust: only
+        a picture taken under the full light has to come. The Mault sorter's drop is checked
+        by its gate sensor, not against a picture."""
+        settle = float(getattr(config, "SORT_LIGHTS_SETTLE", 1.0))
+        if self._mault() and self.state.get("picture_locked"):
+            return min(settle, float(getattr(config, "TWO_LIGHT_SETTLE", 0.3)))
+        return settle
+
     def _read(self, card: dict, fed_at: float):
         """The track the scanner has for the card on the teeth right now (locked, unsure or
         "unknown" so far), or None. Raises DoubleFeed. Call with scanner.lock held."""
@@ -985,7 +1011,10 @@ class SortRun:
         along = self._aside(track, axis=1)
         if along is not None:
             card["along"] = along
+        looking = time.monotonic()
         self._details(card, track)
+        if "spent" in card:
+            card["spent"]["small_print"] = round(time.monotonic() - looking, 1)
         tray = self._finish(card, track, rules, fallback)
         if self._mault():
             # No bin-full sensors on this machine: its sensor pins are the hopper and the gates.
@@ -1003,6 +1032,7 @@ class SortRun:
         dimmed = None
         two_light = False
         two_after = embedder.timing("SORT_TWO_LIGHT_AFTER", 2.0)
+        slide_after = embedder.timing("SORT_SLIDE_AFTER", 1.5)
         fed_at = card.get("fed_at", 0.0)
         printing_wait = float(getattr(config, "SORT_PRINTING_WAIT", 1.5))
         held, locked_at = None, None     # the track once it was read, and when
@@ -1010,7 +1040,10 @@ class SortRun:
         try:
             while time.monotonic() < deadline and not self.stop_asked:
                 waited = time.monotonic() - started
-                if not two_light and waited >= two_after and waited < foil_after + 60:
+                # (The lights change only for a card not read yet. Changing them on a read card
+                # made the looks that confirm it slow, and dimmed a third of the cards that
+                # were read already: 3-4 s each, 2026-12-25.)
+                if held is None and not two_light and waited >= two_after and waited < foil_after + 60:
                     # looks under one light bar at a time: a foil's shine cancels out
                     switch = getattr(self.scanner, "set_two_light", None)
                     two_light = bool(switch(True)) if callable(switch) else False
@@ -1019,11 +1052,11 @@ class SortRun:
                         foil_after = max(foil_after, embedder.timing("SORT_TWO_LIGHT_DIM_AFTER", 6.5))
                     else:
                         two_after = float("inf")
-                if dimmed is None and waited >= foil_after:
+                if held is None and dimmed is None and waited >= foil_after:
                     dimmed = self._dim_lights()     # a second look with less glare (foils)
                     card["dimmed"] = dimmed is not None
                 if (held is None and card.get("slid") is None
-                        and waited >= float(getattr(config, "SORT_SLIDE_AFTER", 1.5))):
+                        and waited >= slide_after):
                     # Not read yet: the card's edge is likely lost on the module (slide_search)
                     slid = self._by_slide(card, count=False)
                     if slid is not None:
@@ -1089,7 +1122,7 @@ class SortRun:
                 except Exception:
                     log.exception("Couldn't put both light bars back on")
                 if dimmed is None:
-                    time.sleep(float(getattr(config, "SORT_LIGHTS_SETTLE", 1.0)) / 2)
+                    time.sleep(self._lights_settle() if self.state.get("picture_locked") else self._lights_settle() / 2)
             # Always put the bars back, also when a double feed stops the run mid-look:
             # left at 8 % the camera crawled at 4 fps and looked frozen (2026-11-08).
             if dimmed is not None:
@@ -1097,7 +1130,7 @@ class SortRun:
                 # Let the camera's exposure catch up with the bars before the drop: the
                 # drop check compares the bed with the bright picture from before the feed,
                 # and a still-dark picture read as "card still on the bed" (2026-11-08).
-                time.sleep(float(getattr(config, "SORT_LIGHTS_SETTLE", 1.0)))
+                time.sleep(self._lights_settle())
         card["seconds_reading"] = round(card.get("seconds_reading", 0) + time.monotonic() - started, 1)
         return track
 
