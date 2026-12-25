@@ -15,10 +15,12 @@ anything and the scanner goes by the art alone, as before). The mark is told apa
 size next to the letters.
 """
 
+import os
 import re
 import shutil
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import cv2
@@ -40,6 +42,10 @@ OCR_SECONDS = 4.0
 _NUMBER = re.compile(r"(?<![0-9])([0-9]{1,4})(?:\s*/\s*[0-9]{2,4})?(?![0-9])")
 _SET = re.compile(r"\b([A-Z0-9]{3,5})\s*\S{0,2}\s*(" + "|".join(LANGUAGES) + r")\b")
 _program: list = []
+# Strips are read side by side, one processor core each: one after another, a card whose small
+# print can't be read held the sorter 4-5 s (2026-12-25). Three of the Pi's four cores.
+_pool = ThreadPoolExecutor(3, thread_name_prefix="small-print")
+_ONE_CORE = {**os.environ, "OMP_THREAD_LIMIT": "1"}
 
 
 @dataclass
@@ -95,7 +101,7 @@ def _ocr(black) -> str:
         out = subprocess.run(
             [_program[0], "stdin", "stdout", "--psm", "6", "-c",
              "tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /*+.-"],
-            input=png.tobytes(), capture_output=True, timeout=OCR_SECONDS)
+            input=png.tobytes(), capture_output=True, timeout=OCR_SECONDS, env=_ONE_CORE)
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout.decode("utf-8", "replace")
@@ -157,16 +163,26 @@ def read(frame, corners, flip: bool | None = None, seconds: float = 1.5) -> Line
         flats = [flatten(frame, corners, way) for way in ((False, True) if flip is None else (flip,))]
     except cv2.error:
         return None
-    for band in BANDS:
-        for flat in flats:
-            if best is not None and time.monotonic() > until:
-                return best if best.number or best.set_code else None
-            black = ink(flat, band)
-            text = _ocr(black)
+    def strip(band, flat):
+        black = ink(flat, band)
+        return black, _ocr(black)
+
+    # The likeliest place alone first: most cards read there. The others side by side.
+    for bands in (BANDS[:1], BANDS[1:]):
+        if best is not None and time.monotonic() > until:
+            break
+        jobs = [_pool.submit(strip, band, flat) for band in bands for flat in flats]
+        for job in jobs:
+            if best is not None and time.monotonic() > until and not job.done():
+                job.cancel()
+                continue
+            black, text = job.result()
             number, set_code = parse(text)
             line = Line(number, set_code, None, text.strip())
             if line.read:
                 line.foil = mark(black)
+                for other in jobs:
+                    other.cancel()      # the strips not begun yet aren't needed
                 return line
             if best is None or (set_code and not best.set_code):
                 best = line
@@ -206,10 +222,10 @@ def read_numbers(frame, corners, flip: bool | None = None, seconds: float = 2.0)
     except cv2.error:
         return set(), ""
     texts = []
-    for band in WIDE_BANDS:
-        for flat in flats:
-            if texts and time.monotonic() > until:
-                break
-            texts.append(_ocr(ink(flat, band)))
+    for job in [_pool.submit(lambda b, f: _ocr(ink(f, b)), band, flat) for band in WIDE_BANDS for flat in flats]:
+        if texts and time.monotonic() > until and not job.done():
+            job.cancel()
+            continue
+        texts.append(job.result())
     text = "\n".join(texts)
     return numbers(text.upper()), text.strip()

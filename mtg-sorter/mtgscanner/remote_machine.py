@@ -143,7 +143,7 @@ class RemoteMachine:
         return self._call(f"/api/machine/gates?ms={int(max(0, min(1000, float(ms or 0))))}")
 
     def feed_pulsed(self, speed=None, should_stop=None, pulse=None, pause=None,
-                    pullback=None, pullback_speed=None) -> dict:
+                    pullback=None, pullback_speed=None, keep_half_out: bool = False) -> dict:
         # should_stop can't cross to the Pi; one pulsed feed lasts a few seconds at most
         return self._call("/api/machine/feed_pulsed", {"speed": speed, "pulse": pulse, "pause": pause,
                                                        "pullback": pullback, "pullback_speed": pullback_speed},

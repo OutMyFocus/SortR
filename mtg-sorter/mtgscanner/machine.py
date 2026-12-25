@@ -163,6 +163,7 @@ class Machine:
         self.servo_error = None   # why the servo board couldn't be used, if it couldn't
         self.feeder_error = None
         self.angles = {}          # last angle sent to each channel (None: relaxed)
+        self.moved_at = None      # when a servo was last sent somewhere it wasn't
         self.feeding = False
         self._stop_timer = None
         self._relax_timers = {}   # channel -> timer that lets that servo go after a move
@@ -655,6 +656,8 @@ class Machine:
                 self._kit = None   # board unplugged or lost: find it again next time
                 health.event("servo", f"Lost the servo board moving channel {channel}", "bad", channel=channel)
                 raise
+            if angle is not None and angle != self.angles.get(channel):
+                self.moved_at = time.monotonic()
             self.angles[channel] = angle
             health.servo_moved(channel, angle)
             if angle is not None:
@@ -1352,26 +1355,37 @@ class Machine:
     def recentre_mault(self):
         """Mault: put every module back before a card is fed, one part at a time (the 5 V
         supply sags when two servos start together): pusher to the centre, paddles shut,
-        trapdoor shut, then a moment to settle."""
+        trapdoor shut, then a moment to settle. Parts that stand there already are told
+        again (so they keep holding) but not waited for, and the settling counts from the
+        last part that really moved."""
         servos = self.servos()
         pause = float(getattr(config, "MAULT_RECENTRE_PAUSE", 0.3))
         for m in range(1, self.mault_modules() + 1):
             for part, position in ((f"m{m}_flapA", "down"), (f"m{m}_flapB", "down"), (f"m{m}_push", "centre"),
                                    (f"m{m}_paddle", "closed"), (f"m{m}_door", "closed")):
                 if part in servos:
+                    channel, positions = servos[part]
+                    there = self.angles.get(channel) == positions[position]
                     self.move(part, position)
-                    time.sleep(pause)
-        time.sleep(float(getattr(config, "MAULT_RECENTRE_SETTLE", 0.5)))
+                    if not there:
+                        time.sleep(pause)
+        settle = float(getattr(config, "MAULT_RECENTRE_SETTLE", 0.8))
+        if self.moved_at is not None:
+            settle -= time.monotonic() - self.moved_at
+        if settle > 0:
+            time.sleep(settle)
 
     def feed_pulsed(self, speed=None, should_stop=None, pulse=None, pause=None,
-                    pullback=None, pullback_speed=None) -> dict:
+                    pullback=None, pullback_speed=None, keep_half_out: bool = False) -> dict:
         """Mault: feed one card into module 1 the way that worked by hand: the feeder turns in
         short pulses (config.MAULT_FEED_PULSE) and gate 1 is read in the pause after each
         (MAULT_FEED_PAUSE), so it stops the moment the card arrives instead of dragging the
         next one out with it. Then it runs backwards for a moment (MAULT_PULLBACK_*), which
         pulls the following card back into the hopper. Gives up after MAULT_FEED_PULSED_MAX
         seconds, and at once when should_stop() says so; both end with the same pull-back, so
-        a card that came half way out goes back in.
+        a card that came half way out goes back in. With keep_half_out a feed that gave up
+        with cards still in the hopper isn't pulled back: the next feed brings the card the
+        rest of the way instead of starting it over.
         The pulse, pause and pull-back come from the saved feeder settings (Calibrate page)
         unless given here.
         Returns {"result": "landed" | "none" | "stopped", "pulses", "seconds", "pullback"}.
@@ -1411,6 +1425,8 @@ class Machine:
                         break
                     time.sleep(0.01)
             took = round(time.monotonic() - start, 2)
+            if keep_half_out and result == "none" and self.gates().get("hopper") is True:
+                back = 0.0
             if back > 0 and pulses:
                 self.feed(seconds=back, speed=back_speed, backward=True)
                 time.sleep(back)

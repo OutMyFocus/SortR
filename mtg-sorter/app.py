@@ -75,7 +75,7 @@ from mtgscanner.tuning import add_tuning_routes
 from mtgscanner.machine import Machine, add_machine_routes, home_at_startup
 from mtgscanner.remote_machine import RemoteCameraSource, RemoteLights, RemoteMachine, remote_url
 from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify_card, identify_filled,
-                                  identify_outlines, slide_search)
+                                  identify_outlines, slide_network, slide_search)
 from mtgscanner.sort_run import add_sort_run_routes
 from mtgscanner.passes import add_passes_routes
 from mtgscanner.sorting import card_price, choose_bin
@@ -946,8 +946,15 @@ class Scanner:
             return None
         matcher = Scanner.reading(self)
         spot = self._spot_rect(frame)
-        deadline = time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0)
-        found = slide_search(matcher, frame, spot, deadline=deadline)
+
+        def by_network(picture):
+            corners = slide_network(matcher, picture, spot, time.monotonic() + float(config.SLIDE_NETWORK_SECONDS))
+            return None if corners is None else (corners, None)
+
+        found = by_network(frame)
+        if found is None:
+            deadline = time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0)
+            found = slide_search(matcher, frame, spot, deadline=deadline)
         if found is None:
             merged = None
             try:
@@ -958,7 +965,8 @@ class Scanner:
                     only(None)
             if merged is not None and merged.shape == frame.shape:
                 frame = merged
-                found = slide_search(matcher, frame, spot, deadline=time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0))
+                found = by_network(frame) or slide_search(
+                    matcher, frame, spot, deadline=time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0))
         if found is None:
             return None
         corners, hit = found

@@ -98,7 +98,8 @@ EMBED_BEHIND_WARN = 50         # printings a pass couldn't add before the health
 EMBED_TIMINGS = {
     "MAULT_READ_SECONDS": 5.0,
     "SORT_RECOGNIZE_SECONDS": 5.0,
-    "SORT_TWO_LIGHT_AFTER": 1.0,
+    "SORT_SLIDE_AFTER": 1.0,
+    "SORT_TWO_LIGHT_AFTER": 1.5,
     "SORT_TWO_LIGHT_DIM_AFTER": 3.0,
     "SORT_FOIL_AFTER": 3.0,
     "SLIDE_SECONDS": 4.0,
@@ -413,8 +414,10 @@ MAULT_PULLBACK_SPEED = 0.5
 # Before every card the module is put back, one part at a time: pusher to the centre, paddles
 # shut, trapdoor shut ("everything to recenter before feeding a new card", Nic, 2026-11-30).
 # One at a time because the 5 V supply sags when two servos start together.
-MAULT_RECENTRE_PAUSE = 0.3     # between two parts
-MAULT_RECENTRE_SETTLE = 0.5    # after the last one, before the feeder turns
+# A part that stands there already (after a drop they all do) is told again but not waited
+# for: only time since the last real move counts (2026-12-25: 1.4 s a card went by here).
+MAULT_RECENTRE_PAUSE = 0.3     # between two parts that move
+MAULT_RECENTRE_SETTLE = 0.8    # since the last part moved, before the feeder turns
 # The camera gets this long to read a card; then it waits for a decision (or goes to the
 # unread bin). 3 s left 6 in 10 unread (Nic, 2026-12-14). 6 s still lost cards on the Pi:
 # one look takes it about a second, and a card that needs the bars dimmed (SORT_FOIL_AFTER)
@@ -437,7 +440,7 @@ SORT_QUICK_LOOKS = 1
 # A sort run reads each card's small print and looks at its shine before saving it: foil or
 # not, and the exact printing (card_details.py).
 SORT_CARD_DETAILS = True
-SORT_CHECK_CARD_GONE = False  # act on the scanner's look whether the card has left the module (it is always measured: left_share)
+SORT_CHECK_CARD_GONE = False  # let the scanner look whether the card has left the module (left_share) and act on it. Off, it isn't measured either: the look cost every card a second
 CARD_GONE_SHARE = 0.2      # ...this much of where cards lie still looking different from the bare module = it's still there
 CARD_GONE_SETTLE = 0.6     # ...seconds before that look, for the flaps and doors to be back
 GATE_OVERRULE_SHARE = 0.08  # gate 1 reads a card after a drop, but less than this of where cards lie differs from the bed shown bare (Bed is empty): the card has gone
@@ -454,6 +457,17 @@ SORT_SLIDE = True
 SORT_CONFIRM_LOOKS = 2
 SORT_CONFIRM_SECONDS = 4.0
 SORT_SLIDE_AFTER = 1.5
+# The recognizer network looks first, at a few places around where cards lie (about 2 and
+# 5 mm away); two of them must read sure as the same card. On real sorter pictures an
+# outline up to 7 mm off still read right 7 times in 10 and never wrong (2026-12-25).
+# A place only counts when it is this alike and this far ahead: of 391 looks at bare bed and
+# at wrong places none reached both (the closest: 0.64 alike, or 0.13 ahead), and half the
+# looks at a card lying up to 5 mm off did.
+SLIDE_NETWORK_LEAST = 0.62
+SLIDE_NETWORK_MARGIN = 0.10
+# Only when it can't tell is the fingerprint's slower slide done.
+SLIDE_NETWORK_STEPS = (0.0, 0.035, 0.075)   # how far from there, as a share of the card's width
+SLIDE_NETWORK_SECONDS = 2.0
 SLIDE_SECONDS = 20.0
 SORT_READ_NAMES = True     # a card its art didn't read is read by its name before it counts as unread (card_name.py)
 NAME_READ_SECONDS = 6.0    # ...for at most this long
