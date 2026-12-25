@@ -1992,6 +1992,19 @@ def test_mault_recentre_waits_only_for_parts_that_move(machine, mault_one, monke
     assert time.monotonic() - start >= 0.29             # the door shut: settled before the feeder turns
 
 
+def test_a_slow_feeder_gets_more_pulses_before_a_feed_gives_up(machine, mault_one, monkeypatch):
+    """At feeder speed 0.1 cards took 6 to 10 pulses, and half the feeds gave up at the cap of
+    10 that was set for speed 0.3 (2026-12-25)."""
+    from mtgscanner.machine import feed_pulse_cap
+    assert [feed_pulse_cap(s) for s in (1.0, 0.3, 0.2, 0.1, 0.05)] == [10, 10, 15, 20, 20]
+    FakeModule(machine, monkeypatch, pulses=14)
+    monkeypatch.setattr(config, "MAULT_FEED_PULSED_MAX", 5.0)
+    out = machine.feed_pulsed(speed=0.1)
+    assert out["result"] == "landed" and out["pulses"] == 14
+    module = FakeModule(machine, monkeypatch, pulses=14)
+    assert machine.feed_pulsed(speed=0.3)["result"] == "none" and len([f for f in module.feeds if not f[2]]) == 10
+
+
 def test_mault_pulsed_feed_stops_when_asked(machine, mault_one, monkeypatch):
     module = FakeModule(machine, monkeypatch, cards=0)
     out = machine.feed_pulsed(speed=0.3, should_stop=lambda: len(module.feeds) >= 2)
