@@ -298,3 +298,20 @@ def test_the_network_slide_takes_the_size_the_card_is_most_alike_at(db, monkeypa
     assert abs(np.linalg.norm(plain[1] - plain[0]) - 300) < 1
     sized = slide_network(db, None, spot, None, (0.92, 1.08))
     assert abs(np.linalg.norm(sized[1] - sized[0]) - 276) < 1
+
+
+def test_the_network_slide_finds_a_card_when_the_spot_is_the_wrong_size(db, monkeypatch):  # noqa: F811
+    """2026-12-25: the spot was a fifth too large and the slide found nothing in it."""
+    from types import SimpleNamespace
+    from mtgscanner import embedder, recognize
+    from mtgscanner.embedder import Look
+    spot = _quad(100, 100, 360, 463)                # a card here is 300 wide
+
+    def look(matcher, quad):
+        off = abs(float(np.linalg.norm(quad[1] - quad[0])) / 300 - 1)
+        return Look("id1", 0.8 - 2 * off, 0.2, False) if off < 0.08 else Look("id1", 0.4, 0.01, False)
+    monkeypatch.setattr(embedder, "get", lambda: SimpleNamespace(look=look))
+    monkeypatch.setattr(recognize, "warp_card", lambda frame, quad: np.asarray(quad))
+    assert slide_network(db, None, spot) is None
+    found = slide_network(db, None, spot, None, (0.92, 1.08))
+    assert abs(np.linalg.norm(found[1] - found[0]) - 300) < 15

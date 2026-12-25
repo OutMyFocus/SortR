@@ -204,6 +204,7 @@ CARD_SPOT_SKEW = 3.0
 # the slide reader tried at the sizes around it.
 CARD_SPOT_SIZE_OFF = 0.12
 SLIDE_NETWORK_SIZES = (0.92, 1.08)
+SLIDE_NETWORK_RESIZE = (0.85, 1.15)     # the whole slide again at these sizes when it found nothing, while the size is not yet steady
 SLIDE_SIZE_EVERY = 10      # once the size has stood for three cards in a row, only every so many cards are tried at other sizes
 # A sort run shows the scanner the bare bed before each card (Scanner.note_bare_bed), and the
 # card that comes is found by what it changed (Scanner._with_changed):
