@@ -707,6 +707,10 @@ main:not(.home) > .welcome { margin-bottom: var(--gap); }
 .wanted-tag { font-size: .78rem; font-weight: 650; padding: 3px 10px; border-radius: 999px; color: #fff; background: #d6457a; }
 .wanted { box-shadow: inset 3px 0 0 #d6457a; }
 .wanted-tag.small { font-size: .7rem; padding: 1px 7px; margin-left: 6px; vertical-align: 1px; }
+/* What a sort run found for your decks (the Machine page) */
+.deck-find { display: inline-block; font-size: .72rem; font-weight: 650; padding: 1px 8px; border-radius: 999px; color: #fff; background: #b8326a; }
+.sort-finds { margin: 10px 0; padding: 10px 14px; border-radius: 10px; border-left: 4px solid #d6457a; background: color-mix(in srgb, #d6457a 10%, transparent); }
+.sort-finds ul { margin: 6px 0 0; padding-left: 18px; max-height: 16em; overflow: auto; }
 .tcard.wanted { box-shadow: inset 3px 0 0 #d6457a, 0 0 0 1px #d6457a55; }
 #cardView.looked-for #cardArt { outline: 3px solid #d6457a; outline-offset: 3px; border-radius: 12px; }
 .alert-banner { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 45; max-width: calc(100% - 32px);

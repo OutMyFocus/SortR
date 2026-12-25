@@ -259,6 +259,7 @@
       </a>
     </div>
     <p class="sub" id="sortTally"></p>
+    <div class="sort-finds" id="sortFinds" hidden></div>
     <div class="row" id="sortAsk" hidden>
       <span class="sub" id="sortAskText"></span>
       <a class="btn" id="sortAskReview" href="/scan">Review first</a>
@@ -610,6 +611,7 @@ function showSaving() {
     ? `Sets: only ${sets.join(", ")} (picked on the Scan page). A card of another set goes to ${others ? `bin ${others}` : "the unread bin"}.` : "";
 }
 fetch("/api/state").then((r) => r.json()).then((s) => { scanProxy = !!s.proxy; scanSets = s.sets || []; scanSetsBin = s.sets_bin ?? null; showSaving(); }).catch(() => {});
+const html = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 function showSort(d) {
   if (!d.error) { lastSort = d; showSaving(); }
   if (d.error) { $("sortStatus").textContent = d.error; return; }
@@ -618,9 +620,14 @@ function showSort(d) {
   $("sortStatus").textContent = `${where}. ${cards.length} card${cards.length === 1 ? "" : "s"}: ${c.saved || 0} ${d.save === false ? "sorted, not saved again" : "saved"} (${money(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unknown. Speed ${d.speed ?? "-"}.`;
   const wanted = d.wanted ? ` · Wanted cards: ${d.wanted.found} of ${d.wanted.cards} pulled into bin ${d.wanted.bin}` : "";
   $("sortTally").textContent = (d.tally || []).map((t) => `Bin ${t.bin} (${t.label}): ${t.cards}`).join(" · ") + wanted + (d.warning ? ` — ${d.warning}` : "");
+  // What the run found for your decks: a nicer copy, a better card to swap in, a missing one
+  const finds = d.finds || [];
+  $("sortFinds").hidden = !finds.length;
+  $("sortFinds").innerHTML = finds.length ? `<b>${finds.length} good for your decks</b><ul>${finds.map((f) =>
+    `<li><b>${html(f.name)}</b> ${html(f.text)}${f.bin == null ? "" : ` <small>(card ${f.n}, bin ${f.bin})</small>`}</li>`).join("")}</ul>` : "";
   $("sortTable").hidden = cards.length === 0;
   $("sortTable").querySelector("tbody").innerHTML = cards.slice().reverse().map((k) =>
-    `<tr><td>${k.n}</td><td>${k.name ? `${k.name} <small>${k.set || ""} ${k.number || ""}${k.foil ? " · foil" : ""}</small>` : (k.status === "none" ? "nothing came out" : "not recognized")}${k.status === "unsure" ? " <small>(unsure)</small>" : ""}${k.other_set ? " <small>(other set)</small>" : ""}${k.picture ? ` <small><a href="/api/machine/sort/picture/${k.n}" target="_blank" rel="noopener">what the camera saw</a></small>` : ""}</td><td>${money(k.price)}</td><td>${k.bin == null ? "-" : `${k.bin} ${k.bin_label || ""}`}</td><td>${k.status === "none" ? "no card" : (k.dropped === false ? "still on the bed" : (k.drop_tries > 1 ? "dropped (2nd try)" : "dropped"))}</td><td>${k.seconds ?? "-"} s${k.seconds_reading != null ? ` <small>(read ${k.seconds_reading} s${k.dimmed ? ", dimmed" : ""}${k.by_name ? ", by its name" : ""}${k.tilt >= 8 ? `, lay ${Math.round(k.tilt)}° crooked` : ""}${Math.abs(k.aside || 0) >= 0.1 ? `, ${Math.round(Math.abs(k.aside) * 100)} % to the ${k.aside > 0 ? "right" : "left"}` : ""})</small>` : ""}</td></tr>`).join("");
+    `<tr><td>${k.n}</td><td>${k.name ? `${k.name} <small>${k.set || ""} ${k.number || ""}${k.foil ? " · foil" : ""}</small>` : (k.status === "none" ? "nothing came out" : "not recognized")}${k.status === "unsure" ? " <small>(unsure)</small>" : ""}${k.other_set ? " <small>(other set)</small>" : ""}${k.find ? ` <span class="deck-find">${html(k.find)}</span>` : ""}${k.picture ? ` <small><a href="/api/machine/sort/picture/${k.n}" target="_blank" rel="noopener">what the camera saw</a></small>` : ""}</td><td>${money(k.price)}</td><td>${k.bin == null ? "-" : `${k.bin} ${k.bin_label || ""}`}</td><td>${k.status === "none" ? "no card" : (k.dropped === false ? "still on the bed" : (k.drop_tries > 1 ? "dropped (2nd try)" : "dropped"))}</td><td>${k.seconds ?? "-"} s${k.seconds_reading != null ? ` <small>(read ${k.seconds_reading} s${k.dimmed ? ", dimmed" : ""}${k.by_name ? ", by its name" : ""}${k.tilt >= 8 ? `, lay ${Math.round(k.tilt)}° crooked` : ""}${Math.abs(k.aside || 0) >= 0.1 ? `, ${Math.round(Math.abs(k.aside) * 100)} % to the ${k.aside > 0 ? "right" : "left"}` : ""})</small>` : ""}</td></tr>`).join("");
   // A run that sorted without saving: its cards can still be added (run_add.py)
   const loose = (d.running || d.save !== false || !d.id || d.left || d.saved_before) ? []
     : cards.filter((k) => k.status === "saved" && k.resort && !k.added);

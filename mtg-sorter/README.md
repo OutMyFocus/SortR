@@ -276,6 +276,10 @@ Then open **http://localhost:5000** in your browser. You get:
   other decks), or type any commander's name. Open one to see the whole list and choose what goes
   in the slots your cards can't fill (EDHREC's picks to get, more lands, or leave them open);
   **Build this deck** saves it and opens it in the deck builder to change anything.
+- **Good finds for your decks**: while cards are sorted (or scanned by hand), SortR says when one is a nicer copy than
+  yours of a card a deck plays (special art, foil, or a real card for a proxy), a better card to swap into a Commander
+  deck and which card to take out for it, or a card a deck is missing. On the Bins page, **Good finds for my decks**
+  gives them a bin of their own.
 - **Card lookup**: search every Commander card (the whole database is on the Pi, so it's
   instant), by name, text, type, color or set and number. Filter by role (ramp, draw, removal…),
   see a card's prices at each Canadian store, every printing, how many you own, which of your

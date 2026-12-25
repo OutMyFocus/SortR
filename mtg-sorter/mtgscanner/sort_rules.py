@@ -10,7 +10,8 @@ What a condition can look at (Nic, 2026-11-25: "full featured selection of cards
 in each bin"): the price (CAD), no price, colors, color identity, how many colors, card
 type (lands, creatures, tokens...), words in the type line (Elf, Equipment), rarity, set,
 mana value, format legality, the name, the rules text, foil, the cards in your decks (or
-that fit a deck's colors), your wishlist, copies beyond the first N, EDHREC rank and Game
+that fit a deck's colors), good finds for your decks (a nicer copy, a better card to swap
+in, a missing one: deck_finds.py), your wishlist, copies beyond the first N, EDHREC rank and Game
 Changers. The type, mana value, text, identity and formats come from the card list
 (card_facts.py).
 
@@ -27,10 +28,11 @@ sets, foil on the rule itself) are read as the same conditions.
 """
 
 import json
+import logging
 import re
 from pathlib import Path
 
-from . import card_facts, config
+from . import card_facts, config, deck_finds
 from .files import keep_damaged
 
 # The sorter's bins. Mk2 has trays 1 to 4. Bin 0 ("Unknown price", the original price
@@ -47,7 +49,7 @@ TYPES = ["Creature", "Instant", "Sorcery", "Artifact", "Enchantment", "Planeswal
 FORMATS = list(card_facts.FORMATS)
 COLOR_MODES = ("any", "all", "exact", "within", "group")
 FIELDS = ("price", "noprice", "color", "identity", "ncolors", "type", "typeline", "rarity", "set", "mv",
-          "format", "name", "text", "foil", "deck", "wishlist", "copies", "edhrec", "gc")
+          "format", "name", "text", "foil", "deck", "finds", "wishlist", "copies", "edhrec", "gc")
 # Conditions that need the card list (type line, mana value...), not only cards.db.
 FACT_FIELDS = {"identity", "type", "typeline", "mv", "format", "text", "edhrec", "gc"}
 MAX_RULES = 40
@@ -58,6 +60,8 @@ MAX_OWNED = 50000
 BASICS = {"plains", "island", "swamp", "mountain", "forest", "wastes"} | {
     f"snow-covered {b}" for b in ("plains", "island", "swamp", "mountain", "forest", "wastes")}
 FILE_NAME = "sort_rules.json"
+
+log = logging.getLogger(__name__)
 
 _cache: dict = {"path": None, "mtime": None, "rules": None}
 
@@ -369,6 +373,10 @@ def clean_cond(c, where) -> dict:
         _keep_names(c, out)
         if isinstance(c.get("cis"), list):
             out["cis"] = sorted({"".join(x for x in "WUBRG" if x in str(ci).upper()) for ci in c["cis"]})[:200]
+    elif f == "finds":
+        kinds = c.get("kinds")
+        kinds = kinds if isinstance(kinds, list) else deck_finds.KINDS
+        out.update(deck=_text(c.get("deck"), 60), kinds=[k for k in deck_finds.KINDS if k in kinds])
     elif f == "wishlist":
         _keep_names(c, out)
     elif f == "copies":
@@ -432,6 +440,8 @@ def clean(data) -> dict:
     if isinstance(unread, int) and not isinstance(unread, bool) and 1 <= unread <= 9:
         out["unread"] = unread
         names.setdefault(str(unread), names["0"])
+    if "finds" in data:     # sent along to a run on the Pi (resolve); never saved with the rules
+        out["finds"] = deck_finds.clean(data["finds"])
     return out
 
 
@@ -571,6 +581,7 @@ def _tell_saved() -> str | None:
 
 def save(data) -> dict:
     rules = clean(data)
+    rules.pop("finds", None)
     path = rules_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     keep_damaged(path)   # rules that couldn't be read are kept as .bad, not written over
@@ -644,8 +655,12 @@ class Ask:
     """One card being sorted, with what the conditions might look up about it (fetched
     only when a condition needs it)."""
 
-    def __init__(self, card, foil, price, copy=None, live=None):
+    def __init__(self, card, foil, price, copy=None, live=None, finds=None, owned=False, taken=None):
         self.card, self.foil, self.price, self.copy, self.live = card, bool(foil), price, copy, live
+        # for "good finds for my decks" (deck_finds.find): what the decks could use (looked up
+        # here when it didn't come with the rules), whether this card is in the collection
+        # already, and what the run found for the decks before it
+        self._finds, self.owned, self.taken = finds, owned, taken
         self._facts = None
         self.key = name_key(getattr(card, "name", ""))
 
@@ -654,6 +669,12 @@ class Ask:
         if self._facts is None:
             self._facts = card_facts.facts(self.card, self.live)
         return self._facts
+
+    def deck_find(self, kinds, deck="") -> dict | None:
+        if self._finds is None:
+            self._finds = _finds_now()
+        return deck_finds.find(self.card, self.foil, self.price, self._finds, kinds, deck, self.owned,
+                               self.taken, self.live)
 
     def colors(self) -> set | None:
         return _color_set(getattr(self.card, "colors", None))
@@ -706,6 +727,8 @@ def _test(c: dict, a: Ask) -> bool:
         return a.key in (_name_set(c["names"]) if "names" in c else _wishlist())
     if f == "deck":
         return _deck_fits(c, a)
+    if f == "finds":
+        return a.deck_find(c["kinds"], c["deck"]) is not None
     if f == "copies":
         return a.copy is not None and a.copy > c["over"]
     # The rest needs the card list.
@@ -777,6 +800,19 @@ def _wishlist() -> frozenset:
         return wanted_names()
     except Exception:
         return frozenset()
+
+
+def _finds_now() -> dict:
+    try:
+        return deck_finds.for_rules()
+    except Exception:
+        log.exception("Working out what the decks could use failed")
+        return {}
+
+
+def no_finds(rules: dict) -> dict:
+    """These rules for a proxy: nothing a deck is looking for."""
+    return {**rules, "finds": {}}
 
 
 _decks: dict = {"key": None, "info": None}
@@ -861,6 +897,10 @@ def resolve(rules: dict, collection: Path | None = None) -> dict:
                 c["names"] = sorted(_wishlist())
             elif c["f"] == "copies" and "owned" not in c and collection is not None:
                 c["owned"] = dict(owned_counts(collection))
+    if "finds" not in out:      # also without a rule for them: the run says what it finds
+        finds = _finds_now()
+        if finds.get("decks"):
+            out["finds"] = finds
     return out
 
 
@@ -953,9 +993,9 @@ def wanted_label(rules: dict) -> str:
     return "Wanted cards"
 
 
-def rule_for(card, foil: bool, price, rules: dict, copy=None, live=None) -> int | None:
+def rule_for(card, foil: bool, price, rules: dict, copy=None, live=None, owned=False, found=None) -> int | None:
     """The number (from 1) of the first rule that's on and fits, or None."""
-    a = Ask(card, foil, price, copy, live)
+    a = Ask(card, foil, price, copy, live, rules.get("finds"), owned, found)
     for i, r in enumerate(rules["rules"], 1):
         if r.get("on", True) and fits(r, a):
             return i
@@ -963,15 +1003,16 @@ def rule_for(card, foil: bool, price, rules: dict, copy=None, live=None) -> int 
 
 
 def pick(card, foil: bool, price, rules: dict | None = None, taken: dict | None = None,
-         copy: int | None = None, live=None) -> tuple[int, str]:
+         copy: int | None = None, live=None, owned: bool = False, found: dict | None = None) -> tuple[int, str]:
     """(bin number, bin name) for this card: a wanted card goes to the wanted bin, any other
     card by the first rule that fits. `taken`: see wanted_for. `copy`: which copy of this
-    card it is (1 for the first you own), for "copies beyond N"; None if not known."""
+    card it is (1 for the first you own), for "copies beyond N"; None if not known. `owned`
+    and `found`: see deck_finds.find."""
     rules = rules or load()
     w = rules.get("wanted") or {}
     if w.get("on") and wanted_for(card, rules, taken):
         return w["bin"], wanted_label(rules)
-    n = rule_for(card, foil, price, rules, copy, live)
+    n = rule_for(card, foil, price, rules, copy, live, owned, found)
     bin_no = rules["rules"][n - 1]["bin"] if n else rules["fallback"]
     if w.get("on") and w.get("only") and bin_no == w["bin"] and wanted_counts(rules):
         bin_no = w["others"]        # that bin is kept for the wanted cards

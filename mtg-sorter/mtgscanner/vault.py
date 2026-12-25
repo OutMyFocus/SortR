@@ -26,7 +26,7 @@ from pathlib import Path
 
 from flask import Response, jsonify, request, send_from_directory
 
-from . import accounts, ca_prices, carddb, config, decks, exact, exchange, play, region, system, trash, wishlist
+from . import accounts, ca_prices, carddb, config, decks, exact, exchange, looks, play, region, system, trash, wishlist
 from .collection import COLLECTION_LOCK, append_rows, ensure_columns
 from .library import MAX_TAGS, clean_tag, condition_code, language_code, read_rows, write_rows
 from .live import API, card_from_scryfall
@@ -936,6 +936,9 @@ class Weekly:
                     system.hold_updates()
                 n = carddb.download(say)
                 self._note("carddb_built", f"{n:,} cards")
+            elif job == "looks":
+                n = looks.download(lambda m: setattr(self, "message", m))
+                self._note("looks_built", f"{n:,} printings")
             elif job == "valuable":
                 n = self._valuable()
                 self._note("valuable_checked", f"{n} card{'' if n == 1 else 's'}")
@@ -945,12 +948,13 @@ class Weekly:
                 self._prices()
         except Exception as e:   # the network, a store, Scryfall: try again next time
             what = {"prices": "Price check", "valuable": "The daily price check of valuable and new cards",
-                    "new": "The price check of cards just added"}.get(job, "Card database update")
+                    "new": "The price check of cards just added",
+                    "looks": "The list of special printings"}.get(job, "Card database update")
             self.error = f"{what} didn't finish: {e}"
             self._note(f"{job}_error", str(e))
         finally:
             self.job, self.progress = None, None
-        if job != "carddb":
+        if job not in ("carddb", "looks"):
             self._tell_deals()
             self._snapshot_now()   # the new prices go into today's value and trends
 
@@ -1165,6 +1169,10 @@ class Weekly:
         saved = ca_prices.printings_of(prices)
         if saved and self._new_printings(self._all_rows(), saved):
             return "new"      # cards scanned or added in the last hour
+        # Once a week: which printings have special art, for nicer copies of deck cards
+        # (deck_finds.py). Only where there are decks to find them for.
+        if time.time() - (looks.mtime() or 0) > WEEK and not _recent(st.get("looks_error_at")) and _any_decks():
+            return "looks"
         return None
 
     def loop(self, first_wait: float = 120):
@@ -1196,6 +1204,11 @@ class Weekly:
             except Exception:
                 pass
             time.sleep(3600)
+
+
+def _any_decks() -> bool:
+    """Whether anyone here has saved a deck."""
+    return any(p.exists() for p in [config.DATA_DIR / "decks.json", *config.DATA_DIR.glob("users/*/decks.json")])
 
 
 def _age(iso: str) -> float:
