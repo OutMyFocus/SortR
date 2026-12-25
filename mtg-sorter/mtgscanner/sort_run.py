@@ -422,10 +422,16 @@ class SortRun:
                         loaded = self._mault() and self.machine.gates().get("hopper") is True
                     except Exception:
                         loaded = False
+                    if loaded and nothing_in_a_row < max(2, int(getattr(config, "MAULT_FEED_TRIES", 3))):
+                        # Cards in the hopper, and a feed that gives up early (MAULT_FEED_MAX_PULSES)
+                        # often leaves the card half out: the next feed brings it the rest of the
+                        # way. Seen 2026-12-24: a third of the feeds gave up, cards arriving right
+                        # at the last pulse, and nine runs in a row stopped here after 2-27 cards.
+                        continue
                     if loaded:
                         # cards in the hopper: the roller slipped, or a card lies on the module
                         # and gate 1's sensor doesn't see it
-                        reason = ("the feeder turned twice and gate 1 saw no card arrive: take any cards off "
+                        reason = ("the feeder turned and gate 1 saw no card arrive: take any cards off "
                                   "the module and check that gate 1's sensor sees a card lying there "
                                   "(Calibrate > Sensors), then press Start again")
                     return

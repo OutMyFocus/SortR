@@ -207,7 +207,7 @@ def test_printings_newer_than_the_catalog_are_added_from_their_stock_pictures(ne
     look = net.look(matcher, new["gold"])
     assert look.id == "gold" and look.likeness > 0.99
     assert net.missing(matcher) == ["pink"]                             # tried again on the next pass
-    assert embedder.status()["to_add"] == 1
+    assert embedder.status()["to_add"] == 1 and embedder.status()["behind"] == 1
     # kept: the next start has it without asking again, and learned scans still come last
     assert net.learn("blue", _picture((90, 0, 120), (30, 0, 40)))
     again = embedder.Embedder(tmp_path / "model.onnx", tmp_path / "catalog.npz", session=net.session)
@@ -227,3 +227,16 @@ def test_filling_ends_when_no_picture_can_be_had(net, monkeypatch):
 def test_filling_is_off_with_the_network(monkeypatch):
     monkeypatch.setattr(config, "EMBEDDER", False)
     assert embedder.fill(object()) is False
+
+
+def test_a_name_s_printing_without_a_row_is_left_to_the_fingerprint(net, monkeypatch):
+    from mtgscanner import card_name
+    net, pictures = net
+    old, new = _card("red", "Twin"), _card("fresh", "Twin", "new")       # "fresh": a reprint the catalog lacks
+    frame = _picture((0, 200, 0), (0, 60, 0))                              # looks like neither stock row of the name
+    corners = np.array([[0, 0], [487, 0], [487, 679], [0, 679]], np.float32)
+    assert card_name._printing_by_network(net, frame, corners, [old, new]) is None
+    card, far = card_name._printing_by_network(net, frame, corners, [old])     # every printing has a row: refused
+    assert card is old and far > config.NAME_MAX_DISTANCE
+    card, far = card_name._printing_by_network(net, pictures["red"], corners, [old, new])
+    assert card is old and far == 0
