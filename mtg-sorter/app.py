@@ -3160,6 +3160,7 @@ def main():
     if not args.offline:
         # Stock pictures to tell look-alike printings apart, fetched as cards are seen.
         matcher.pictures = StockPictures(config.STOCK_DIR)
+        embedder.fill(matcher)      # sets newer than the recognizer's catalog, added in the background
     scanner = Scanner(matcher, vault, source, None if args.offline else Live())
     if isinstance(source, WaitingForCamera):
         source.on_found = scanner.use_source
