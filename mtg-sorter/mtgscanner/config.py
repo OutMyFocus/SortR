@@ -93,7 +93,8 @@ EMBED_LEARN = True
 # The pause between two pictures leaves the Pi's processor to a sort run going on meanwhile.
 EMBED_FILL = True
 EMBED_FILL_PAUSE = 0.25
-EMBED_FILL_AGAIN = 6.0         # hours until it looks for new printings again
+EMBED_FILL_AGAIN = 1.0         # hours until it looks for new printings again (a new set in the database)
+EMBED_BEHIND_WARN = 50         # printings a pass couldn't add before the health page says so
 EMBED_TIMINGS = {
     "MAULT_READ_SECONDS": 5.0,
     "SORT_RECOGNIZE_SECONDS": 5.0,
@@ -397,6 +398,9 @@ MAULT_FEED_PULSED_MAX = 5.0    # no card in the gate after this long: nothing ca
 # the next feed did the same (Nic, 2026-12-17: "the feeder occasionally spits out a ton of
 # cards"). So a feed gives up after this many pulses (the run stops after two such feeds).
 MAULT_FEED_MAX_PULSES = 10
+# With cards in the hopper, the feeder may come up empty this many times in a row before the
+# run stops and asks for a look at gate 1 (an empty hopper still ends it after two).
+MAULT_FEED_TRIES = 3
 # The moment the gate sees the card the feeder runs backwards, pulling the next card (which has
 # started to follow) back into the hopper. Without it two cards came out ("you need to pull
 # back the cards when you feed one out", Nic, 2026-11-30). 0 seconds = no pull-back.

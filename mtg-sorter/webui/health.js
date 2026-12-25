@@ -93,7 +93,8 @@
     if (!g.on) return `Card recognition: the fingerprint only (the recognizer network is switched off), ${names}.`;
     if (g.ready) {
       const learned = g.learned ? `, ${g.learned.toLocaleString()} of your own scans learned` : "";
-      return `Card recognition: the recognizer network, ${Number(g.printings || 0).toLocaleString()} printings${learned}, ${names}.`;
+      const adding = g.to_add ? `, ${Number(g.to_add).toLocaleString()} new printings ${g.behind ? "not added yet (tried again every hour)" : "being added"}` : (g.added ? ", up to date with the card database" : "");
+      return `Card recognition: the recognizer network, ${Number(g.printings || 0).toLocaleString()} printings${adding}${learned}, ${names}.`;
     }
     if (g.loading) return `Card recognition: the recognizer network is being fetched (about 60 MB, once); the fingerprint reads meanwhile, ${names}.`;
     return `Card recognition: the fingerprint only${g.problem ? ` (the recognizer network couldn't start: ${g.problem})` : ""}, ${names}.`;

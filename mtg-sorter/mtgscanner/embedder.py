@@ -317,10 +317,12 @@ def status() -> dict:
             "printings": _embedder.catalog_size + _embedder.added_count if _embedder is not None else 0,
             "added": _embedder.added_count if _embedder is not None else 0,
             "to_add": _fill["left"],
+            # printings a whole pass left without a row (their pictures couldn't be had)
+            "behind": _fill["behind"],
             "learned": _embedder.learned_count if _embedder is not None else 0}
 
 
-_fill = {"started": False, "left": None}
+_fill = {"started": False, "left": None, "behind": 0}
 
 
 def fill(matcher, fetch=None, wait=time.sleep) -> bool:
@@ -385,7 +387,7 @@ def fill_once(net: Embedder, matcher, fetch, wait=time.sleep) -> int:
             wait(pause)
     if batch:
         added += net.add(batch)
-    _fill["left"] = max(0, len(todo) - added)
+    _fill["left"] = _fill["behind"] = max(0, len(todo) - added)
     if added:
         log.info("Recognizer: %d printings added", added)
     return added

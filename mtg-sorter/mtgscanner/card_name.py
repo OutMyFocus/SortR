@@ -285,7 +285,7 @@ def _printing(matcher, frame, corners, name: str) -> tuple[Card | None, int | No
 def _printing_by_network(net, frame, corners, same: list[Card]):
     """The printing of the name the recognizer network finds the picture most like, on the
     fingerprint's scale (0 for alike, NAME_MAX_DISTANCE + 1 when the picture isn't even a
-    little like any of them: a misread name). None: the network knows none of them."""
+    little like any of them: a misread name). None: the network knows none of them, or not the one this may be."""
     try:
         flat = warp_card(frame, np.asarray(corners, np.float32))
         vectors = [net.vector(flat), net.vector(cv2.rotate(flat, cv2.ROTATE_180))]
@@ -301,8 +301,15 @@ def _printing_by_network(net, frame, corners, same: list[Card]):
         plain = [s for s in scored if _plain_printing(s[1]) and likeness - s[0] <= config.EMBED_PRINTING_WINDOW]
         if plain:
             likeness, best = max(plain, key=lambda s: s[0])
-    limit = int(getattr(config, "NAME_MAX_DISTANCE", 125))
-    return best, (0 if likeness >= config.EMBED_NAME_LEAST else limit + 1)
+    if likeness >= config.EMBED_NAME_LEAST:
+        return best, 0
+    if len(scored) < len(same):
+        # Unlike every printing the network has a row for, but it has none for some of them
+        # (a reprint in a set newer than its catalog, not added yet): the card may well be
+        # one of those. The fingerprint, which knows them all, decides. Seen 2026-12-24:
+        # "Unsummon" read right four times off a November reprint and refused each time.
+        return None
+    return best, int(getattr(config, "NAME_MAX_DISTANCE", 125)) + 1
 
 
 def _plain_printing(card: Card) -> bool:
