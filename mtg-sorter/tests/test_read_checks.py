@@ -216,3 +216,50 @@ def test_the_lights_stay_as_they_are_once_a_card_is_read(db, machine, mault_one,
     row = {"fed_at": 0.0}
     assert run._look(row) is t and row["confirm"] == "2/2"
     assert switched == [] and "two_light" not in row
+
+
+def test_a_skewed_card_spot_is_used_as_the_rectangle_it_stands_for():
+    """2026-12-25: the sorter's saved spot had crept to a shape with its bottom side 6 degrees
+    off its top one. Black-bordered cards, which are found by it, took 30 s each or went unread."""
+    import app
+    from types import SimpleNamespace
+    from mtgscanner.vision import skew, squared
+    w, h = 1080, 1920
+    seen = np.array([[0.1714, 0.242], [0.788, 0.2599], [0.7494, 0.7695], [0.1484, 0.7167]], np.float32)   # the Pi's, that night
+    assert skew(seen * [w, h]) > 5
+    scanner = SimpleNamespace(card_spot=seen)
+    frame = np.zeros((h, w, 3), np.uint8)
+    spot = app.Scanner._spot_rect(scanner, frame)
+    assert skew(spot) < 0.1
+    sides = [float(np.linalg.norm(spot[(i + 1) % 4] - spot[i])) for i in range(4)]
+    assert abs(sides[0] - sides[2]) < 1 and abs(sides[1] - sides[3]) < 1 and 1.3 < sides[1] / sides[0] < 1.55
+    assert np.abs(spot.mean(axis=0) - (seen * [w, h]).mean(axis=0)).max() < 1
+    # a true rectangle, also a turned one, stays as it is
+    straight = _quad(200, 300, 630, 880)
+    assert skew(straight) < 0.01 and np.allclose(squared(straight), straight, atol=0.5)
+    scanner.card_spot = straight / np.float32([w, h])
+    assert np.allclose(app.Scanner._spot_rect(scanner, frame), straight, atol=0.5)
+    a = np.radians(4.0)
+    turn = np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]], np.float32)
+    turned = (straight - straight.mean(axis=0)) @ turn + straight.mean(axis=0)
+    assert skew(turned) < 0.01 and np.allclose(squared(turned), turned, atol=0.5)
+
+
+def test_a_skewed_outline_does_not_move_where_cards_lie(monkeypatch, tmp_path):
+    import app
+    from types import SimpleNamespace
+    saved = []
+    monkeypatch.setattr(app, "save_settings", lambda **k: saved.append(k))
+    straight = _quad(200, 300, 630, 880)
+    scanner = SimpleNamespace(frame_size=(1080, 1920), card_spot=None, min_card=None, _spot_saved_at=0.0)
+    app.Scanner._learn_spot(scanner, straight)
+    assert np.allclose(scanner.card_spot * [1080, 1920], straight, atol=0.5)
+    bad = straight.copy()
+    bad[3] += (0, -90)                      # its bottom left corner pulled up: a shadow, a lost edge
+    app.Scanner._learn_spot(scanner, bad)
+    assert np.allclose(scanner.card_spot * [1080, 1920], straight, atol=0.5)
+    # a spot that skewed before this was checked is squared the first time a good card comes
+    scanner.card_spot = (bad / np.float32([1080, 1920])).astype(np.float32)
+    app.Scanner._learn_spot(scanner, straight)
+    from mtgscanner.vision import skew
+    assert skew(scanner.card_spot * np.float32([1080, 1920])) < 0.5
