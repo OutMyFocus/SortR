@@ -128,8 +128,13 @@
       C.countUp($("kSession"), n);
       $("kSessionSub").textContent = n ? "saved" : "Build one from your cards";
     } else {
-      C.countUp($("kSession"), s.count);
-      $("kSessionSub").textContent = s.count ? `cards · ${money(s.value)}` : data.scanner.waiting ? "no camera connected" : "since SortR started";
+      // The sorter's cards come in from its Pi, not through this scanner: while they are coming
+      // (the last one under half an hour ago, as Scan history counts a session), that is the
+      // session. It said "0 since SortR started" in the middle of a sort run.
+      const run = data.sessions.last, live = run && !s.count && Date.now() - new Date(run.end).getTime() < 30 * 60e3;
+      C.countUp($("kSession"), live ? run.cards : s.count);
+      $("kSessionSub").textContent = live ? `cards · ${money(run.value)} · last ${new Date(run.end).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+        : s.count ? `cards · ${money(s.value)}` : data.scanner.waiting ? "no camera connected" : "since SortR started";
     }
     C.countUp($("kSets"), c.sets);
     const ts = c.top_sets || [];
