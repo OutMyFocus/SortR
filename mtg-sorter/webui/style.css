@@ -276,7 +276,8 @@ main, .wrap { animation: page-in .35s var(--ease); }
   transition: background var(--speed), border-color var(--speed), color var(--speed); }
 .cam-btn:hover { background: rgba(10, 12, 15, .78); border-color: color-mix(in oklab, var(--accent) 70%, transparent); }
 .cam-btn svg { width: 16px; height: 16px; opacity: .85; }
-.cam-btn[aria-pressed="true"] { border-color: color-mix(in oklab, var(--accent) 80%, transparent); color: var(--accent); }
+.cam-btn[aria-pressed="true"] { border-color: color-mix(in oklab, var(--accent) 80%, transparent); color: #fff;
+  background: color-mix(in oklab, var(--accent) 45%, rgba(10, 12, 15, .72)); }   /* accent text on the video was unreadable */
 .cam-btn[aria-pressed="true"] svg { opacity: 1; }
 .cam-focus { cursor: pointer; }
 .cam-focus span { opacity: .75; }
