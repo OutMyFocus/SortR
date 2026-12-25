@@ -1394,6 +1394,11 @@ class Machine:
         result, pulses = "none", 0
         try:
             most = max(1, int(getattr(config, "MAULT_FEED_MAX_PULSES", 10)))
+            # a slower feeder gets more pulses for the same travel (config.MAULT_FEED_PULSES_SPEED)
+            ref = float(getattr(config, "MAULT_FEED_PULSES_SPEED", 0) or 0)
+            if ref > 0 and speed < ref:
+                most = min(max(most, int(getattr(config, "MAULT_FEED_MAX_PULSES_SLOW", most))),
+                           int(round(most * ref / speed)))
             while result == "none" and time.monotonic() - start < limit and pulses < most:
                 if should_stop is not None and should_stop():
                     result = "stopped"

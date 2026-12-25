@@ -2145,6 +2145,20 @@ def test_mault_feed_gives_up_after_a_few_pulses_when_the_gate_sees_no_card(mault
     assert len([f for f in module.feeds if not f[2]]) == config.MAULT_FEED_TRIES * config.MAULT_FEED_MAX_PULSES
 
 
+def test_a_slow_feeder_gets_more_pulses_before_a_feed_gives_up(mault_one, machine, monkeypatch):
+    """2026-12-24: at feeder speed 0.1 cards arrived after 6 to 10 pulses and one feed in six
+    gave up at the 10-pulse limit with the card half out."""
+    monkeypatch.setattr(config, "MAULT_FEED_PULSED_MAX", 15.0)
+    module = FakeModule(machine, monkeypatch, cards=5, pulses=14)
+    out = machine.feed_pulsed(speed=0.1)
+    assert out["result"] == "landed" and out["pulses"] == 14
+    module = FakeModule(machine, monkeypatch, cards=5, pulses=10 ** 6)       # the gate never sees one
+    assert machine.feed_pulsed(speed=0.1)["pulses"] == config.MAULT_FEED_MAX_PULSES_SLOW
+    assert machine.feed_pulsed(speed=0.2)["pulses"] == 15
+    assert machine.feed_pulsed(speed=0.3)["pulses"] == config.MAULT_FEED_MAX_PULSES
+    assert machine.feed_pulsed(speed=0.8)["pulses"] == config.MAULT_FEED_MAX_PULSES
+
+
 def test_mault_sort_run_lets_the_scanner_look_only_while_a_card_lies_in_the_module(mault_one, machine, monkeypatch):
     """2026-12-14: the scanner took looks all through a run. One started on the bare module,
     or on a card still sliding in, read nothing and was still going when the card had landed
