@@ -26,6 +26,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 # OpenCV refuses pictures bigger than this before it decodes them: a small file can claim
 # to be a huge picture (a 0.7 MB PNG of 16000 x 16000 took 768 MB). 60 MP still lets a
@@ -36,7 +37,7 @@ import cv2
 import numpy as np
 from flask import Flask, Response, abort, jsonify, make_response, request, send_file, send_from_directory
 from werkzeug.exceptions import HTTPException
-from mtgscanner import camera as cameras_mod, config, embedder, view
+from mtgscanner import camera as cameras_mod, config, deck_finds, embedder, view
 from mtgscanner.printings import FETCH_SECONDS, StockPictures
 from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa: F401  (tests patch these here)
 from mtgscanner.captures import CaptureLog, true_card
@@ -162,6 +163,16 @@ class WaitingForCamera:
 # --- The scanner, running in the background ----------------------------------------
 
 SESSION_SHOWN = 100  # cards of this session listed on the scanner page
+def find_for(card, foil: bool, price, live=None) -> str | None:
+    """What this card, not saved yet, could do for a deck of whoever is acting: a nicer copy
+    or a better card to swap in (deck_finds.py), in a few words."""
+    try:
+        found = deck_finds.find(card, foil, price, deck_finds.for_rules(), ("nicer", "swap"), live=live)
+    except Exception:
+        return None
+    return found["text"] if found else None
+
+
 def needed_for(name: str) -> list[str]:
     """What you're looking for this card for, for whoever is acting: each saved deck still
     short of it, and the Bins page's wanted list while it's on. Empty when nothing needs it."""
@@ -1847,6 +1858,7 @@ class Scanner:
         price = card_price(card, foil, self.vault, self.live)
         with accounts.acting_as(self.account):   # before it's saved: then it isn't missing any more
             needed = needed_for(card.name)
+            find = None if self.proxy else find_for(card, foil, price[0], self.live)
         scanned_at = add_card(path, card, foil, bin_label, price, self.owner, proxy=self.proxy,
                               check=review.doubt(track, card))
         with accounts.acting_as(self.account):   # their own alerts and wishlist
@@ -1864,6 +1876,7 @@ class Scanner:
                 "seq": next(_SAVE_NUMBERS),
                 # the decks (or wanted list) that were short of it when it was saved
                 "needed": needed,
+                "find": find,      # and what it could do for a deck (deck_finds.py)
                 # the collection it went into, for Undo (the machine's scanner saves into
                 # whoever pressed last); never sent to the page
                 "_csv": path,
@@ -2395,12 +2408,16 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         with accounts.acting_as(sc.account) if sc.account else contextlib.nullcontext():
             wanted = wishlist.wanted_names()
             saved_needs = {e.get("track"): e.get("needed") for e in s["session"] if e.get("track") is not None}
+            saved_finds = {e.get("track"): e.get("find") for e in s["session"] if e.get("track") is not None}
             for c in s["cards"]:
                 if c["card"]:
                     c["card"]["wanted"] = name_key(c["card"]["name"]) in wanted
                     # a saved card isn't missing any more: keep what it was needed for
                     c["card"]["needed"] = needed_for(c["card"]["name"]) or (
                         (saved_needs.get(c["track"]) or []) if c["saved"] else [])
+                    c["card"]["find"] = saved_finds.get(c["track"]) if c["saved"] else None if sc.proxy else find_for(
+                        SimpleNamespace(id=c["card"]["id"], name=c["card"]["name"]), c["card"]["foil"],
+                        c["card"]["price"], live)
             s["session"] = [c | {"wanted": name_key(c["name"]) in wanted,
                                  "needed": c.get("needed") if "needed" in c else needed_for(c["name"])}
                             for c in s["session"]]
@@ -3187,6 +3204,7 @@ def main():
     if not args.offline:
         # Stock pictures to tell look-alike printings apart, fetched as cards are seen.
         matcher.pictures = StockPictures(config.STOCK_DIR)
+        deck_finds.online = True    # EDHREC's lists, for better cards to swap into your decks
         embedder.fill(matcher)      # sets newer than the recognizer's catalog, added in the background
     scanner = Scanner(matcher, vault, source, None if args.offline else Live())
     if isinstance(source, WaitingForCamera):
