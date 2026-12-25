@@ -215,6 +215,12 @@ def camera_part(scanner) -> tuple[dict, list]:
            "view": _safe(lambda: view_part(scanner))}
     problems = [_problem("camera", check["state"], f"Camera: {check['summary']}", check.get("fix"))] \
         if check["state"] in ("warn", "bad") else []
+    behind = ((out["view"] or {}).get("recognizer") or {}).get("behind") or 0
+    if behind >= int(getattr(config, "EMBED_BEHIND_WARN", 50)):
+        problems.append(_problem(
+            "camera", "warn", f"Card recognition is behind: {behind:,} new printings aren't in the recognizer yet",
+            "Their pictures couldn't be fetched (it tries again every hour). Check the internet "
+            "connection of this machine; cards of those sets are read slowly meanwhile."))
     return out, problems
 
 
