@@ -191,6 +191,15 @@
       <h3 class="auto-h">Kept up to date by itself</h3>
       <ul class="auto-list" id="vAuto" aria-label="What SortR keeps up to date by itself"></ul>
     </section>
+    <section class="panel setting own-only" id="hookPanel" data-fold="set-hook" data-note="Tell another service when the sorter runs" hidden>
+      <h3>Tell another service when the sorter runs</h3>
+      <p class="sub">A webhook: this server sends it one message when the sorter is switched on and one each time a sort
+        run starts, so a monitoring job can look at the run while it happens. Leave the address empty to switch it off.</p>
+      <label class="row">Address <input class="field" id="hookUrl" type="url" placeholder="https://…" autocomplete="off"></label>
+      <label class="row">Token <input class="field" id="hookToken" type="password" placeholder="not set" autocomplete="new-password"></label>
+      <label class="row">Extra headers <textarea class="field" id="hookHeaders" rows="2" placeholder="Name: value, one per line"></textarea></label>
+      <div class="row"><button class="btn primary" id="hookSave">Save</button><button class="btn ghost" id="hookTest">Send a test</button><span class="sub" id="hookState"></span></div>
+    </section>
     <section class="panel setting own-only" id="pinPanel" data-fold="set-pin" data-note="Ask for a PIN on this network">
       <h3>PIN lock</h3>
       <p class="sub" id="pinState">Checking…</p>
