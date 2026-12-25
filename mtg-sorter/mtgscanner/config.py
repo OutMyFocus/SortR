@@ -88,6 +88,12 @@ CAMERA_LOCK_IN_RUNS = True
 # A card named by hand in a sort run, or taught on the Train tab, is kept as one more row of
 # the network's catalog (data/embedder/learned.npz): your own light and camera, learned.
 EMBED_LEARN = True
+# Printings the card database knows and the network's catalog doesn't (sets newer than the
+# catalog) get their rows from their stock pictures, in the background (embedder.fill).
+# The pause between two pictures leaves the Pi's processor to a sort run going on meanwhile.
+EMBED_FILL = True
+EMBED_FILL_PAUSE = 0.25
+EMBED_FILL_AGAIN = 6.0         # hours until it looks for new printings again
 EMBED_TIMINGS = {
     "MAULT_READ_SECONDS": 5.0,
     "SORT_RECOGNIZE_SECONDS": 5.0,

@@ -17,6 +17,14 @@ Both files are fetched once into data/embedder/ the first time they're needed (i
 background: until they're there the fingerprint reads alone). Milo is licensed AGPL-3.0 by
 its maker; it isn't part of this repository. Without onnxruntime, or with EMBEDDER = False,
 nothing changes.
+
+That catalog stops at the day its maker built it (July 2026 for the one in use). A set that
+came out since isn't in it, and the network then can't name any of its cards: on the sorter
+they were left to the fingerprint and the name reader, 10-30 s a card and often unread (seen
+2026-12-24: 86 of a run's 290 cards were from a November set). So the printings the card
+database knows and the catalog doesn't are added here: the network looks at each one's
+stock picture once, in the background, and the rows are kept in data/embedder/added.npz.
+A stock picture read that way lands within 0.002 of the maker's own row for the same card.
 """
 
 import logging
@@ -37,7 +45,10 @@ _MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 _STD = np.array([0.229, 0.224, 0.225], np.float32)
 TOP = 40           # closest printings looked through for the margin and the look-alikes
 LEARNED_FILE = "learned.npz"
+ADDED_FILE = "added.npz"
 MOST_LEARNED = 20000   # your own scans kept (about 10 MB); the oldest go first
+FILL_BATCH = 20        # new printings' rows are put in use and saved this many at a time
+FILL_GIVE_UP = 25      # stock pictures that couldn't be had in a row: no internet, try later
 
 
 @dataclass
@@ -81,24 +92,50 @@ class Embedder:
         self._views: dict = {}
         self._views_lock = threading.Lock()
         self._learned_file = Path(catalog).with_name(LEARNED_FILE)
-        self._load_learned()
+        self._added_file = Path(catalog).with_name(ADDED_FILE)
+        # What was put behind the maker's catalog, to save each kind in its own file (the
+        # table itself only ever grows at its end, so a look under way keeps its rows).
+        self._added: tuple[list, list] = ([], [])
+        self._learned: tuple[list, list] = ([], [])
+        self._load(self._added_file, self._added)
+        self._load(self._learned_file, self._learned)
 
     # Your own scans: a card confirmed by hand (named in a sort run, or taught on the Train
     # tab) is kept as one more row of the catalog, so the next copy of it under the same
     # light reads closer to it than to any stock picture.
-    def _load_learned(self):
+    def _load(self, file: Path, kept: tuple[list, list]):
         try:
-            with np.load(self._learned_file, allow_pickle=False) as z:
+            with np.load(file, allow_pickle=False) as z:
                 vectors, ids = np.asarray(z["embeddings"], np.float32), [str(i) for i in z["card_ids"]]
         except (OSError, KeyError, ValueError):
             return
-        if len(ids) and vectors.shape[1:] == self.vectors.shape[1:]:
-            self.vectors = np.concatenate([self.vectors, vectors])
-            self.ids = self.ids + ids
+        if len(ids) and len(ids) == len(vectors) and vectors.shape[1:] == self.vectors.shape[1:]:
+            self._put(ids, vectors, kept)
+
+    def _put(self, ids: list, vectors: np.ndarray, kept: tuple[list, list]):
+        kept[0].extend(ids)
+        kept[1].extend(vectors)
+        self.vectors = np.concatenate([self.vectors, vectors])
+        self.ids = self.ids + list(ids)
+
+    @staticmethod
+    def _save(file: Path, ids: list, vectors: list) -> bool:
+        tmp = file.with_suffix(".part.npz")
+        try:
+            np.savez(tmp, embeddings=np.asarray(vectors, np.float32), card_ids=np.array(ids))
+            tmp.replace(file)
+        except OSError:
+            log.exception("Couldn't keep %s", file.name)
+            return False
+        return True
 
     @property
     def learned_count(self) -> int:
-        return len(self.ids) - self.catalog_size
+        return len(self._learned[0])
+
+    @property
+    def added_count(self) -> int:
+        return len(self._added[0])
 
     def learn(self, card_id: str, card_bgr: np.ndarray) -> bool:
         """Keep this straightened picture of a card as one more catalog row (either way up:
@@ -110,19 +147,40 @@ class Embedder:
         except ValueError:          # a printing the catalog doesn't have: as it lies
             v = vectors[0]
         with self._views_lock:
-            self.vectors = np.concatenate([self.vectors, v[None]])
-            self.ids = self.ids + [str(card_id)]
+            self._put([str(card_id)], v[None], self._learned)
             self._views.clear()
-            learned_ids = self.ids[self.catalog_size:][-MOST_LEARNED:]
-            learned = self.vectors[self.catalog_size:][-MOST_LEARNED:]
-        tmp = self._learned_file.with_suffix(".part.npz")
-        try:
-            np.savez(tmp, embeddings=learned, card_ids=np.array(learned_ids))
-            tmp.replace(self._learned_file)
-        except OSError:
-            log.exception("Couldn't keep the learned scans")
-            return False
-        return True
+            ids, kept = self._learned[0][-MOST_LEARNED:], self._learned[1][-MOST_LEARNED:]
+        return self._save(self._learned_file, ids, kept)
+
+    def missing(self, matcher) -> list[str]:
+        """The matcher's printings that have no row yet (learned scans don't count: they
+        show one copy under one light). Whole new sets first, the one missing most ahead."""
+        with self._views_lock:
+            have = set(self.ids[:self.catalog_size]) | set(self._added[0])
+        todo = [i for i in matcher._rows if i not in have]
+        sets = getattr(matcher, "set_codes", None)
+        codes = sets() if sets is not None else {}
+        if codes:
+            total, lacking = {}, {}
+            for i in matcher._rows:
+                total[codes.get(i)] = total.get(codes.get(i), 0) + 1
+            for i in todo:
+                lacking[codes.get(i)] = lacking.get(codes.get(i), 0) + 1
+            todo.sort(key=lambda i: (-round(lacking[codes.get(i)] / total[codes.get(i)], 1),
+                                     -lacking[codes.get(i)], str(codes.get(i))))
+        return todo
+
+    def add(self, pictures: list[tuple[str, np.ndarray]]) -> int:
+        """Rows for printings the catalog lacks, from their upright stock pictures."""
+        rows = [(str(i), self.vector(img)) for i, img in pictures if img is not None and img.size]
+        if not rows:
+            return 0
+        with self._views_lock:
+            self._put([i for i, _ in rows], np.stack([v for _, v in rows]), self._added)
+            self._views.clear()
+            ids, kept = list(self._added[0]), list(self._added[1])
+        self._save(self._added_file, ids, kept)
+        return len(rows)
 
     def vector(self, card_bgr: np.ndarray) -> np.ndarray:
         """The 128 numbers of an upright, straightened card picture (OpenCV's BGR)."""
@@ -256,8 +314,81 @@ def status() -> dict:
     """For the health page."""
     return {"on": bool(getattr(config, "EMBEDDER", False)), "ready": _embedder is not None,
             "loading": _state["loading"], "problem": _state["failed"],
-            "printings": _embedder.catalog_size if _embedder is not None else 0,
+            "printings": _embedder.catalog_size + _embedder.added_count if _embedder is not None else 0,
+            "added": _embedder.added_count if _embedder is not None else 0,
+            "to_add": _fill["left"],
             "learned": _embedder.learned_count if _embedder is not None else 0}
+
+
+_fill = {"started": False, "left": None}
+
+
+def fill(matcher, fetch=None, wait=time.sleep) -> bool:
+    """Start adding the printings the catalog lacks (new sets), in the background: once per
+    start of the app, and again every EMBED_FILL_AGAIN hours for cards the database got
+    since. True when it was started now."""
+    if not getattr(config, "EMBEDDER", False) or not getattr(config, "EMBED_FILL", True):
+        return False
+    with _lock:
+        if _fill["started"]:
+            return False
+        _fill["started"] = True
+    if fetch is None:
+        from .printings import StockPictures
+        fetch = StockPictures._download
+
+    def work():
+        waited = 0.0
+        while get() is None:            # still fetching the model, or it can't be loaded
+            if waited > 3600:
+                return
+            wait(5.0)
+            waited += 5.0
+        while True:
+            try:
+                fill_once(get(), matcher, fetch, wait)
+            except Exception:
+                log.exception("Adding new printings to the recognizer stopped")
+            wait(3600.0 * float(getattr(config, "EMBED_FILL_AGAIN", 6.0)))
+    threading.Thread(target=work, name="embedder-fill", daemon=True).start()
+    return True
+
+
+def fill_once(net: Embedder, matcher, fetch, wait=time.sleep) -> int:
+    """One pass over the printings without a row. A picture that can't be had is left for
+    the next pass; many in a row (no internet) end this one."""
+    todo = net.missing(matcher)
+    _fill["left"] = len(todo)
+    if todo:
+        log.info("Recognizer: %d printings aren't in its catalog, adding them", len(todo))
+    batch, added, failed = [], 0, 0
+    pause = float(getattr(config, "EMBED_FILL_PAUSE", 0.25))
+    for n, card_id in enumerate(todo):
+        picture = None
+        try:
+            data = fetch(card_id)
+            picture = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR) if data else None
+        except Exception:
+            picture = None
+        if picture is None:
+            failed += 1
+            if failed >= FILL_GIVE_UP:
+                break
+        else:
+            failed = 0
+            batch.append((card_id, picture))
+        if len(batch) >= FILL_BATCH or (batch and n == len(todo) - 1):
+            added += net.add(batch)
+            batch = []
+        _fill["left"] = len(todo) - n - 1 + len(batch)
+        if pause:
+            wait(pause)
+    if batch:
+        added += net.add(batch)
+    _fill["left"] = max(0, len(todo) - added)
+    if added:
+        log.info("Recognizer: %d printings added", added)
+    return added
 
 
 def learn(card_id: str, card_bgr: np.ndarray | None = None, frame=None, corners=None):

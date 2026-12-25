@@ -181,3 +181,49 @@ def test_a_run_s_unread_pictures_are_read_again(net, monkeypatch):
     assert out["recognizer"] == "network"
     assert out["cards"][0]["n"] == 3 and out["cards"][0]["picture"] == "3.jpg"
     assert out["cards"][0]["read"]["id"] == "blue" and out["cards"][0]["read"]["confidence"] == "sure"
+
+
+def _jpeg(img):
+    import cv2
+    return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
+
+
+def test_printings_newer_than_the_catalog_are_added_from_their_stock_pictures(net, tmp_path):
+    net, pictures = net
+    new = {"gold": _picture((0, 180, 200), (0, 50, 60)), "pink": _picture((180, 0, 200), (50, 0, 60))}
+    matcher = FakeMatcher([_card("red", "Red"), _card("blue", "Blue"), _card("gold", "Gold", "new"),
+                           _card("pink", "Pink", "new")])
+    matcher.set_codes = lambda: {c.id: c.set_code for c in matcher.cards.values()}
+    assert net.look(matcher, new["gold"]).id in ("red", "blue")        # it can't name a card it has no row for
+    assert net.missing(matcher) == ["gold", "pink"]
+    asked = []
+
+    def fetch(card_id):
+        asked.append(card_id)
+        return _jpeg(new[card_id]) if card_id == "gold" else None      # pink's picture can't be had
+
+    assert embedder.fill_once(net, matcher, fetch, wait=lambda s: None) == 1
+    assert asked == ["gold", "pink"] and net.added_count == 1 and net.learned_count == 0
+    look = net.look(matcher, new["gold"])
+    assert look.id == "gold" and look.likeness > 0.99
+    assert net.missing(matcher) == ["pink"]                             # tried again on the next pass
+    assert embedder.status()["to_add"] == 1
+    # kept: the next start has it without asking again, and learned scans still come last
+    assert net.learn("blue", _picture((90, 0, 120), (30, 0, 40)))
+    again = embedder.Embedder(tmp_path / "model.onnx", tmp_path / "catalog.npz", session=net.session)
+    assert again.added_count == 1 and again.learned_count == 1 and again.ids[-2:] == ["gold", "blue"]
+    assert again.missing(matcher) == ["pink"]
+
+
+def test_filling_ends_when_no_picture_can_be_had(net, monkeypatch):
+    net, _ = net
+    matcher = FakeMatcher([_card(f"n{i}", f"N{i}") for i in range(40)])
+    asked = []
+    monkeypatch.setattr(embedder, "FILL_GIVE_UP", 5)
+    assert embedder.fill_once(net, matcher, lambda i: asked.append(i), wait=lambda s: None) == 0
+    assert len(asked) == 5
+
+
+def test_filling_is_off_with_the_network(monkeypatch):
+    monkeypatch.setattr(config, "EMBEDDER", False)
+    assert embedder.fill(object()) is False
