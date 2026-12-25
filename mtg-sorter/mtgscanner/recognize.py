@@ -339,11 +339,15 @@ SLIDE_SCALES = (1.0, 0.92, 1.08)    # sizes tried: card_spot is learned from out
 SLIDE_GOOD = 60         # a stop this close (and clear of other names) ends the coarse slide early
 
 
-def slide_network(matcher: Matcher, frame, spot: np.ndarray, deadline: float | None = None) -> np.ndarray | None:
+def slide_network(matcher: Matcher, frame, spot: np.ndarray, deadline: float | None = None,
+                  sizes: tuple = ()) -> np.ndarray | None:
     """The outline of a card lying about where cards lie (`spot`), found by the recognizer
     network alone: it is tried there and a few mm around it (config.SLIDE_NETWORK_STEPS),
     nearest first. The outline that read best once two places read sure as the same card;
-    None when they never do, when two read as different cards, or without the network."""
+    None when they never do, when two read as different cards, or without the network.
+    `sizes`: that outline is also tried this much smaller or larger (0.9, 1.1), and the size
+    the card is clearly most alike at is the one returned: the network reads a card through
+    an outline a third too large, so nothing else says how big a card is in the picture."""
     net = embedder.get()
     if net is None:
         return None
@@ -371,11 +375,28 @@ def slide_network(matcher: Matcher, frame, spot: np.ndarray, deadline: float | N
                 if name is not None:
                     if _name_key(card.name) != name:
                         return None         # two cards by turns: neither is sure
-                    return quad if look.likeness > best[0] else best[1]
+                    found = (look.likeness, quad) if look.likeness > best[0] else best
+                    return _best_size(net, matcher, frame, found, name, sizes)
                 name, best = _name_key(card.name), (look.likeness, quad)
     except Exception:      # never let this stop a card being read: the fingerprint slides alone
         applog.problem(log, "Recognizer network skipped")
     return None
+
+
+SIZE_LEAD = 0.02       # another size has to be this much more alike to be taken
+
+
+def _best_size(net, matcher: Matcher, frame, found, name, sizes) -> np.ndarray:
+    likeness, quad = found
+    middle = quad.mean(axis=0)
+    best = (likeness + SIZE_LEAD, quad)
+    for size in sizes:
+        other = ((quad - middle) * float(size) + middle).astype(np.float32)
+        look = net.look(matcher, warp_card(frame, other))
+        card = matcher.get_card(look.id) if look is not None else None
+        if card is not None and _name_key(card.name) == name and look.likeness > best[0]:
+            best = (look.likeness, other)
+    return best[1]
 
 
 def slide_search(matcher: Matcher, frame, spot: np.ndarray, reach: float = SLIDE_REACH,

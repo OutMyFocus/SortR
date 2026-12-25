@@ -197,6 +197,14 @@ CARD_SPOT_WEIGHT = 0.3
 # shape with its bottom side 6 degrees off its top one, and every card that depends on it
 # (black borders: no edge of their own on the black module) took 30 s or went unread.
 CARD_SPOT_SKEW = 3.0
+# Every card is the same size in the sorter's picture. An outline much larger or smaller than
+# where cards lie doesn't move it (the recognizer network reads a card through an outline a
+# third too large: 2026-12-25 the spot had grown to card and module together that way).
+# Only an outline known to be tight changes the size: one read by its fingerprint, or one
+# the slide reader tried at the sizes around it.
+CARD_SPOT_SIZE_OFF = 0.12
+SLIDE_NETWORK_SIZES = (0.92, 1.08)
+SLIDE_SIZE_EVERY = 10      # once the size has stood for three cards in a row, only every so many cards are tried at other sizes
 # A sort run shows the scanner the bare bed before each card (Scanner.note_bare_bed), and the
 # card that comes is found by what it changed (Scanner._with_changed):
 # * an outline of which less than BARE_SAME_SHARE looks different from the bare bed was there
