@@ -247,6 +247,12 @@ def _smooth(old: float | None, new: float, weight: float = 0.2) -> float:
     return new if old is None else old + weight * (new - old)
 
 
+def _side(quad) -> float:
+    """An outline's size: the mean length of its four sides."""
+    pts = np.asarray(quad, np.float32).reshape(4, 2)
+    return float(np.mean([np.linalg.norm(pts[(i + 1) % 4] - pts[i]) for i in range(4)]))
+
+
 class Scanner:
     """Looks at every card in the camera picture, all the time, in a background thread."""
 
@@ -660,9 +666,11 @@ class Scanner:
             self._last_small = None
         self.forget_tracks()  # outlines and numbers belong to the old picture
 
-    def _learn_spot(self, corners):
+    def _learn_spot(self, corners, sized: bool = False):
         """A card read for sure on the bed: move card_spot toward where it lay. Saved now
-        and then, so it's known after a restart."""
+        and then, so it's known after a restart. `sized`: the outline is known to be tight on
+        the card (read by its fingerprint, or sized by the slide reader); any other outline
+        of another size than the spot's is left aside."""
         if not self.frame_size:
             return
         w, h = self.frame_size
@@ -682,6 +690,10 @@ class Scanner:
         old = self.card_spot
         if old is not None and skew(old * np.array([w, h], np.float32)) > float(config.CARD_SPOT_SKEW):
             old = squared(old * np.array([w, h], np.float32)) / np.array([w, h], np.float32)   # a spot that had skewed
+        if old is not None and not sized:
+            was = _side(old * np.array([w, h], np.float32))
+            if was > 0 and abs(_side(pts) / was - 1) > float(config.CARD_SPOT_SIZE_OFF):
+                return      # not the size cards are here
         if old is not None and float(np.abs(old - new).max()) < 0.1:
             new = old * (1 - config.CARD_SPOT_WEIGHT) + new * config.CARD_SPOT_WEIGHT
         self.card_spot = new.astype(np.float32)
@@ -966,9 +978,21 @@ class Scanner:
         matcher = Scanner.reading(self)
         spot = self._spot_rect(frame)
 
+        # Is the spot the size of a card? Checked on every card until it has stood three
+        # times running, then now and then.
+        self._size_checks = getattr(self, "_size_checks", 0) + 1
+        steady = getattr(self, "_size_steady", 0)
+        sizes = (tuple(config.SLIDE_NETWORK_SIZES)
+                 if steady < 3 or self._size_checks % int(config.SLIDE_SIZE_EVERY) == 0 else ())
+        resized = []
+
         def by_network(picture):
-            corners = slide_network(matcher, picture, spot, time.monotonic() + float(config.SLIDE_NETWORK_SECONDS))
-            return None if corners is None else (corners, None)
+            corners = slide_network(matcher, picture, spot, time.monotonic() + float(config.SLIDE_NETWORK_SECONDS), sizes)
+            if corners is None:
+                return None
+            if sizes:
+                resized.append(abs(_side(corners) / max(_side(spot), 1.0) - 1) > 0.01)
+            return corners, None
 
         # One allowance for the fingerprint's slides over both pictures: a card neither way
         # reads kept the sorter for 12 s a try, twice a card (2026-12-25).
@@ -1020,7 +1044,9 @@ class Scanner:
             track.streak_key, track.streak, track.streak_conf = match.card.id, 1, "sure"
             track.checked_at, track.checked_time, track.missing = track.center, now, 0
             track.seen = np.asarray(match.corners, np.float32)
-            self._learn_spot(match.corners)
+            if resized:
+                self._size_steady = 0 if resized[-1] else steady + 1
+            self._learn_spot(match.corners, sized=True)
         return track
 
     def name_card(self, text: str, since: float = 0.0):
@@ -1779,7 +1805,8 @@ class Scanner:
         if (card is not None and result.confidence == "sure"
                 and (self.min_card is not None or self.bare_bed is not None)   # the machine's bed
                 and result.corners is not None and not isinstance(outlines, BedBox)):
-            self._learn_spot(result.corners)
+            # (read by its fingerprint, the outline is tight on the card; the network's may be loose)
+            self._learn_spot(result.corners, sized=getattr(result, "likeness", None) is None)
         t.seen = np.asarray(outlines[0], np.float32)
         t.piece = card is not None and is_piece(t.seen, t.corners)
         if (self.auto_straight and card is not None and result.confidence == "sure"

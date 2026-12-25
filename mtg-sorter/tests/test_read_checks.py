@@ -263,3 +263,38 @@ def test_a_skewed_outline_does_not_move_where_cards_lie(monkeypatch, tmp_path):
     app.Scanner._learn_spot(scanner, straight)
     from mtgscanner.vision import skew
     assert skew(scanner.card_spot * np.float32([1080, 1920])) < 0.5
+
+
+def test_an_outline_of_another_size_does_not_move_where_cards_lie(monkeypatch):
+    """2026-12-25: the recognizer network read cards through an outline that took in the
+    module's wall as well, and the spot grew to that: a fifth too wide."""
+    import app
+    from types import SimpleNamespace
+    monkeypatch.setattr(app, "save_settings", lambda **k: None)
+    card = _quad(200, 300, 630, 880)
+    scanner = SimpleNamespace(frame_size=(1080, 1920), card_spot=None, min_card=None, _spot_saved_at=0.0)
+    app.Scanner._learn_spot(scanner, card)
+    big = _quad(60, 280, 800, 1118)
+    app.Scanner._learn_spot(scanner, big)
+    assert np.allclose(scanner.card_spot * [1080, 1920], card, atol=0.5)
+    app.Scanner._learn_spot(scanner, card + 20)                 # the same size, a little off: it follows
+    assert np.allclose(scanner.card_spot * [1080, 1920], card + 6, atol=0.5)
+    app.Scanner._learn_spot(scanner, big, sized=True)           # the slide reader checked the size: taken
+    assert np.allclose(scanner.card_spot * [1080, 1920], big, atol=0.5)
+
+
+def test_the_network_slide_takes_the_size_the_card_is_most_alike_at(db, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+    from mtgscanner import embedder, recognize
+    from mtgscanner.embedder import Look
+    spot = _quad(100, 100, 300, 419)
+
+    def look(matcher, quad):        # the card is 8 % smaller than the spot: the nearer in size, the more alike
+        size = float(np.linalg.norm(quad[1] - quad[0])) / 300
+        return Look("id1", 0.8 - abs(size - 0.92), 0.2, False)
+    monkeypatch.setattr(embedder, "get", lambda: SimpleNamespace(look=look))
+    monkeypatch.setattr(recognize, "warp_card", lambda frame, quad: np.asarray(quad))
+    plain = slide_network(db, None, spot)
+    assert abs(np.linalg.norm(plain[1] - plain[0]) - 300) < 1
+    sized = slide_network(db, None, spot, None, (0.92, 1.08))
+    assert abs(np.linalg.norm(sized[1] - sized[0]) - 276) < 1
