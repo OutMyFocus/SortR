@@ -2142,7 +2142,7 @@ def test_mault_feed_gives_up_after_a_few_pulses_when_the_gate_sees_no_card(mault
     client.post("/api/machine/sort", json={})
     d = sort_done(client)
     assert "gate 1 saw no card" in d["done"], d
-    assert len([f for f in module.feeds if not f[2]]) == 2 * config.MAULT_FEED_MAX_PULSES
+    assert len([f for f in module.feeds if not f[2]]) == config.MAULT_FEED_TRIES * config.MAULT_FEED_MAX_PULSES
 
 
 def test_mault_sort_run_lets_the_scanner_look_only_while_a_card_lies_in_the_module(mault_one, machine, monkeypatch):
@@ -2589,3 +2589,14 @@ def test_mault_calibrate_feed_one_like_a_sort_tries_values_without_saving(client
     assert got["feed"]["result"] == "landed" and got["feed"]["pulses"] == 3
     assert module.feeds == [(0.06, 0.5, False)] * 3 + [(0.2, 0.6, True)]
     assert machine.feeder_defaults()["pulse"] == config.MAULT_FEED_PULSE      # trying is not saving
+
+
+def test_mault_run_goes_on_when_a_slow_feed_needs_a_second_and_third_try(mault_one, machine, monkeypatch):
+    """2026-12-24: cards arrived right at the last pulse, a third of the feeds gave up with the
+    card half out, and two such feeds in a row stopped nine runs after 2-27 cards. With cards
+    in the hopper the run now feeds a third time before it stops."""
+    client = mault_one
+    module = FakeModule(machine, monkeypatch, cards=2, pulses=25)     # each card needs 25 pulses: the third feed lands it
+    client.post("/api/machine/sort", json={"max_cards": 3})
+    d = sort_done(client)
+    assert [c["result"] for c in d["cards"]] == ["none", "none", "landed"], d
