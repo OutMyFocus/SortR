@@ -160,9 +160,12 @@
     rarity: ["Rarity", { values: [] }, "Card"], set: ["Set", { values: [] }, "Card"],
     name: ["Name", { mode: "contains", text: "" }, "Card"], text: ["Rules text has", { text: "" }, "Card"],
     format: ["Format", { format: "commander", status: "legal" }, "Play"], deck: ["My decks", { deck: "", how: "list" }, "Play"],
+    finds: ["Good finds for my decks", { deck: "", kinds: ["missing", "nicer", "swap"] }, "Play"],
     wishlist: ["On my wishlist", {}, "Play"], edhrec: ["EDHREC rank", { max: 1000 }, "Play"], gc: ["Game Changer", {}, "Play"],
   };
   const NEEDS_LIST = new Set(["identity", "type", "typeline", "mv", "format", "text", "edhrec", "gc"]);
+  const FINDS = { missing: "missing from the deck", nicer: "nicer copy", swap: "better card to swap in" };
+  const deckOptions = c => opt("", "any of my decks", c.deck) + info.decks.map(d => opt(d.id, d.name, c.deck)).join("") + (c.deck && !info.decks.some(d => d.id === c.deck) ? opt(c.deck, "A deck that's gone", c.deck) : "");
   const COLOR_MODES = { any: "has any of", all: "has all of", exact: "is exactly", within: "fits inside", group: "main color is" };
   const FORMAT_NAMES = { standard: "Standard", pioneer: "Pioneer", modern: "Modern", legacy: "Legacy", vintage: "Vintage", pauper: "Pauper",
     commander: "Commander", brawl: "Brawl", historic: "Historic", premodern: "Premodern", oathbreaker: "Oathbreaker" };
@@ -193,6 +196,8 @@
       case "deck": return `<select class="field" data-c="how">${opt("list", "the card is in", c.how)}${opt("colors", "the card fits the colors of", c.how)}</select>` +
         `<select class="field" data-c="deck">${opt("", "any of my decks", c.deck)}${info.decks.map(d => opt(d.id, d.name + (c.how === "colors" && d.ci ? ` (${d.ci})` : ""), c.deck)).join("")}${c.deck && !info.decks.some(d => d.id === c.deck) ? opt(c.deck, "A deck that's gone", c.deck) : ""}</select>` +
         (info.decks.length ? "" : `<span class="muted">No decks saved yet: add them on the Decks page.</span>`);
+      case "finds": return chips("kinds", Object.keys(FINDS), c.kinds, x => FINDS[x]) + `<span class="muted">for</span><select class="field" data-c="deck">${deckOptions(c)}</select>` +
+        `<span class="muted">${info.decks.length ? "Nicer means special art or foil, or worth a lot more. Better cards to swap in are for Commander decks." : "No decks saved yet: add them on the Decks page."}</span>`;
       case "copies": return `<span class="muted">more than</span>${num("over", c.over, "4")}<span class="muted">of the same card: copy ${(c.over ?? 4) + 1} and up</span>`;
       case "edhrec": return `<span class="muted">in the top</span>${num("max", c.max, "1000")}`;
       case "noprice": return `<span class="muted">tokens, very old or odd printings</span>`;
@@ -224,6 +229,7 @@
       case "text": return `rules text ${c.not ? "without" : "with"} “${c.text}”`;
       case "format": return `${n}${{ legal: "legal", banned: "banned", not_legal: "not legal" }[c.status]} in ${FORMAT_NAMES[c.format] || c.format}`;
       case "deck": return `${n}${c.how === "colors" ? "fits the colors of" : "in"} ${c.deck ? deckName(c.deck) : "one of my decks"}`;
+      case "finds": return `${n}${list(c.kinds.map(k => FINDS[k])) || "nothing picked"} for ${c.deck ? deckName(c.deck) : "one of my decks"}`;
       case "wishlist": return `${n}on my wishlist`;
       case "edhrec": return `${n}top ${c.max} on EDHREC`;
       case "gc": return `${n}a Game Changer`;
@@ -367,6 +373,14 @@
     draft.rules.push({ bin: free, match: "all", on: true, conds: [{ f: "type", not: false, ...clone(FIELDS.type[1]) }] });
     changed(true);
     setTimeout(() => { const all = $("rules").querySelectorAll(".rule2"); all[all.length - 1]?.scrollIntoView({ behavior: "smooth", block: "center" }); }, 50);
+  };
+  // The cards worth keeping out for your decks, in a bin of their own. First, or a rule like
+  // "in one of my decks" would take them before it.
+  $("addFinds").onclick = () => {
+    const free = trays().find(b => !draft.rules.some(r => r.bin === b)) ?? trays()[0];
+    draft.rules.unshift({ bin: free, match: "all", on: true, conds: [{ f: "finds", not: false, ...clone(FIELDS.finds[1]) }] });
+    changed(true);
+    setTimeout(() => $("rules").querySelector(".rule2")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
   };
   $("fallback").onchange = () => { draft.fallback = +$("fallback").value; changed(true); };
 
@@ -566,7 +580,7 @@
       $("tryOut").innerHTML = `<div class="try-card" style="--c: var(--bin${r.bin})">
         <span class="try-bin">${Wc()} ${r.bin}</span>
         <div><b>${esc(r.name)}</b> <span class="sub">${esc(r.set)}${r.foil ? " · foil" : ""} · ${r.price == null ? "no price" : money(r.price)}${kind ? " · " + esc(kind) : ""}</span>
-        <div class="try-why">${esc(draft.names[r.bin] || "")}${draft.names[r.bin] ? " · " : ""}${why}</div></div></div>`;
+        <div class="try-why">${esc(draft.names[r.bin] || "")}${draft.names[r.bin] ? " · " : ""}${why}</div>${r.find ? `<div class="try-find">${esc(r.find)}</div>` : ""}</div></div>`;
     } catch (e) { if (ask === tryAsk) $("tryOut").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   }
 

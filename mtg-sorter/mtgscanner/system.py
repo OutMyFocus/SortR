@@ -739,6 +739,7 @@ NOT_BACKED_UP = {
     "carddb.json": "every card's rules text: the weekly job downloads it again",
     "carddb.json.gz": "the same, as it was downloaded",
     "news_cache.json": "the news, fetched again",
+    "looks.json": "which printings have special art: the weekly job downloads it again",
     "vault_status.json": "when the price jobs last ran",
     "servo_last.json": "where the servos stood when the app stopped",
     "server_rules.json": "the server's Bins rules: the server sends them to the Pi every few minutes",
