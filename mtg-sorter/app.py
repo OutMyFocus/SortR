@@ -42,7 +42,7 @@ from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa:
 from mtgscanner.captures import CaptureLog, true_card
 from mtgscanner.collection import add_card, remove_entry, remove_last
 from mtgscanner.database import Card, Matcher, fingerprint_distance, open_matcher
-from mtgscanner.vision import (_order_corners, bare_look, card_in_mask, changed_mask, changed_share, fill_outlines,
+from mtgscanner.vision import (_order_corners, skew, squared, bare_look, card_in_mask, changed_mask, changed_share, fill_outlines,
                                fingerprint, warp_card)
 from mtgscanner.exchange import load_rate
 from mtgscanner import accounts, applog, assets, backups, demo, exchange, logins, machine_account, offers, pi_sync, pile, prefs, region, security, push, sort_rules, speed, system, wishlist
@@ -663,10 +663,14 @@ class Scanner:
         short, long_ = min(sides[0], sides[1]), max(sides[0], sides[1])
         if short <= 0 or not 1.2 <= long_ / short <= 1.65:
             return      # not a card's shape (88 x 63 mm is 1.4)
+        if skew(pts) > float(config.CARD_SPOT_SKEW):
+            return      # nor a rectangle: an outline that took in a shadow or lost a corner
         if cv2.contourArea(pts) < (self.min_card or 0) * w * h:
             return
         new = pts / np.array([w, h], np.float32)
         old = self.card_spot
+        if old is not None and skew(old * np.array([w, h], np.float32)) > float(config.CARD_SPOT_SKEW):
+            old = squared(old * np.array([w, h], np.float32)) / np.array([w, h], np.float32)   # a spot that had skewed
         if old is not None and float(np.abs(old - new).max()) < 0.1:
             new = old * (1 - config.CARD_SPOT_WEIGHT) + new * config.CARD_SPOT_WEIGHT
         self.card_spot = new.astype(np.float32)
@@ -689,7 +693,10 @@ class Scanner:
 
     def _spot_rect(self, frame):
         h, w = frame.shape[:2]
-        return (self.card_spot * np.array([w, h], np.float32)).astype(np.float32)
+        spot = (self.card_spot * np.array([w, h], np.float32)).astype(np.float32)
+        if skew(spot) > float(config.CARD_SPOT_SKEW):
+            spot = squared(spot)
+        return spot
 
     def _whole_cards(self, frame):
         """find_cards for "Whole cards only": outlines smaller than min_card (a card's art
@@ -952,9 +959,12 @@ class Scanner:
             corners = slide_network(matcher, picture, spot, time.monotonic() + float(config.SLIDE_NETWORK_SECONDS))
             return None if corners is None else (corners, None)
 
+        # One allowance for the fingerprint's slides over both pictures: a card neither way
+        # reads kept the sorter for 12 s a try, twice a card (2026-12-25).
+        deadline = time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0)
         found = by_network(frame)
         if found is None:
-            deadline = time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0)
+            deadline += float(config.SLIDE_NETWORK_SECONDS) if embedder.get() is not None else 0.0
             found = slide_search(matcher, frame, spot, deadline=deadline)
         if found is None:
             merged = None
@@ -966,8 +976,10 @@ class Scanner:
                     only(None)
             if merged is not None and merged.shape == frame.shape:
                 frame = merged
-                found = by_network(frame) or slide_search(
-                    matcher, frame, spot, deadline=time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0))
+                found = by_network(frame)
+                if found is None and (embedder.get() is None or time.monotonic() < deadline):
+                    left = deadline if embedder.get() is not None else time.monotonic() + embedder.timing("SLIDE_SECONDS", 12.0)
+                    found = slide_search(matcher, frame, spot, deadline=left)
         if found is None:
             return None
         corners, hit = found
