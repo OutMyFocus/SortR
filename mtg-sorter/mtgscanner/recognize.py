@@ -352,6 +352,21 @@ def slide_network(matcher: Matcher, frame, spot: np.ndarray, deadline: float | N
     if net is None:
         return None
     spot = np.asarray(spot, np.float32).reshape(4, 2)
+    found = _slide_network(net, matcher, frame, spot, deadline, sizes)
+    if found is None and sizes:
+        # Nothing at the spot's size: the spot itself may be the wrong size (2026-12-25 it had
+        # grown a fifth too large and clear cards took 20 s). Each other size gets its own time.
+        middle = spot.mean(axis=0)
+        for size in config.SLIDE_NETWORK_RESIZE:
+            other = ((spot - middle) * float(size) + middle).astype(np.float32)
+            until = None if deadline is None else time.monotonic() + float(config.SLIDE_NETWORK_SECONDS)
+            found = _slide_network(net, matcher, frame, other, until, sizes)
+            if found is not None:
+                break
+    return found
+
+
+def _slide_network(net, matcher: Matcher, frame, spot: np.ndarray, deadline, sizes) -> np.ndarray | None:
     across, down = spot[1] - spot[0], spot[3] - spot[0]
     # the same number of pixels both ways: a share of the card's short side
     short = min(float(np.linalg.norm(across)), float(np.linalg.norm(down)))
@@ -384,19 +399,27 @@ def slide_network(matcher: Matcher, frame, spot: np.ndarray, deadline: float | N
 
 
 SIZE_LEAD = 0.02       # another size has to be this much more alike to be taken
+SIZE_STEPS = 4         # how many steps smaller or larger one card may take the outline
 
 
 def _best_size(net, matcher: Matcher, frame, found, name, sizes) -> np.ndarray:
+    """`found` (likeness, outline) tried smaller and larger by `sizes`, a step at a time for
+    as long as the card gets clearly more alike (at most SIZE_STEPS steps one way)."""
     likeness, quad = found
-    middle = quad.mean(axis=0)
-    best = (likeness + SIZE_LEAD, quad)
     for size in sizes:
-        other = ((quad - middle) * float(size) + middle).astype(np.float32)
-        look = net.look(matcher, warp_card(frame, other))
-        card = matcher.get_card(look.id) if look is not None else None
-        if card is not None and _name_key(card.name) == name and look.likeness > best[0]:
-            best = (look.likeness, other)
-    return best[1]
+        for _ in range(SIZE_STEPS):
+            middle = quad.mean(axis=0)
+            other = ((quad - middle) * float(size) + middle).astype(np.float32)
+            look = net.look(matcher, warp_card(frame, other))
+            card = matcher.get_card(look.id) if look is not None else None
+            if card is None or _name_key(card.name) != name or look.likeness < likeness + SIZE_LEAD:
+                break
+            likeness, quad = look.likeness, other
+        else:
+            continue
+        if quad is not found[1]:
+            break           # it got better this way: the other way is not tried
+    return quad
 
 
 def slide_search(matcher: Matcher, frame, spot: np.ndarray, reach: float = SLIDE_REACH,
