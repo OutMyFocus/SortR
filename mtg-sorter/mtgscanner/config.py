@@ -191,6 +191,12 @@ MIN_CARD_FROM_BED = 0.8
 # Where a card lies on the machine's bed (Scanner.card_spot) moves this much toward each card
 # read for sure there, and is tried as one more outline of the card on the bed.
 CARD_SPOT_WEIGHT = 0.3
+# Where cards lie is a rectangle: the camera looks straight down. An outline whose sides
+# point more than this many degrees apart isn't learned from, and a saved spot that skewed is
+# used as the rectangle it stands for. Seen 2026-12-25: the sorter's spot had crept to a
+# shape with its bottom side 6 degrees off its top one, and every card that depends on it
+# (black borders: no edge of their own on the black module) took 30 s or went unread.
+CARD_SPOT_SKEW = 3.0
 # A sort run shows the scanner the bare bed before each card (Scanner.note_bare_bed), and the
 # card that comes is found by what it changed (Scanner._with_changed):
 # * an outline of which less than BARE_SAME_SHARE looks different from the bare bed was there

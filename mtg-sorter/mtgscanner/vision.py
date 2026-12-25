@@ -91,6 +91,36 @@ def _order_corners(pts: np.ndarray) -> np.ndarray:
     return np.roll(pts, -int(pts.sum(axis=1).argmin()), axis=0)
 
 
+def skew(quad: np.ndarray) -> float:
+    """How far a four-cornered outline is from a rectangle, in degrees: the most that two of
+    its sides differ in direction (opposite sides should be parallel, neighbours square)."""
+    pts = np.asarray(quad, np.float32).reshape(4, 2)
+    turns = []
+    for i in range(4):
+        dx, dy = pts[(i + 1) % 4] - pts[i]
+        turns.append(float(np.degrees(np.arctan2(dy, dx))) % 90.0)
+    ref = turns[0]
+    off = [((t - ref + 45.0) % 90.0) - 45.0 for t in turns]
+    return max(off) - min(off)
+
+
+def squared(quad: np.ndarray) -> np.ndarray:
+    """The rectangle a four-cornered outline (top-left first, clockwise) stands for: the same
+    middle, each pair of opposite sides at its mean length, turned the way most sides point."""
+    pts = np.asarray(quad, np.float32).reshape(4, 2)
+    sides = [pts[(i + 1) % 4] - pts[i] for i in range(4)]
+    w = (np.linalg.norm(sides[0]) + np.linalg.norm(sides[2])) / 2
+    h = (np.linalg.norm(sides[1]) + np.linalg.norm(sides[3])) / 2
+    # each side's direction as the turn of the top side it means (the left and right sides stand square to it)
+    turns = [np.degrees(np.arctan2(s[1], s[0])) - 90.0 * i for i, s in enumerate(sides)]
+    turns = [((t + 180.0) % 360.0) - 180.0 for t in turns]
+    a = np.radians(float(np.median(turns)))
+    across = np.array([np.cos(a), np.sin(a)], np.float32) * (w / 2)
+    down = np.array([-np.sin(a), np.cos(a)], np.float32) * (h / 2)
+    c = pts.mean(axis=0)
+    return np.array([c - across - down, c + across - down, c + across + down, c - across + down], np.float32)
+
+
 def _masks(small_bgr: np.ndarray):
     """Different ways of separating the card from the background, black and white images.
 
