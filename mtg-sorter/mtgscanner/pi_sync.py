@@ -382,8 +382,25 @@ class PiSync:
                 self.error = None
             except Exception as e:   # the Pi being off mustn't stop the loop
                 self.error = str(e) or "Copying from the sorter's Pi failed"
+            self._tell_hook()
             self._wake.wait(SYNC_SECONDS)
             self._wake.clear()
+
+    def _tell_hook(self):
+        """The webhook that hears when the sorter comes on or starts a run (run_hook.py)."""
+        from . import run_hook
+        try:
+            if not run_hook.set_up():
+                return
+            status = None
+            if self.error is None:
+                headers = {KEY_HEADER: self.key} if self.key else {}
+                r = self.http.get(self.url + "/api/machine/sort", headers=headers, timeout=(2, 6))
+                status = r.json() if r.status_code == 200 else None
+                status = status if isinstance(status, dict) else None
+            run_hook.note(status)
+        except Exception as e:      # never in the way of copying cards
+            log.debug("Run webhook check failed: %s", e)
 
     def start(self):
         threading.Thread(target=self.loop, name="pi-sync", daemon=True).start()
