@@ -77,6 +77,7 @@ from mtgscanner.remote_machine import RemoteCameraSource, RemoteLights, RemoteMa
 from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify_card, identify_filled,
                                   identify_outlines, slide_network, slide_search)
 from mtgscanner.sort_run import add_sort_run_routes
+from mtgscanner import run_hook
 from mtgscanner.passes import add_passes_routes
 from mtgscanner.sorting import card_price, choose_bin
 from mtgscanner.system import ON_PI, add_system_routes
@@ -2181,6 +2182,12 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_wishlist_routes(app, scanner, WEB)  # the /wishlist page and alerts
     offers.install(app, scanner, WEB)  # trades between members (the /offers page)
     push.add_push_routes(app, scanner, WEB)  # notifications on phones (Settings)
+
+    def owner_only():
+        if accounts.enabled() and accounts.current() != accounts.owner():
+            return jsonify(error="Only the owner can change this"), 403
+        return None
+    run_hook.add_run_hook_routes(app, owner_only)  # a webhook told when the sorter comes on or starts a run
     add_play_routes(app, scanner, WEB)  # the /play page (games, life counter) and the trade binder
     add_vault_routes(app, scanner, WEB)  # Commander Vault: /cards, Canadian prices, imports
     add_home_routes(app, scanner, machine, WEB)  # the Home page's summary

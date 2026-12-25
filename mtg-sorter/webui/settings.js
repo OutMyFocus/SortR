@@ -100,6 +100,28 @@
   };
   $("pinLock").onclick = async () => { await api("/api/lock/now", {}); location.href = "/lock"; };
 
+  // ---------- the webhook told when the sorter comes on or starts a run (the owner's) ----------
+  function showHook(h) {
+    $("hookPanel").hidden = false;
+    $("hookUrl").value = h.url || "";
+    $("hookHeaders").value = h.headers || "";
+    $("hookToken").value = "";
+    $("hookToken").placeholder = h.token_set ? "saved (type a new one to replace it)" : "not set";
+    const l = h.last;
+    $("hookState").textContent = !h.url ? "Off" : !l ? "On. Nothing sent yet since the server started."
+      : l.ok ? `Last message sent ${when(new Date(l.at * 1000).toISOString())}.` : `Last try failed: ${l.error}.`;
+  }
+  api("/api/machine/run_hook").then(showHook).catch(() => {});   // not the owner, or an older server: stays hidden
+  $("hookSave").onclick = async () => {
+    try {
+      showHook(await api("/api/machine/run_hook", { url: $("hookUrl").value, token: $("hookToken").value, headers: $("hookHeaders").value }));
+      toast("Saved");
+    } catch (e) { toast(e.message); }
+  };
+  $("hookTest").onclick = async () => {
+    try { showHook(await api("/api/machine/run_hook/test", {})); } catch (e) { toast(e.message); }
+  };
+
   loadAlerts().catch(e => toast(e.message));
   loadPin().catch(e => toast(e.message));
 })();
