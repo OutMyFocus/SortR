@@ -277,6 +277,11 @@ class Matcher:
         self._backs = {card_id: cards + k for k, card_id in enumerate(ids[cards:self._stock])}
         self._table = ids, hashes, names   # swapped in one step, so a scan never sees half of it
 
+    def set_codes(self) -> dict[str, str]:
+        """Every printing's set code, by its id."""
+        with self._lock:
+            return dict(self.conn.execute("SELECT id, set_code FROM cards").fetchall())
+
     def add_learned(self, scan: str, card_id: str, fp: bytes):
         """Learn one scan right away (the Keep learning switch), without a full reload."""
         with self._lock:
