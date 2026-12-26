@@ -32,7 +32,7 @@ import logging
 import re
 from pathlib import Path
 
-from . import card_facts, config, deck_finds
+from . import card_facts, config, deck_fill, deck_finds
 from .files import keep_damaged
 
 # The sorter's bins. Mk2 has trays 1 to 4. Bin 0 ("Unknown price", the original price
@@ -370,6 +370,12 @@ def clean_cond(c, where) -> dict:
         out.update(mode=mode, text=str(c.get("text") or "")[:20000] if mode == "list" else _text(c.get("text"), 120))
     elif f == "deck":
         out.update(deck=_text(c.get("deck"), 60), how="colors" if c.get("how") == "colors" else "list")
+        # "until it has them all": the deck stops taking a card once it got as many as it
+        # lists, and the next rule that fits gets the rest (deck_fill.py)
+        if out["how"] == "list" and not out["not"] and c.get("fill") is True:
+            out["fill"] = True
+            if isinstance(c.get("needs"), dict):
+                out["needs"] = deck_fill.clean_needs(c["needs"])
         _keep_names(c, out)
         if isinstance(c.get("cis"), list):
             out["cis"] = sorted({"".join(x for x in "WUBRG" if x in str(ci).upper()) for ci in c["cis"]})[:200]
@@ -619,6 +625,11 @@ def uses(rules: dict, *fields) -> bool:
     return any(c["f"] in fields for r in rules.get("rules", []) if r.get("on", True) for c in r.get("conds", []))
 
 
+def fills(rules: dict) -> bool:
+    """Whether a rule that's on fills a deck (deck_fill.py)."""
+    return any(c.get("fill") for r in rules.get("rules", []) if r.get("on", True) for c in r.get("conds", []))
+
+
 # --- Deciding -------------------------------------------------------------------------
 
 def color_group(colors) -> str:
@@ -655,7 +666,10 @@ class Ask:
     """One card being sorted, with what the conditions might look up about it (fetched
     only when a condition needs it)."""
 
-    def __init__(self, card, foil, price, copy=None, live=None, finds=None, owned=False, taken=None):
+    def __init__(self, card, foil, price, copy=None, live=None, finds=None, owned=False, taken=None,
+                 filled=None):
+        # copies each deck got so far, for "until it has them all" (deck_fill.py)
+        self.filled = filled or {}
         self.card, self.foil, self.price, self.copy, self.live = card, bool(foil), price, copy, live
         # for "good finds for my decks" (deck_finds.find): what the decks could use (looked up
         # here when it didn't come with the rules), whether this card is in the collection
@@ -838,6 +852,7 @@ def deck_info() -> dict:
             got = card_facts.facts(_Named(n)).get("ci")
             ci |= set(got or "")
         out[d["id"]] = {"name": d.get("name") or "Untitled deck", "names": frozenset(name_key(r["name"]) for r in rows),
+                        "needs": deck_fill.needs(rows),
                         "ci": "".join(c for c in "WUBRG" if c in ci)}
     _decks.update(key=key, info=out)
     return out
@@ -855,6 +870,8 @@ def _chosen_decks(c: dict) -> list[dict]:
 
 
 def _deck_fits(c: dict, a: Ask) -> bool:
+    if c.get("fill"):
+        return deck_fill.room(fill_needs(c), a.key, a.filled) is not None
     if c["how"] == "list":
         if "names" in c:                     # sent along with the rules (the Pi has no decks)
             return a.key in _name_set(c["names"])
@@ -864,6 +881,15 @@ def _deck_fits(c: dict, a: Ask) -> bool:
         return False
     cis = c["cis"] if "cis" in c else [d["ci"] for d in _chosen_decks(c) if d["names"]]
     return any(have <= set(ci) for ci in cis)
+
+
+def fill_needs(c: dict) -> dict:
+    """{deck id: {name key: copies}} a deck condition fills: sent along with the rules, or
+    from the decks here."""
+    if "needs" in c:
+        return c["needs"]
+    decks = deck_info()
+    return {d: decks[d]["needs"] for d in ([c["deck"]] if c["deck"] else decks) if d in decks}
 
 
 _sets: dict = {}
@@ -889,6 +915,8 @@ def resolve(rules: dict, collection: Path | None = None) -> dict:
         for c in r.get("conds", []):
             if c["f"] == "deck" and "names" not in c and "cis" not in c:
                 chosen = _chosen_decks(c)
+                if c.get("fill"):
+                    c["needs"] = fill_needs(c)
                 if c["how"] == "list":
                     c["names"] = sorted(set().union(*(d["names"] for d in chosen)))
                 else:
@@ -993,9 +1021,10 @@ def wanted_label(rules: dict) -> str:
     return "Wanted cards"
 
 
-def rule_for(card, foil: bool, price, rules: dict, copy=None, live=None, owned=False, found=None) -> int | None:
+def rule_for(card, foil: bool, price, rules: dict, copy=None, live=None, owned=False, found=None,
+             filled=None) -> int | None:
     """The number (from 1) of the first rule that's on and fits, or None."""
-    a = Ask(card, foil, price, copy, live, rules.get("finds"), owned, found)
+    a = Ask(card, foil, price, copy, live, rules.get("finds"), owned, found, filled)
     for i, r in enumerate(rules["rules"], 1):
         if r.get("on", True) and fits(r, a):
             return i
@@ -1003,16 +1032,17 @@ def rule_for(card, foil: bool, price, rules: dict, copy=None, live=None, owned=F
 
 
 def pick(card, foil: bool, price, rules: dict | None = None, taken: dict | None = None,
-         copy: int | None = None, live=None, owned: bool = False, found: dict | None = None) -> tuple[int, str]:
+         copy: int | None = None, live=None, owned: bool = False, found: dict | None = None,
+         filled: dict | None = None) -> tuple[int, str]:
     """(bin number, bin name) for this card: a wanted card goes to the wanted bin, any other
     card by the first rule that fits. `taken`: see wanted_for. `copy`: which copy of this
     card it is (1 for the first you own), for "copies beyond N"; None if not known. `owned`
-    and `found`: see deck_finds.find."""
+    and `found`: see deck_finds.find. `filled`: see deck_fill.py."""
     rules = rules or load()
     w = rules.get("wanted") or {}
     if w.get("on") and wanted_for(card, rules, taken):
         return w["bin"], wanted_label(rules)
-    n = rule_for(card, foil, price, rules, copy, live, owned, found)
+    n = rule_for(card, foil, price, rules, copy, live, owned, found, filled)
     bin_no = rules["rules"][n - 1]["bin"] if n else rules["fallback"]
     if w.get("on") and w.get("only") and bin_no == w["bin"] and wanted_counts(rules):
         bin_no = w["others"]        # that bin is kept for the wanted cards

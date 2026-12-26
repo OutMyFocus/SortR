@@ -62,7 +62,13 @@
 
     <section class="panel bin-map" id="binMap" hidden aria-label="Where each bin is on the sorter"></section>
 
+    <div class="names-note" id="namesNote" hidden></div>
     <section class="bin-cards" id="binCards"></section>
+
+    <section class="panel fill-panel" id="fillPanel" hidden>
+      <div class="panel-head"><h3>Filling your decks</h3><span class="sub">What the sorter has dropped for each deck so far, over all your runs</span></div>
+      <div id="fillDecks"></div>
+    </section>
 
     <section class="panel rules">
       <div class="panel-head"><h3>Rules</h3><span class="sub">Checked from the top. First match wins</span></div>
@@ -76,6 +82,11 @@
         <span class="catch-tag">Catch-all</span>
         <label class="goto-else">Anything else, and cards it can't read, go to <select class="field" id="fallback"></select></label>
       </div>
+    </section>
+
+    <section class="panel run-check" id="runCheck" hidden>
+      <div class="panel-head"><h3>Your last run, by these rules</h3><select class="field" id="runPick" aria-label="Which run"></select></div>
+      <div id="runOut" aria-live="polite"></div>
     </section>
 
     <section class="panel try-panel" id="tryPanel">
