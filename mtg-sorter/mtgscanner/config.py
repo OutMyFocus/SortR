@@ -405,7 +405,7 @@ MAULT_FEED_PULSED_MAX = 5.0    # no card in the gate after this long: nothing ca
 # the next feed did the same (Nic, 2026-12-17: "the feeder occasionally spits out a ton of
 # cards"). So a feed gives up after this many pulses (the run stops after two such feeds).
 MAULT_FEED_MAX_PULSES = 10
-MAULT_FEED_CAP_SPEED = 0.3     # ...at this feeder speed; slower, up to twice as many (machine.feed_pulse_cap)
+MAULT_FEED_CAP_SPEED = 0.3     # ...at this feeder speed; slower, up to three times as many (machine.feed_pulse_cap)
 # With cards in the hopper, the feeder may come up empty this many times in a row before the
 # run stops and asks for a look at gate 1 (an empty hopper still ends it after two).
 MAULT_FEED_TRIES = 3

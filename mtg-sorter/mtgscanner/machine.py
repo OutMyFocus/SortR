@@ -159,12 +159,13 @@ def feed_pulse_cap(speed: float) -> int:
     """Pulses a feed may take before it gives up. config.MAULT_FEED_MAX_PULSES was set at
     feeder speed 0.3, where a card takes 3 to 6. A slower feeder moves the card less each
     pulse: at 0.1 cards took 6 to 10, and half the feeds gave up with the card nearly there
-    (2026-12-25). So the cap grows as the speed drops, up to twice: the card's way out
+    (2026-12-25). So the cap grows as the speed drops, up to three times: the card's way out
     before giving up stays about the same, and a gate that misses a card still can't have
-    the feeder push a pile out."""
+    the feeder push a pile out. (Up to twice at first: at 0.1 one card in eight then took 11
+    to 20 pulses and 13 of 14 empty feeds gave up at exactly 20, the same night.)"""
     base = max(1, int(getattr(config, "MAULT_FEED_MAX_PULSES", 10)))
     at = float(getattr(config, "MAULT_FEED_CAP_SPEED", 0.3))
-    return int(round(base * min(2.0, max(1.0, at / max(0.05, float(speed))))))
+    return int(round(base * min(3.0, max(1.0, at / max(0.05, float(speed))))))
 
 
 class Machine:
@@ -1420,6 +1421,8 @@ class Machine:
         result, pulses = "none", 0
         try:
             most = feed_pulse_cap(speed)
+            # (the time allowed grows with the pulses: 30 pulses take 6 s)
+            limit *= most / max(1, int(getattr(config, "MAULT_FEED_MAX_PULSES", 10)))
             while result == "none" and time.monotonic() - start < limit and pulses < most:
                 if should_stop is not None and should_stop():
                     result = "stopped"
