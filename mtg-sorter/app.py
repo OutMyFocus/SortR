@@ -57,6 +57,7 @@ from mtgscanner.sets import add_sets_routes
 from mtgscanner.news import add_news_routes
 from mtgscanner.boosters import add_boosters_routes
 from mtgscanner.bins import add_bins_routes
+from mtgscanner.bins_check import add_check_routes
 from mtgscanner.decks import add_deck_routes
 from mtgscanner.allocation import add_allocation_routes
 from mtgscanner.combos import add_combo_routes
@@ -2201,6 +2202,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_combo_routes(app, scanner)  # the deck builder's combos (Commander Spellbook)
     add_idea_routes(app, scanner)  # deck ideas from your own cards
     add_bins_routes(app, scanner, WEB)  # the /bins page
+    add_check_routes(app, scanner, machine, run)  # ...the last run held against its rules, decks being filled
     add_history_routes(app, scanner, WEB)  # the /history page
     add_places_routes(app, scanner, WEB)  # the /places page: which box each card is in
     review.add_review_routes(app, scanner, WEB)  # the /review page: scans the scanner wasn't sure of

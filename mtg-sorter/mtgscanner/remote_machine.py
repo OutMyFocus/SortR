@@ -235,6 +235,11 @@ class RemoteMachine:
         data = getattr(r, "content", None)
         return data if r.status_code == 200 and data and data[:2] == b"\xff\xd8" else None
 
+    def sort_fill(self, deck=None, cards=None) -> dict:
+        """What the decks being filled got on the Pi (deck_fill.py); with a deck, set its count."""
+        body = None if deck is None else {"deck": deck, "cards": cards or {}}
+        return self._call("/api/machine/sort/fill", body).get("filled") or {}
+
     def sort_runs(self) -> list:
         """The sort runs the Pi keeps a record of (run_log.py)."""
         try:

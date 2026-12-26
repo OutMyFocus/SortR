@@ -6,9 +6,9 @@ counts how your current collection would be split by rules you haven't saved yet
 
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, card_facts, decks, sort_rules, wishlist
+from . import accounts, bins_check, card_facts, deck_fill, decks, sort_rules, wishlist
 from .library import holdings, read_rows
-from .sort_run import SortRun
+from .sort_run import SortRun, sort_only
 
 
 def preview(rules: dict, items: list[dict], taken: dict | None = None, live=None) -> dict:
@@ -25,7 +25,8 @@ def preview(rules: dict, items: list[dict], taken: dict | None = None, live=None
     limit = w.get("limit", True)
     taken = {} if taken is None else taken
     seen: dict[str, int] = {}
-    counting = sort_rules.uses(rules, "copies")
+    counting = sort_rules.uses(rules, "copies") or sort_rules.fills(rules)
+    filled: dict = {}                       # decks being filled: as if starting from nothing
     plain = sort_rules.no_finds(rules)      # for proxies
 
     def add(b, qty, it):
@@ -46,12 +47,15 @@ def preview(rules: dict, items: list[dict], taken: dict | None = None, live=None
             add(w["bin"], pulled, it)
             qty -= pulled
         name = sort_rules.name_key(it["name"])
-        # One copy at a time only when a rule counts copies: otherwise every copy goes the same way.
+        # One copy at a time only when a rule counts copies or fills a deck: otherwise every copy goes the same way.
         groups = [1] * qty if counting else ([qty] if qty > 0 else [])
         for n in groups:
             seen[name] = seen.get(name, 0) + n
-            hit = sort_rules.rule_for(card, it["foil"], it["price"], plain if it.get("proxy") else rules,
-                                      seen[name], live, owned=True)
+            mine = plain if it.get("proxy") else rules
+            hit = sort_rules.rule_for(card, it["foil"], it["price"], mine, seen[name], live, owned=True, filled=filled)
+            if hit and sort_rules.fills(rules):
+                deck_fill.note(mine, hit, sort_rules.Ask(card, it["foil"], it["price"], seen[name], live,
+                                                         mine.get("finds"), True, None, filled), filled)
             b = rules["rules"][hit - 1]["bin"] if hit else rules["fallback"]
             if w.get("on") and w.get("only") and b == w["bin"] and want:
                 b = w["others"]
@@ -99,6 +103,10 @@ def add_bins_routes(app, scanner, web_dir):
                     "piles": bool(accounts.enabled() and accounts.current() and accounts.can("scan"))},
             "preview": split,
             "rule_hits": hits,
+            # names left over from a ready-made setup, and rules that drop your decks' own
+            # cards into the catch-all (bins_check.py)
+            "better_names": {} if piles else bins_check.better_names(rules),
+            "held_back": bins_check.held_back(rules),
             "types": sort_rules.TYPES,
             "formats": sort_rules.FORMATS,
             "facts": card_facts.status(),
@@ -185,16 +193,18 @@ def add_bins_routes(app, scanner, web_dir):
             price = None
         w = rules.get("wanted") or {}
         wanted = bool(w.get("on") and sort_rules.wanted_for(card, rules, {}))
-        bin_no, label = sort_rules.pick(card, foil, price, rules, {}, None, live)
-        hit = None if wanted else sort_rules.rule_for(card, foil, price, rules, None, live)
-        facts = card_facts.facts(card, live)
         piles = sort_rules.whose() != sort_rules.MACHINE
+        # a sort-only run takes a card for one you own already (sort_run.py): so does this
+        owned = not piles and sort_only()
+        bin_no, label = sort_rules.pick(card, foil, price, rules, {}, None, live, owned)
+        hit = None if wanted else sort_rules.rule_for(card, foil, price, rules, None, live, owned)
+        facts = card_facts.facts(card, live)
         tray = bin_no if piles else SortRun.tray_for(rules, bin_no)
         return jsonify({
             "name": card.name, "set": (card.set_code or "").upper(), "foil": foil, "price": price,
             "bin": tray, "label": rules["names"].get(str(tray), label), "rule": hit, "wanted": wanted,
             # what it could do for a deck: "Nicer copy for Dragons: special art"
-            "find": (sort_rules.Ask(card, foil, price, live=live).deck_find(sort_rules.deck_finds.KINDS) or {}).get("text"),
+            "find": (sort_rules.Ask(card, foil, price, live=live, owned=owned).deck_find(sort_rules.deck_finds.KINDS) or {}).get("text"),
             "type": facts.get("type") or "", "token": bool(facts.get("token")), "known": bool(facts.get("known")),
         })
 

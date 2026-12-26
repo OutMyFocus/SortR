@@ -721,7 +721,7 @@ BACKUP_FILES = ["collection.csv", "pi_sync.json", "cards.db", "app_settings.json
                 "users.json", "lights.json", "news_settings.json", "machine_key", "place.json", "fx_rates.json",
                 "places.json", "prefs.json", "scan_piles.json", "trade_offers.json", "push.json", "push_keys.json",
                 "machine_account.json", "scan_for.json", "pin.json", "bin_sensors.json", "shuffler.json",
-                "sort_only.json", "bare_bed.png", "bare_bed.json", "trash.json", "no_machine.json", "run_hook.json"]
+                "sort_only.json", "deck_fill.json", "bare_bed.png", "bare_bed.json", "trash.json", "no_machine.json", "run_hook.json"]
 # Folders a backup holds too: everyone else's cards (accounts.py) and deck guides.
 BACKUP_FOLDERS = ["users", "guides"]
 # What belongs to one machine rather than to the cards: its camera and scan bed, its servos,
@@ -729,7 +729,7 @@ BACKUP_FOLDERS = ["users", "guides"]
 # notifications to. A restore can leave these as they are, for a backup made on the other
 # kind of machine (the server's backup restored on the sorter Pi).
 MACHINE_FILES = ["app_settings.json", "machine_settings.json", "users.json", "lights.json", "machine_key",
-                 "pin.json", "bin_sensors.json", "shuffler.json", "sort_only.json", "bare_bed.png", "bare_bed.json",
+                 "pin.json", "bin_sensors.json", "shuffler.json", "sort_only.json", "deck_fill.json", "bare_bed.png", "bare_bed.json",
                  "machine_account.json", "scan_for.json", "push.json", "push_keys.json"]
 # Written back readable by the app's user only
 PRIVATE_FILES = ["machine_key", "users.json", "pin.json", "push_keys.json"]

@@ -195,7 +195,8 @@
         `<select class="field" data-c="format">${info.formats.map(f => opt(f, FORMAT_NAMES[f] || f, c.format)).join("")}</select>`;
       case "deck": return `<select class="field" data-c="how">${opt("list", "the card is in", c.how)}${opt("colors", "the card fits the colors of", c.how)}</select>` +
         `<select class="field" data-c="deck">${opt("", "any of my decks", c.deck)}${info.decks.map(d => opt(d.id, d.name + (c.how === "colors" && d.ci ? ` (${d.ci})` : ""), c.deck)).join("")}${c.deck && !info.decks.some(d => d.id === c.deck) ? opt(c.deck, "A deck that's gone", c.deck) : ""}</select>` +
-        (info.decks.length ? "" : `<span class="muted">No decks saved yet: add them on the Decks page.</span>`);
+        (info.decks.length ? "" : `<span class="muted">No decks saved yet: add them on the Decks page.</span>`) +
+        (c.how === "list" && !c.not && !piles() ? `<button type="button" class="chip" data-fill aria-pressed="${!!c.fill}" title="Counts the copies the sorter drops for the deck. Once it has as many as its list says, the rest go by the next rules">Stop when the deck has them all</button>` : "");
       case "finds": return chips("kinds", Object.keys(FINDS), c.kinds, x => FINDS[x]) + `<span class="muted">for</span><select class="field" data-c="deck">${deckOptions(c)}</select>` +
         `<span class="muted">${info.decks.length ? "Nicer means special art or foil, or worth a lot more. Better cards to swap in are for Commander decks." : "No decks saved yet: add them on the Decks page."}</span>`;
       case "copies": return `<span class="muted">more than</span>${num("over", c.over, "4")}<span class="muted">of the same card: copy ${(c.over ?? 4) + 1} and up</span>`;
@@ -228,7 +229,7 @@
       case "name": return `name ${n}${c.mode === "list" ? "on your list" : (c.mode === "starts" ? "starting with" : "with") + ` “${c.text}”`}`;
       case "text": return `rules text ${c.not ? "without" : "with"} “${c.text}”`;
       case "format": return `${n}${{ legal: "legal", banned: "banned", not_legal: "not legal" }[c.status]} in ${FORMAT_NAMES[c.format] || c.format}`;
-      case "deck": return `${n}${c.how === "colors" ? "fits the colors of" : "in"} ${c.deck ? deckName(c.deck) : "one of my decks"}`;
+      case "deck": return `${n}${c.how === "colors" ? "fits the colors of" : "in"} ${c.deck ? deckName(c.deck) : "one of my decks"}${c.fill && c.how === "list" && !c.not ? ", until it has them all" : ""}`;
       case "finds": return `${n}${list(c.kinds.map(k => FINDS[k])) || "nothing picked"} for ${c.deck ? deckName(c.deck) : "one of my decks"}`;
       case "wishlist": return `${n}on my wishlist`;
       case "edhrec": return `${n}top ${c.max} on EDHREC`;
@@ -275,6 +276,7 @@
   }
   function renderRules() {
     const hits = info.rule_hits || [], under = shadowed();
+    const held = Object.fromEntries((info.held_back || []).map(h => [h.rule, h]));
     const owned = Object.values(info.preview || {}).reduce((n, b) => n + (b.cards || 0), 0);
     $("rules").innerHTML = draft.rules.length ? draft.rules.map((r, i) => `<div class="rule2${r.on ? "" : " off"}" data-i="${i}" style="--c: var(--bin${r.bin})">
       <div class="r-head">
@@ -293,6 +295,7 @@
       ${under[i] ? `<div class="r-warn"><b>This rule never gets a card.</b> The price rules above it take every card that has a price first: rules are checked from the top. <button type="button" class="btn" data-top>Move it to the top</button></div>`
         : r.on && impossible(r) ? `<div class="r-warn"><b>This rule never gets a card.</b> It asks for cards that are ${esc(impossible(r))} at the same time, and no card is both. To catch either kind, set the card type to <b>any of</b>. <button type="button" class="btn" data-anyof>Change it to any of</button></div>`
         : r.on && owned && !hits[i] ? `<div class="r-note">None of your ${owned.toLocaleString()} cards fit this rule. If that's not what you meant, check “any” and “all” here.</div>` : ""}
+      ${held[i + 1] ? `<div class="r-warn"><span><b>${esc(held[i + 1].names.join(", "))}${held[i + 1].cards > held[i + 1].names.length ? ` and ${held[i + 1].cards - held[i + 1].names.length} more` : ""}</b> go to the catch-all: your decks play them, this rule leaves deck cards out, and no other rule takes them.</span> <button type="button" class="btn" data-unhold>Fill my decks with them</button></div>` : ""}
       ${r.conds.length > 1 ? `<div class="r-match">Cards that match
         <span class="seg"><button type="button" data-match="all" aria-pressed="${r.match !== "any"}">all</button><button type="button" data-match="any" aria-pressed="${r.match === "any"}">any</button></span>
         of these</div>` : ""}
@@ -345,6 +348,7 @@
     }
     if (t.dataset.c && t.tagName === "SELECT") {
       const c = condAt(t); c[t.dataset.c] = t.value;
+      if (c.f === "deck" && c.how !== "list") delete c.fill;
       if (t.dataset.c === "mode" && c.colors) c.colors = c.colors.filter(x => x !== "M" || t.value === "group" || t.value === "any");
       changed(true);
     }
@@ -357,7 +361,11 @@
     if (chip) {
       const c = condAt(chip), k = chip.dataset.chip, v = chip.dataset.v;
       c[k] = c[k].includes(v) ? c[k].filter(x => x !== v) : [...c[k], v];
-    } else if (not) { const c = condAt(not); c.not = !c.not; }
+    } else if (t.closest("[data-fill]")) { const c = condAt(t); if (c.fill) delete c.fill; else c.fill = true; }
+    else if (t.closest("[data-unhold]")) {
+      const h = (info.held_back || []).find(x => x.rule === i + 1); if (!h) return;
+      draft.rules.splice(i, 1, ...clone(h.fix));
+    } else if (not) { const c = condAt(not); c.not = !c.not; delete c.fill; }
     else if (match) r.match = match.dataset.match;
     else if (cdel) r.conds.splice(+cdel.closest(".cond2").dataset.j, 1);
     else if (t.closest("[data-top]")) draft.rules.unshift(draft.rules.splice(i, 1)[0]);
@@ -451,13 +459,78 @@
   };
   $("wClear").onclick = () => { Object.assign(draft.wanted, { text: "", source: "" }); renderWanted(true); changed(false); };
 
+  // ---------- bin names left over from a ready-made setup ----------
+  function renderNames() {
+    const better = Object.entries(info.better_names || {}), n = $("namesNote");
+    n.hidden = !better.length;
+    if (better.length) n.innerHTML = `<span>${better.length === 1 ? "A bin still has a name" : "Some bins still have names"} from an older setup: ${better.map(([b, name]) => `bin ${b} “${esc(draft.names[b])}” could be <b>${esc(name)}</b>`).join(", ")}.</span>
+      <button type="button" class="btn ghost" id="useNames">Use ${better.length === 1 ? "that name" : "those names"}</button>`;
+    if (better.length) $("useNames").onclick = () => { for (const [b, name] of better) draft.names[b] = name; changed(true); };
+  }
+
+  // ---------- decks being filled ("until it has them all") ----------
+  // Goes by the saved rules, and the sorter keeps the count.
+  function renderFill(decks) {
+    $("fillPanel").hidden = piles() || !decks.length;
+    $("fillDecks").innerHTML = decks.map(d => {
+      const left = d.cards.filter(c => c.have < c.need), full = !left.length;
+      const shown = left.slice(0, 8).map(c => `${c.need - c.have} ${esc(c.name)}`).join(", ");
+      return `<div class="fill-deck" style="--c: var(--bin${d.bin})">
+        <div class="fill-head"><span class="pill bin-${d.bin}">Bin ${d.bin}</span><b>${esc(d.name)}</b><span class="sub">${d.have} of ${d.need}</span></div>
+        <div class="share"><span style="width:${(100 * d.have / Math.max(1, d.need)).toFixed(1)}%"></span></div>
+        <div class="fill-foot"><span class="sub">${full ? "Full. The rest go by your next rules" : `Still needs ${shown}${left.length > 8 ? ` and ${left.length - 8} more` : ""}`}</span>
+          ${full ? "" : `<button type="button" class="btn ghost" data-deck="${esc(d.deck)}" data-full="1">It has them all</button>`}
+          ${d.have ? `<button type="button" class="btn ghost" data-deck="${esc(d.deck)}">Count again from 0</button>` : ""}</div></div>`;
+    }).join("");
+  }
+  async function loadFill() {
+    if (piles()) return renderFill([]);
+    try { renderFill((await api("/api/bins/fill")).decks || []); }
+    catch (e) { $("fillPanel").hidden = false; $("fillDecks").innerHTML = `<p class="sub">${esc(e.message)}</p>`; }
+  }
+  $("fillDecks").onclick = async e => {
+    const b = e.target.closest("button[data-deck]"); if (!b) return;
+    if (!b.dataset.full && !confirm("Start this deck's count again from 0?")) return;
+    try { renderFill((await api("/api/bins/fill", { deck: b.dataset.deck, full: !!b.dataset.full })).decks || []); }
+    catch (err) { toast(err.message); }
+  };
+
+  // ---------- a real run held against the rules on the page ----------
+  let checkAsk = 0, runPicked = "";
+  async function checkRun() {
+    if (piles() || !draft || document.documentElement.classList.contains("lacks-machine")) { $("runCheck").hidden = true; return; }
+    const ask = ++checkAsk;
+    try {
+      const js = await api("/api/bins/check", { rules: draft, run: runPicked });
+      if (ask === checkAsk) renderRun(js);
+    } catch (e) { if (ask === checkAsk && !$("runCheck").hidden) $("runOut").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  }
+  function renderRun(js) {
+    $("runCheck").hidden = !js.run;
+    if (!js.run) return;
+    const when = t => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+    if (document.activeElement !== $("runPick"))
+      $("runPick").innerHTML = js.runs.map(r => opt(r.id, `${when(r.started_at)} · ${r.saved} cards${r.running ? " so far" : ""}`, js.run)).join("");
+    const cards = n => `${n.toLocaleString()} card${n === 1 ? "" : "s"}`;
+    const row = r => `<li><b>${esc(r.name)}</b> <span class="sub">${esc(r.set)}${r.foil ? " · foil" : ""}${r.price ? " · " + money(r.price) : ""}</span></li>`;
+    const line = b => { const was = js.went[b] || 0, now = js.would[b] || 0;
+      return `<div class="run-bin" style="--c: var(--bin${b})"><span class="pill bin-${b}">Bin ${b}</span><b>${now}</b><span class="sub">${was === now ? "same as the run" : `the run put ${was} there`}</span></div>`; };
+    const groups = {};
+    for (const m of js.moved) (groups[`${m.went}-${m.would}`] ||= []).push(m);
+    $("runOut").innerHTML = `<p>${js.moved_all ? `<b>${cards(js.moved_all)}</b> of ${js.cards} would go somewhere else by these rules.` : `Every one of the ${cards(js.cards)} went where these rules say.`}${js.left_out ? ` <span class="sub">${cards(js.left_out)} sent by hand or not known here are left out.</span>` : ""}</p>
+      <div class="run-bins">${trays().map(line).join("")}</div>
+      ${Object.values(groups).map(g => `<details class="run-moved"><summary>${cards(g.length)}: bin ${g[0].went} in the run, bin ${g[0].would} by these rules</summary><ul>${g.map(row).join("")}</ul></details>`).join("")}
+      ${js.valuable_all ? `<details class="run-moved"><summary>${cards(js.valuable_all)} worth ${money(5)} or more ${js.valuable_all === 1 ? "goes" : "go"} to the catch-all</summary><ul>${js.valuable.map(row).join("")}</ul></details>` : ""}`;
+  }
+  $("runPick").onchange = () => { runPicked = $("runPick").value; checkRun(); };
+
   // ---------- preview and save ----------
   function changed(rerender) {
     if (rerender) renderRules();
     updateBar();
     clearTimeout(previewT);
     previewT = setTimeout(async () => {
-      try { take(await api(BASE() + "/preview", draft), { keepDraft: true }); $("saveNote").className = "sub"; updateBar(); tryAgain(); }
+      try { take(await api(BASE() + "/preview", draft), { keepDraft: true }); $("saveNote").className = "sub"; updateBar(); tryAgain(); checkRun(); }
       catch (err) { $("saveNote").className = "err"; $("saveNote").textContent = err.message; $("saveBtn").disabled = true; }
     }, 350);
   }
@@ -486,7 +559,7 @@
     const unread = info.fallback_tray;
     const bin = b => {
       if (!built.includes(b)) return `<div class="spot gap"></div>`;
-      const notes = [b === draft.fallback || b === unread ? "catch-all" : "", draft.wanted.on && draft.wanted.bin === b ? "wanted cards" : "",
+      const notes = [b === draft.fallback || (b === unread && !trays().includes(draft.fallback)) ? "catch-all" : "", draft.wanted.on && draft.wanted.bin === b ? "wanted cards" : "",
                      used(b) || b === unread ? "" : "no rule sends cards here"].filter(Boolean);
       return `<div class="spot bin" style="--c: var(--bin${b})"><span class="no">Bin ${b}${b === 5 ? " (end)" : ""}</span>
         <span class="nm">${esc(draft.names[b] || "")}</span>${notes.length ? `<span class="tag">${notes.join(" · ")}</span>` : ""}</div>`;
@@ -507,7 +580,7 @@
   }
 
   function render() {
-    renderPresets(); renderBins(); renderMap(); renderWanted();
+    renderPresets(); renderBins(); renderNames(); renderMap(); renderWanted();
     // Don't rebuild the rule rows while someone is typing in them (it would lose the cursor):
     // only the counts change.
     const typing = $("rules").contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
@@ -522,7 +595,7 @@
   $("saveBtn").onclick = async () => {
     try {
       const js = await api(BASE(), draft);
-      take(js, { isSaved: true });
+      take(js, { isSaved: true }); loadFill();
       // A sort run that is going takes the new rules from its next card (Nic, 2026-12-19:
       // tokens went by price after he saved bin 5 a minute into a run).
       toast(piles() ? "Saved. The cards you scan by hand go by these piles"
@@ -593,7 +666,7 @@
       const want = js.can && !js.can.bins && js.can.piles ? "piles" : js.can && !js.can.piles ? "bins" : MODE;
       if (want !== MODE) { MODE = want; js = await api(BASE()); }
       saved = null; $("binCards").innerHTML = "";
-      take(js, { isSaved: true }); renderWanted(true);
+      take(js, { isSaved: true }); renderWanted(true); loadFill(); checkRun();
       if (draft.wanted.on) window.SortRFold?.open($("wantedPanel"));   // in use: in view
       $("setups").open = !js.custom;     // first time here: the ready-made setups are the way in
       history.replaceState(null, "", piles() ? "#piles" : location.pathname + location.search);

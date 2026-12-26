@@ -51,7 +51,7 @@ import numpy as np
 
 from flask import Response, jsonify, request
 
-from . import accounts, config, deck_finds, embedder, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sold, sort_rules
+from . import accounts, config, deck_fill, deck_finds, embedder, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sold, sort_rules
 from .collection import set_bin
 from .sorting import card_price
 from .machine import SENSORS_OFF, PusherOff, claim, release
@@ -101,6 +101,7 @@ class SortRun:
         self.rules = None           # the Bins page rules for this run (fixed at the start)
         self.taken = {}             # wanted cards pulled this run: {name key: copies}
         self.found = {}             # cards found for a deck this run (deck_finds.py)
+        self.filled = {}            # copies each deck being filled got (deck_fill.py)
         self.owned, self.seen = {}, {}   # {name key: copies} before the run, and saved in it
         self.pictures = {}          # {card number: JPEG} what the camera saw of the cards it couldn't read
         self.record = None          # this run's record on disk (run_log.py)
@@ -175,6 +176,7 @@ class SortRun:
             self.scanner.sorting = True     # told to the server's scanner with each picture
             # copies of each card before the run, and saved during it ("copies beyond N")
             self.owned, self.seen = owned, {}
+            self.filled = deck_fill.load()      # copies the decks got so far, in earlier runs too
             self._model_seen = None          # which machine: asked afresh for each run
             self.state = {"running": True, "cards": [], "done": None, "speed": speed,
                           "max_cards": max_cards, "started_at": time.time(), "waiting": None,
@@ -609,6 +611,15 @@ class SortRun:
                     if old.get("n") == gone:
                         old["picture"] = False     # the page offers no link to a picture that's gone
         card["picture"] = True
+
+    def fill_count(self, deck: str | None = None, cards: dict | None = None) -> dict:
+        """What the decks being filled got so far. With `deck`: set that deck's count first."""
+        with self.lock:
+            filled = self.filled if self.state.get("running") else deck_fill.load()
+            if deck is not None:
+                filled[deck] = deck_fill.clean_needs({deck: cards}).get(deck, {})
+                deck_fill.save(filled)
+            return json.loads(json.dumps(filled))
 
     def follow_rules(self, rules: dict, source: str) -> bool:
         """The Bins page was saved while this run goes: sort by the new rules from the next
@@ -1319,9 +1330,18 @@ class SortRun:
                 key = sort_rules.name_key(shown.name)
                 self.seen[key] = self.seen.get(key, 0) + 1
                 copy = self.owned.get(key, 0) + self.seen[key]
-                bin_no, label = sort_rules.pick(shown, foil, 0.0 if proxy else saved.get("price"),
-                                                {**rules, "wanted": {}, "finds": {}} if proxy else rules, self.taken, copy,
-                                                live, owned, self.found)
+                price = 0.0 if proxy else saved.get("price")
+                mine = {**rules, "wanted": {}, "finds": {}} if proxy else rules
+                bin_no, label = sort_rules.pick(shown, foil, price, mine, self.taken, copy,
+                                                live, owned, self.found, self.filled)
+                if not wanted and not self._other_set(shown) and sort_rules.fills(rules):
+                    hit = sort_rules.rule_for(shown, foil, price, mine, copy, live, owned, self.found, self.filled)
+                    ask = sort_rules.Ask(shown, foil, price, copy, live, mine.get("finds"), owned, self.found, self.filled)
+                    with self.lock:         # (the page may start a deck's count again meanwhile)
+                        deck = deck_fill.note(mine, hit, ask, self.filled)
+                    if deck:
+                        card["fills"] = deck
+                        deck_fill.save(self.filled)
                 # What it could do for one of the decks, whatever bin it goes to: the page says so
                 find = None if proxy else deck_finds.find(shown, foil, saved.get("price"), rules.get("finds"),
                                                           owned=owned, taken=self.found, live=live)
@@ -1458,6 +1478,21 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
                 push.watch_run(run.status)
             return out
         return answer(start_here, 409)
+
+    @app.get("/api/machine/sort/fill")
+    def sort_fill_get():
+        """{"filled": {deck id: {name key: copies}}}: what the decks being filled got."""
+        return answer(lambda: {"filled": machine.sort_fill() if run is None else run.fill_count()})
+
+    @app.post("/api/machine/sort/fill")
+    def sort_fill_set():
+        """{"deck": id, "cards": {name key: copies}}: count that deck from there ({} = again
+        from nothing)."""
+        body = request.get_json(silent=True) or {}
+        if not str(body.get("deck") or "") or not isinstance(body.get("cards"), dict):
+            return jsonify(error="Send the deck and its cards"), 400
+        deck, cards = str(body["deck"])[:60], body["cards"]
+        return answer(lambda: {"filled": machine.sort_fill(deck, cards) if run is None else run.fill_count(deck, cards)})
 
     @app.get("/api/machine/sort/only")
     def sort_only_get():

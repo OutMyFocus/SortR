@@ -113,3 +113,27 @@
 .try-why { margin-top: 3px; }
 .try-find { margin-top: 3px; font-weight: 650; color: #d6457a; }
 .rules-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Bin names from an older setup, decks being filled, and the last run held against the rules. */
+.fill-panel, .run-check { padding: var(--pad); }
+.rule2, .conds2 { grid-template-columns: minmax(0, 1fr); }
+.names-note { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 14px; border-radius: calc(var(--radius) * .7);
+  border: 1px dashed var(--line); font-size: .88rem; line-height: 1.45; }
+.names-note[hidden], .fill-panel[hidden], .run-check[hidden] { display: none; }
+.names-note span { flex: 1 1 20em; }
+.names-note .btn { padding: 6px 12px; }
+#fillDecks { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); }
+.fill-deck { display: grid; gap: 8px; align-content: start; padding: 12px; border-radius: calc(var(--radius) * .7); border: 1px solid var(--line); border-left: 5px solid var(--c); }
+.fill-head, .fill-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fill-foot .sub { flex: 1 1 100%; }
+.fill-foot .btn { padding: 5px 10px; font-size: .8rem; }
+.fill-deck .share, .bin-card .share { overflow: hidden; }
+.fill-deck .share { height: 8px; border-radius: 99px; background: var(--line); }
+.fill-deck .share span { display: block; height: 100%; background: var(--c); }
+.run-bins { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 10px 0; }
+.run-bin { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: calc(var(--radius) * .55); }
+.run-bin .sub { flex: 1 1 100%; font-size: .78rem; }
+.run-moved { margin-top: 8px; font-size: .9rem; }
+.run-moved summary { cursor: pointer; }
+.run-moved ul { margin: 8px 0 0; padding-left: 20px; columns: 2 260px; }
+#runPick { max-width: 100%; }

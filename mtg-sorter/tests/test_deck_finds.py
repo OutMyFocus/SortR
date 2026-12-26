@@ -177,7 +177,7 @@ def test_a_sort_run_says_what_it_found():
     decks.save_deck("Goblins", GOBLINS)
     own(("Goblin Matron", "m-plain", False, 1.0, False))
     run = SortRun.__new__(SortRun)
-    run.taken, run.found, run.seen, run.owned, run.save = {}, {}, {}, {}, False
+    run.taken, run.found, run.filled, run.seen, run.owned, run.save = {}, {}, {}, {}, {}, False
     run.scanner = SimpleNamespace(lock=threading.Lock(), foil=True, proxy=False, vault=None, live=None, sets=())
     run.real_bin, run._bins, run._other_set = (lambda b, bins: b), (lambda: {}), (lambda c: False)
     rules = sort_rules.resolve(sort_rules.clean({"rules": [], "fallback": 1}))

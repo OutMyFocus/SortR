@@ -411,6 +411,10 @@ python scan.py --image card1.jpg card2.jpg --save
   The doubt is the `Check` column of `collection.csv`, so it comes along from the Pi.
 - **Cards your decks share** (Decks page): which saved decks list the same card, whether you
   own a copy for each, and what is still to buy for real (missing, or a proxy stands in).
+- **Fill a deck** (Bins page): a "card is in this deck" rule can stop once the deck has as many copies as its list
+  says, so the first 17 Swamps go to the deck and the rest go on to the next rule. The count carries on over your runs.
+- **Your last run, by these rules** (Bins page): which bin each card of a real run went to, and where the rules on the
+  page would send it, before you save them.
 - **Wanted cards** (Bins page) can be filled from what a deck is still missing, or from the
   cards you give in an open trade.
 - **Trades that would work** (Trades page): for each member, their spare cards you are after
