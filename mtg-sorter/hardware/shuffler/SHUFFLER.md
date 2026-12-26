@@ -1,5 +1,7 @@
 # Sleeve shuffler
 
+**Not built.** The motorized shuffler and its Shuffler page in SortR were dropped on 2026-12-26 (the page is no longer in the app). The design is kept here for reference.
+
 A side machine that shuffles a deck of **sleeved** cards (up to 144, single or double sleeves).
 Cards slide one at a time from a sloped hopper into a 12-pocket wheel; the wheel then empties into a tray.
 It runs from the sorter's Pi (same servo board, same 5 V supply) and the **Shuffler** page in SortR
