@@ -142,6 +142,15 @@ def test_spare_cards_leave_out_cards_in_your_other_decks():
     assert "goblin 0" not in coll.names and "goblin 25" in coll.names
 
 
+def test_the_commander_of_another_deck_stays_with_it():
+    cards = mine(KRENKO, PLAIN, *GOBLINS[:10])
+    names = lambda: {c["n"] for c in deck_ideas.build_for("Krenko Test", cards, online=False)["cards"]}
+    assert "Plain Lord" in names()
+    decks.save_deck("Knights", "Commander\n1 Plain Lord\nDeck\n30 Mountain")
+    assert "Plain Lord" not in names()                             # not from your cards, nor to buy
+    assert deck_ideas.build_for("Plain Lord", cards, online=False)["commander"] == "Plain Lord"
+
+
 def test_routes(db):  # noqa: F811
     client = create_app(Scanner(db, None, source=None)).test_client()
     config.COLLECTION_CSV.write_text("Name,Quantity\n" + "\n".join(f"{r['n']},1" for r in [KRENKO, *GOBLINS, *RAMP]) + "\n")

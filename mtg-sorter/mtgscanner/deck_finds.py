@@ -12,7 +12,8 @@ swap in". Three kinds, looked for in this order:
            decks, by what EDHREC's decks with the same commander play (upgrades.py). It
            comes with the card to take out. The same pairing as the deck builder's
            Upgrade path (webui/upgrades.js): lands for lands, keeping enough ramp, draw
-           and removal, and no Game Changers for a deck that has none.
+           and removal, no Game Changers for a deck that has none, and never a card that
+           is the commander of another of your decks.
 
 Which of your copies sits in the deck isn't known, so "nicer" doesn't guess: a card counts
 when it would be among the best copies you own, as many as your decks play.
@@ -105,9 +106,10 @@ def _popular(rank) -> float:
     return max(0.0, 1 - math.log10(rank) / 4.6) if rank else 0.0
 
 
-def swaps_for(deck_text: str, recs: list[dict]) -> list[dict]:
+def swaps_for(deck_text: str, recs: list[dict], leaders=frozenset()) -> list[dict]:
     """[{add, cut, gain}], best first: cards worth having in this Commander deck, each with
-    the card it would replace. `recs`: EDHREC's cards for its commander (upgrades.compact)."""
+    the card it would replace. `recs`: EDHREC's cards for its commander (upgrades.compact).
+    `leaders`: the commanders of your decks (decks.leaders), which stay where they are."""
     from .decks import BASICS, BESIDE_SECTIONS, parse
     rows = [r for r in parse(deck_text) if r["section"] not in BESIDE_SECTIONS]
     commanders = [r["name"] for r in rows if r["section"] == "Commander"][:2]
@@ -142,6 +144,7 @@ def swaps_for(deck_text: str, recs: list[dict]) -> list[dict]:
     for r in recs:
         key, f = name_key(r["n"]), card_facts.row(r["n"])
         if (f and not f.get("b") and set(f.get("ci") or "") <= ci and key not in in_deck and key not in BASICS
+                and key not in leaders
                 and (changer or not f.get("gc"))):
             adds.append({"name": r["n"], "score": score[key], "land": _land(f), "roles": _roles(f)})
     adds.sort(key=lambda a: -a["score"])
@@ -239,14 +242,15 @@ def _all_swaps(decks_path) -> dict:
         hit = _swaps.get(str(decks_path))
     if hit and hit[0] == sign:
         return hit[1]
-    from .decks import load_decks, parse
+    from .decks import leaders, load_decks, parse
+    leads = leaders()
     found: dict[str, list] = {}
     for d in load_decks():
         text = d.get("text") or ""
         commander = next((r["name"] for r in parse(text) if r["section"] == "Commander"), None)
         if not commander:
             continue
-        for s in swaps_for(text, _recs(commander)):
+        for s in swaps_for(text, _recs(commander), leads):
             found.setdefault(name_key(s["add"]), []).append((s["gain"], d["id"], s["cut"]))
     out = {k: [[deck, cut] for _, deck, cut in sorted(v, key=lambda x: -x[0])] for k, v in found.items()}
     with _lock:

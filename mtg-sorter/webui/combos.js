@@ -44,8 +44,9 @@ window.COMBOS = (() => {
     $("cmbSrc").textContent = out.source === "saved" ? "Saved copy (Commander Spellbook can't be reached)" : out.source === "spellbook" ? "From Commander Spellbook" : "";
     if (out.source === "none") { body.innerHTML = `<p class="sub">${esc(out.error || "Couldn't look for combos")}</p>`; return; }
     // One card away, grouped by the card to add: one card often finishes several combos.
-    const by = new Map();
-    for (const c of out.almost) { const n = c.missing[0], k = norm(n); if (!by.has(k)) by.set(k, { n, list: [] }); by.get(k).list.push(c); }
+    // Not the commander of another of your decks: that card is spoken for.
+    const by = new Map(), leads = window.DECKS?.leaders() || new Set();
+    for (const c of out.almost) { const n = c.missing[0], k = norm(V.lookup(n)?.n || n); if (leads.has(k)) continue; if (!by.has(k)) by.set(k, { n, list: [] }); by.get(k).list.push(c); }
     const adds = [...by.values()].map(g => ({ ...g, own: V.ownedQty(g.n), price: V.priceInfo(g.n), pop: Math.max(...g.list.map(c => c.pop)) }))
       .sort((a, b) => (!!b.own - !!a.own) || (b.list.length - a.list.length) || (b.pop - a.pop));
     const owned = adds.filter(a => a.own).length, shown = showAll ? adds : adds.slice(0, 6);

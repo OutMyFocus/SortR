@@ -31,9 +31,10 @@ window.UPGRADES = (() => {
   // Every card that could go in, with a score: how many decks play it (and how much more
   // than usual), or, with no EDHREC list, how popular it is in Commander overall.
   // ci: the commanders' colors together; inDeck holds the commanders too, so they never come up.
+  // Nor do the commanders of your other decks.
   function pool(info, ci, inDeck) {
-    const out = [];
-    const ok = c => c && !c.b && [...c.ci].every(x => ci.has(x)) && !inDeck.has(norm(c.n)) && !V.BASICS.has(norm(c.n));
+    const out = [], leads = window.DECKS?.leaders() || new Set();
+    const ok = c => c && !c.b && [...c.ci].every(x => ci.has(x)) && !inDeck.has(norm(c.n)) && !leads.has(norm(c.n)) && !V.BASICS.has(norm(c.n));
     if (info.source === "edhrec") {
       for (const r of info.cards || []) { const c = V.lookup(r.n); if (ok(c)) out.push({ c, score: r.inc + 0.8 * Math.max(0, r.syn), inc: r.inc, syn: r.syn, p: r.p }); }
     } else {

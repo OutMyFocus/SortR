@@ -26,7 +26,7 @@ from flask import jsonify, request
 
 from . import accounts, card_facts
 from .ca_prices import BASICS
-from .decks import EXTRA_SECTIONS, load_decks, name_key, parse
+from .decks import EXTRA_SECTIONS, leaders, load_decks, name_key, parse
 from .library import qty, read_rows
 
 DECK_SIZE = 99           # the commander is the 100th card
@@ -272,14 +272,15 @@ def score_card(row, f, themes, tribes, edhrec=None) -> tuple[float, bool]:
     return s, on
 
 
-def build(leader: dict, coll: Collection, edhrec: dict | None = None) -> dict:
-    """The best deck your cards make for this commander."""
+def build(leader: dict, coll: Collection, edhrec: dict | None = None, leads=frozenset()) -> dict:
+    """The best deck your cards make for this commander. `leads`: the commanders of your
+    saved decks (decks.leaders), which stay with their own deck."""
     themes, tribes = wants(leader, coll.types)
     mask = _mask(leader.get("ci"))
     lead_key = name_key(leader["n"])
     pool = []
     for row, f in coll.cards:
-        if f["mask"] & ~mask or name_key(row["n"]) == lead_key:
+        if f["mask"] & ~mask or name_key(row["n"]) == lead_key or name_key(row["n"]) in leads:
             continue
         s, on = score_card(row, f, themes, tribes, edhrec)
         pool.append((s, row, f, on))
@@ -368,17 +369,18 @@ def ideas(counts: dict[str, int], style: str = "", colors: str = "", owned_only:
     coll = Collection(counts, used)
     if not coll.db:
         return {"ideas": [], "error": "The card database isn't downloaded yet. In Settings, under Prices and card data, press Update now."}
-    leaders = {r["n"]: r for r in coll.leaders()}
+    leads = leaders()
+    can = {r["n"]: r for r in coll.leaders()}
     if not owned_only:
         popular = sorted((r for r in coll.db.values() if can_lead(r) and r.get("e")), key=lambda r: r["e"])
         for r in popular[:POPULAR]:
-            leaders.setdefault(r["n"], r)
+            can.setdefault(r["n"], r)
     want = _mask(colors)
     out = []
-    for r in leaders.values():
+    for r in can.values():
         if colors and _mask(r.get("ci")) != want:
             continue
-        d = build(r, coll)
+        d = build(r, coll, leads=leads)
         if style and style not in d["theme_keys"]:
             continue
         d["key"] = [c["n"] for c in d.pop("cards") if c["on"]][:5]   # a taste of the deck
@@ -420,11 +422,12 @@ def build_for(commander: str, counts: dict[str, int], fill: str = "buy", used=No
     if not can_lead(row):
         return {"error": f"{row['n']} can't be a commander"}
     edhrec, ranked = edhrec_list(row["n"], online)
-    d = build(row, coll, edhrec or None)
+    leads = leaders()
+    d = build(row, coll, edhrec or None, leads)
     extra: list[str] = []
     if d["open"] and fill == "buy":
         mask = _mask(row.get("ci"))
-        have = coll.names | {name_key(c["n"]) for c in d["cards"]} | {name_key(row["n"])}
+        have = coll.names | {name_key(c["n"]) for c in d["cards"]} | {name_key(row["n"])} | leads
         picks = [c["n"] for c in ranked if name_key(c["n"]) not in have and c.get("cat") != "Lands"]
         if not picks:   # no EDHREC list: the most played cards in its colors instead
             picks = [r["n"] for r in sorted((r for r in coll.db.values() if r.get("e") and not r.get("b")
@@ -472,7 +475,7 @@ def add_idea_routes(app, scanner):
         have = counts()
         style, colors, owned = str(a.get("style", ""))[:20], str(a.get("colors", ""))[:5].upper(), a.get("owned") == "1"
         key = (id(card_facts._load()), hash(frozenset(have.items())), hash(frozenset(used.items())) if used is not None else None,
-               style, colors, owned)
+               frozenset(leaders()), style, colors, owned)
         with remember_lock:
             out = remembered.get(key)
         if out is None:

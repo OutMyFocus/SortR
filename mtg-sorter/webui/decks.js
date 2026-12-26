@@ -421,6 +421,9 @@
   // For the deck builder (builder.js): the saved deck being edited, and a quiet save.
   window.DECKS = {
     current,
+    // The commanders of all your saved decks. A card that leads a deck is spoken for, so
+    // the upgrade path and the combos never suggest it for another one.
+    leaders() { return new Set(decks.flatMap(d => VAULT.cmds(VAULT.parseDeck(d.text))).map(n => VAULT.norm(VAULT.lookup(n)?.n || n))); },
     async save(extra = {}) {
       if (!currentId) return null;
       const js = await queueSave(extra);

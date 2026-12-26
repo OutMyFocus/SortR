@@ -143,6 +143,17 @@ def test_a_better_card_to_swap_in_says_what_comes_out(data_dir):
     assert find("Skirk Prospector", taken=taken) is None        # one deck, one copy
 
 
+def test_a_card_that_leads_another_deck_is_never_a_swap(data_dir):
+    decks.save_deck("Goblins", GOBLINS)
+    edhrec(data_dir, ("Skirk Prospector", .6, .5))
+    assert find("Skirk Prospector")["kind"] == "swap"
+    decks.save_deck("Prospectors", "Commander\n1 Skirk Prospector\nDeck\n30 Mountain")
+    deck_finds._swaps.clear()
+    assert decks.leaders() == {"krenko, mob boss", "skirk prospector"}
+    own(("Skirk Prospector", "p", False, 1.0, False), ("Skirk Prospector", "p", False, 1.0, False))
+    assert find("Skirk Prospector") is None
+
+
 def test_nothing_to_swap_without_a_commander_or_a_list(data_dir):
     decks.save_deck("Goblins", GOBLINS)
     assert find("Skirk Prospector") is None                      # EDHREC's list isn't here yet

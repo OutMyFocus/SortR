@@ -345,6 +345,13 @@ def _more(rows: list[dict], than: list[dict]) -> list[dict]:
     return out
 
 
+def leaders() -> set[str]:
+    """The commanders of all your saved decks (name keys). A card that leads a deck is spoken
+    for, so it's never suggested for another one."""
+    return {name_key(n) for d in load_decks()
+            for n in [r["name"] for r in parse(d.get("text")) if r["section"] == "Commander"][:2]}
+
+
 def deck_versions(deck_id: str) -> dict | None:
     """A saved deck's earlier versions, newest first, each with what bringing it back
     would do to the deck as it is now: the cards that come back ("add") and the ones that
