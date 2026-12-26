@@ -19,7 +19,7 @@ def client(db, tmp_path, monkeypatch):  # noqa: F811
 
 BUTTONS = ["/api/add", "/api/settings", "/api/camera", "/api/correct", "/api/label", "/api/wrong", "/api/save_all",
            "/api/prefs", "/api/lights", "/api/machine/sort", "/api/machine/sort/only", "/api/machine/move",
-           "/api/decks/combos", "/api/trades/add", "/api/vault/import", "/api/sources/manabox", "/api/shuffler/test"]
+           "/api/decks/combos", "/api/trades/add", "/api/vault/import", "/api/sources/manabox"]
 
 
 @pytest.mark.parametrize("sent", ["[]", "[1, 2]", '"x"', "5", "null", "true"])

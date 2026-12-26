@@ -545,12 +545,6 @@ ARRIVAL_MOTION_LEVEL = 4.0
 ARRIVAL_WAIT = 3.0
 MAULT_GATE_TIMEOUT = 3.0      # wait this long at most for a card to reach its module's gate
 MAULT_FEED_MAX_SECONDS = 3.0  # "Feed to the gate" turns the feeder this long at most, waiting for gate 1 to see a card
-# The card shuffler (hardware/shuffler/SHUFFLER.md), wired to the same Pi: the wheel's 28BYJ-48 through a
-# ULN2003 board (IN1-IN4), and its two TCRT5000 sensors (on 3.3 V). Its servos are channels 8 and 9
-# of the servo board, set on the Shuffler page.
-SHUFFLER_STEP_PINS = (18, 23, 24, 25)
-SHUFFLER_HOME_PIN = 4
-SHUFFLER_HOPPER_PIN = 19
 # Mault's own app sets its servos in percent: PCA9685 ticks 120 (0 %) to 490 (100 %) at 50 Hz
 # (one tick is 1e6 / 50 / 4096 = 4.88 us). The Calibrate page shows each angle in that percent
 # too, so the numbers in Mault's build video can be matched.

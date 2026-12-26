@@ -17,7 +17,7 @@
   if (!who || !who.username) return;
 
   // The scanner, the machine and the server aren't part of anyone's account.
-  if (/^\/(scan|machine|lights|shuffler|maintenance)(\/|$)/.test(location.pathname)) { location.replace("/"); return; }
+  if (/^\/(scan|machine|lights|maintenance)(\/|$)/.test(location.pathname)) { location.replace("/"); return; }
   document.documentElement.classList.add("managing", "lacks-scan", "lacks-machine", "lacks-admin");
 
   const plain = window.fetch.bind(window);

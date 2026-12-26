@@ -141,7 +141,7 @@ Then open **http://localhost:5000** in your browser. You get:
 - **Page menu**: one link per section, and a section's other pages are tabs at the top of it:
   **Home**, **Scanner** (Check scans, Scan history), **Collection** (Sets, Places), **Decks**
   (Play), **Trades** (Wishlist), **Explore** (Card lookup, Boosters, News), **Machine** (Bins,
-  Sort in passes, Calibrate, Health, Lights, Shuffler) and **Settings** (Maintenance). Someone
+  Sort in passes, Calibrate, Health, Lights) and **Settings** (Maintenance). Someone
   without the sorter gets no Machine section; their Scan piles are next to the scanner. On a
   computer it's a sidebar, which shows SortR's health at the bottom when something needs a look,
   and shrinks to icons with the button there (it does that by itself on a tablet). On a phone it's

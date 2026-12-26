@@ -74,7 +74,7 @@ def test_a_backup_holds_the_owners_places_settings_offers_and_lock(client, data)
              "scan_piles.json": '{"rules": []}', "trade_offers.json": '{"offers": [1]}', "push.json": "[]",
              "push_keys.json": '{"private": "k"}', "machine_account.json": '{"user": "nic"}',
              "scan_for.json": "{}", "pin.json": '{"hash": "x"}', "bin_sensors.json": '{"bins": 4}',
-             "shuffler.json": '{"speed": 1}', "sort_only.json": '{"on": true}', "bare_bed.json": "{}",
+             "sort_only.json": '{"on": true}', "bare_bed.json": "{}",
              "pi_sync.json": '{"pi": "http://pi", "after": "2026-12-01T10:00:00"}'}
     for name, text in files.items():
         (data / name).write_text(text)
