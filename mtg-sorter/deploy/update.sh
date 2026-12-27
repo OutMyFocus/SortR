@@ -89,7 +89,7 @@ main() {
     fi
 
     as_nic git checkout -q main
-    if ! as_nic git merge -q --ff-only origin/main; then
+    if ! as_nic bash "$APP/deploy/follow-main.sh" "$REPO"; then
         status failed "Couldn't move to the new version (the Pi's copy has its own commits)."
         exit 1
     fi

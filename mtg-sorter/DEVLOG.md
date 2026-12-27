@@ -555,7 +555,10 @@ assert "the reason nobody could find" in terminal.getvalue()
   or 16 to a page) in the order of the numbers, the cards you have in colour and the
   missing ones grey, a map of all the pages, and a box that gives the page and pocket of any
   card by its number or name. A set that comes with special versions is counted by its main
-  cards: Star Trek is 326 cards to collect, not its 587 printings.
+  cards: Star Trek is 326 cards to collect, not its 587 printings. The Scan page now says
+  the page and pocket of each card it reads, so a pile can go from the camera to the binder.
+- The Pi's updater can follow main when its history was written again, as long as nothing
+  was changed on the Pi itself.
 - A second audit of the whole app, this time sending it what it doesn't expect and opening
   every page as each kind of account:
   - A Discord notification address must really be Discord's, and a redirect is never

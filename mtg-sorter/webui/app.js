@@ -82,9 +82,9 @@
   const DEFAULT_LOOK = {
     v: 2, theme: "system", accent: "#7c5cff", bins: ["#6b7280", "#8b93a1", "#22b3a3", "#f2a93b"],
     layout: "left", density: "cozy", font: "sans", size: 15, radius: 18,
-    glow: true, finder: true, shine: true, stats: true, source: true, match: true, time: true, keys: true, motion: true,
+    glow: true, finder: true, shine: true, stats: true, source: true, pocket: true, match: true, time: true, keys: true, motion: true,
   };
-  const SWITCHES = ["glow", "finder", "shine", "stats", "source", "match", "time", "keys", "motion"];
+  const SWITCHES = ["glow", "finder", "shine", "stats", "source", "pocket", "match", "time", "keys", "motion"];
 
   let look = { ...DEFAULT_LOOK };
   try {
@@ -214,6 +214,8 @@
     localView(s);
   }
 
+  const pocketShort = c => { const p = look.pocket && POCKET.short(c); return p ? " · " + p : ""; };
+  POCKET.changed = () => { if (state) render(state); if (photoResults.length) renderPhotos(); };
   function render(s) {
     const prevStatus = state?.status;
     state = s;
@@ -263,6 +265,8 @@
       $("cardArt").classList.toggle("foil", !!c.foil);
       $("cardName").textContent = c.name;
       $("cardSet").textContent = `${c.set_name} · ${c.set} #${c.number} · ${c.rarity}${c.foil ? " · foil" : ""}`;
+      const pocket = look.pocket ? POCKET.line(c) : "";       // where it goes in a binder of its set
+      $("cardPocket").hidden = !pocket; $("cardPocket").textContent = pocket; $("cardPocket").href = "/sets#" + encodeURIComponent(c.set);
       // With Proxies on, what it's saved as: a proxy, worth nothing to the collection
       $("cardPrice").innerHTML = esc(money(c.price)) + (s.proxy ? '<span class="proxy-tag" title="Saved as a proxy: not counted in your collection\'s value">PROXY</span>' : "");
       $("cardSource").textContent = c.price_source ? c.price_source : "";
@@ -284,7 +288,7 @@
     $("cardList").hidden = s.cards.length < 2;
     setHTML($("cardList"), s.cards.map(x => {
       const name = x.card ? esc(x.card.name) : x.status === "unknown" ? "Not recognized" : "Recognizing…";
-      const sub = x.card ? `${esc(x.card.set)} #${esc(x.card.number)} · ${money(x.card.price)}` : x.status === "unknown" ? "Tell it which card" : "";
+      const sub = x.card ? `${esc(x.card.set)} #${esc(x.card.number)} · ${money(x.card.price)}${pocketShort(x.card)}` : x.status === "unknown" ? "Tell it which card" : "";
       const thumb = x.card ? `<img src="${esc(x.card.image.replace("version=grid", "version=thumb"))}" alt="" loading="lazy">` : "<i></i>";
       const end = x.saved ? '<span class="done" title="Saved"><svg><use href="#i-check"/></svg></span>'
         : x.card ? `<span class="pill bin-${x.card.bin}">${x.card.bin}</span><button class="mini" data-save="${x.track}" title="Save this card"><svg><use href="#i-check"/></svg></button>` : "";
@@ -1581,7 +1585,7 @@
     $("photoGrid").innerHTML = photoResults.map((p, i) => p.card ? `<div class="panel photo">
         <img src="${esc(p.card.image)}" alt="${esc(p.card.name)}" loading="lazy">
         <div class="name">${esc(p.card.name)}</div>
-        <div class="sub">${esc(p.card.set)} #${esc(p.card.number)}${p.card.match === "fair" ? " · check the set" : ""}</div>
+        <div class="sub">${esc(p.card.set)} #${esc(p.card.number)}${p.card.match === "fair" ? " · check the set" : ""}${pocketShort(p.card)}</div>
         <div class="row"><b>${money(p.card.price)}</b><span class="pill bin-${p.card.bin}">${BIN_WORD} ${p.card.bin}</span></div>
         <div class="row"><label><input type="checkbox" data-foil="${i}" ${p.foil ? "checked" : ""} ${p.added ? "disabled" : ""}> Foil</label>
           <button class="btn ${p.added ? "saved" : ""}" data-add="${i}" ${p.added ? "disabled" : ""}>${p.added ? "Added ✓" : "Add"}</button></div>

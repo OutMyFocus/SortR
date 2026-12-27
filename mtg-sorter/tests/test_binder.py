@@ -164,3 +164,32 @@ def test_a_missing_card_you_have_in_another_version_is_pointed_out(tmp_path):
       const other = B.others(cards);
       show([1, 2, 4].map(n => (other(cards.find(c => c.number == n)) || []).map(c => c.number)));""")
     assert got == [[], [], ["11", "12"]]
+
+
+# ---------- a card just scanned: where does it go? (the Scan page) ----------
+
+def test_a_scanned_card_is_told_its_page_and_pocket(tmp_path):
+    got = binder(tmp_path, SET + "show(B.place(cards, '5', { scope: 'main', per: 4 }));")
+    assert got == {"page": 2, "pocket": 1, "row": 1, "col": 1, "where": "top row, left"}
+
+
+def test_a_scanned_special_version_is_sent_to_its_main_cards_pocket(tmp_path):
+    got = binder(tmp_path, SET + "show(B.place(cards, '10', { scope: 'main', per: 9 }));")
+    assert (got["page"], got["pocket"], got["twin"]) == (1, 2, "2")
+
+
+def test_a_scanned_card_the_chosen_view_leaves_out_has_no_pocket(tmp_path):
+    got = binder(tmp_path, SET + "show(['main', 'extras'].map(scope => B.place(cards, '8', { scope, per: 9 })));")
+    assert got[0] == {"page": 0}
+    assert (got[1]["page"], got[1]["pocket"]) == (1, 8)
+
+
+def test_a_number_the_set_does_not_have_gives_no_place(tmp_path):
+    assert binder(tmp_path, SET + "show(B.place(cards, '99', {}));") is None
+
+
+def test_the_place_uses_the_view_the_sets_page_would_open(tmp_path):
+    got = binder(tmp_path, SET + """
+        const plain = [card(1, 'A'), card(2, 'B')], twice = [card(1, 'A'), card(2, 'A', 'special')];
+        show([B.view(cards), B.view(cards, 'all'), B.view(plain, 'main'), B.view(twice, 'extras')]);""")
+    assert got == ["main", "all", "all", "main"]

@@ -113,7 +113,7 @@
 /* Show / hide options */
 :root.no-motion { --speed: 0s; }
 :root.no-motion *, :root.no-motion *::before, :root.no-motion *::after { animation: none !important; transition: none !important; }
-:root.no-finder .finder, :root.no-stats .stats, :root.no-source .opt-source, :root.no-match .opt-match,
+:root.no-finder .finder, :root.no-stats .stats, :root.no-source .opt-source, :root.no-pocket .opt-pocket, :root.no-match .opt-match,
 :root.no-time .opt-time, :root.no-keys kbd { display: none !important; }
 /* What an account can't use stays out of its way: prefs.js marks the permissions it lacks,
    and anything marked data-needs="machine" (or scan, edit, admin) is left out for it.

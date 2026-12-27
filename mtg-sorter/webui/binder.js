@@ -19,6 +19,12 @@
     return ids.map(id => { const mine = pick(cards, id); return { id, cards: mine.length, owned: mine.filter(c => c.qty).length }; });
   }
 
+  // The view a set opens in: the one asked for, or the nearest the set has.
+  function view(cards, wanted) {
+    const ids = scopes(cards).map(s => s.id);
+    return ids.includes(wanted) ? wanted : ids.includes("main") && wanted !== "all" ? "main" : "all";
+  }
+
   // The number printed on the card as a whole number: 12 for "12" and "12a", none for "P7".
   const whole = number => { const m = /^(\d+)/.exec(String(number)); return m ? +m[1] : null; };
 
@@ -99,5 +105,22 @@
     return out.slice(0, 8);
   }
 
-  window.BINDER = { PER: [9, 12, 4, 16], scopes, pick, slots, grid, spot, pages, others, find };
+  // Where the card with this number goes, in the view and page size of `look`: its spot (with
+  // `twin` when the pocket is its main card's), { page: 0 } when that view has no pocket for
+  // it, or null when the set has no such number.
+  function place(cards, number, look) {
+    const card = cards.find(c => String(c.number) === String(number));
+    if (!card) return null;
+    const all = slots(cards, view(cards, look.scope));
+    const at = c => all.findIndex(s => s.card === c);
+    let index = at(card), twin = null;
+    if (index < 0) {
+      twin = cards.find(c => c !== card && sameCard(c) === sameCard(card) && at(c) >= 0);
+      if (!twin) return { page: 0 };
+      index = at(twin);
+    }
+    return twin ? { ...spot(index, look.per), twin: twin.number } : spot(index, look.per);
+  }
+
+  window.BINDER = { PER: [9, 12, 4, 16], scopes, view, pick, slots, grid, spot, pages, others, find, place };
 })();

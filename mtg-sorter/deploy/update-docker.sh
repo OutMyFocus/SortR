@@ -56,7 +56,7 @@ main() {
 
     # 1. System files. A failed pull here only means older helper scripts, so carry on.
     if as_nic git -C "$REPO" fetch -q origin main 2>/dev/null; then
-        as_nic git -C "$REPO" merge -q --ff-only origin/main 2>/dev/null \
+        as_nic bash "$APP/deploy/follow-main.sh" "$REPO" \
             || echo "Couldn't move the repo to the latest main (edits made on the Pi?); system files stay as they are"
     fi
     installed=$(bash "$APP/deploy/install.sh" || echo "install.sh failed")

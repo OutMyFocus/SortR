@@ -113,7 +113,7 @@ main() {
             as_user git checkout -q main && ok "switched from $branch back to main"
         fi
         if [ -z "$edits" ]; then
-            as_user git merge -q --ff-only origin/main 2>/dev/null && ok "on the latest main ($(as_user git rev-parse --short HEAD))" \
+            as_user bash "$APP/deploy/follow-main.sh" "$REPO" && ok "on the latest main ($(as_user git rev-parse --short HEAD))" \
                 || note "couldn't move to the latest main; updates will try again"
         fi
     fi

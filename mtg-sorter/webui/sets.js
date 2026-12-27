@@ -62,8 +62,7 @@
     try { detail = await api("/api/sets/" + encodeURIComponent(code)); }
     catch (e) { toast(e.message); return; }
     scopes = B.scopes(detail.cards);
-    const wanted = scopes.find(s => s.id === look.scope);
-    setScope(wanted ? wanted.id : look.scope !== "all" && scopes.some(s => s.id === "main") ? "main" : "all");
+    setScope(B.view(detail.cards, look.scope));
     $("bFind").value = ""; $("bFound").innerHTML = "";
     $("setGrid").hidden = true; document.querySelector(".sets-tools").hidden = true; $("setDetail").hidden = false;
     renderDetail(); updateHash(); scrollTo({ top: 0 });

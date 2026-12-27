@@ -208,6 +208,8 @@ Then open **http://localhost:5000** in your browser. You get:
   12, 4 or 16 to a page), the cards you have in colour and the missing ones grey, a map of all the
   pages, and a box that gives the page and pocket of any card by its number or name. A number the
   card list doesn't have yet keeps its empty pocket, so the cards after it don't move later.
+  The Scan page says the page and pocket of each card it reads, laid out the way you set the
+  binder here (**Binder page and pocket** in its look settings turns that off).
   **Spare copies** lists what you have beyond a playset (or however many you keep), cheapest
   printings first, with their value and a list to copy for a trade or a shop. Basic lands are
   left out unless you ask.

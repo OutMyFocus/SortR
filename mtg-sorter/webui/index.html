@@ -484,6 +484,7 @@
               <div class="card-text">
                 <h2 id="cardName"></h2>
                 <div class="sub" id="cardSet"></div>
+                <a class="sub opt-pocket" id="cardPocket" title="Open this set on the Sets page" hidden></a>
                 <div class="price" id="cardPrice"></div>
                 <div class="sub opt-source" id="cardSource"></div>
                 <div class="mtl" id="cardMontreal" hidden></div>
@@ -807,6 +808,10 @@
             source</label
           >
           <label class="switch"
+            ><input type="checkbox" data-key="pocket" /><span></span>Binder page
+            and pocket</label
+          >
+          <label class="switch"
             ><input type="checkbox" data-key="match" /><span></span>Match
             quality</label
           >
@@ -916,6 +921,8 @@
     <script src="/static/montreal.js"></script>
     <script src="/static/scan_for.js"></script>
     <script src="/static/wake.js?v=2"></script>
+    <script src="/static/binder.js"></script>
+    <script src="/static/pocket.js"></script>
     <script src="/static/app.js?v=sets1"></script>
     <script src="/static/welcome.js"></script>
   </body>
