@@ -44,6 +44,73 @@
 .set-detail .tile.missing .art img { filter: grayscale(1); opacity: .45; }
 .set-detail .tile.missing:hover .art img { filter: none; opacity: 1; }
 
+/* one set: which of its cards (main set, with extras, every version), and as a list or a binder */
+.head-segs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.scope-seg { justify-self: start; max-width: 100%; }
+.scope-seg button small { color: var(--muted); font-weight: 500; margin-left: 3px; font-variant-numeric: tabular-nums; }
+
+/* The set as a binder. The binder and its pockets are the Collection page's (collection.css);
+   here: pockets for cards you don't have, the map of the pages, and the find box. */
+.set-binder { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+/* With the binder open it comes first: the counts by rarity and the list buttons go under it. */
+.set-detail.as-binder .rarity-row, .set-detail.as-binder .row-acts { order: 1; }
+.binder-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.binder-tools .search { flex: 1 1 280px; }
+.binder-tools .per { display: flex; align-items: center; gap: 8px; font-size: .88rem; color: var(--muted); }
+.binder-tools .per .field { width: auto; padding: 7px 10px; }
+.find-list { display: grid; gap: 6px; }
+.find-list:empty { display: none; }
+.found { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; align-items: center; text-align: left; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: calc(var(--radius) * .6); background: var(--raised); color: inherit; font: inherit; }
+button.found { cursor: pointer; transition: border-color var(--speed), background var(--speed); }
+button.found:hover, button.found:focus-visible { border-color: var(--accent); background: var(--tint); }
+.found b { font-weight: 650; }
+.found span { grid-column: 1; color: var(--muted); font-size: .86rem; }
+.found span b { color: var(--text); }
+.found em { grid-column: 2; grid-row: 1 / span 2; font-style: normal; font-size: .76rem; font-weight: 650; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+.found em.have { color: var(--good); background: color-mix(in oklab, var(--good) 14%, transparent); }
+.found em.lack { color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+.strip-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; align-items: center; }
+.strip-key { display: flex; align-items: center; gap: 6px; font-size: .8rem; }
+.strip-key i { width: 12px; height: 13px; border-radius: 3px; border: 1px solid var(--line-strong); margin-left: 8px; background: var(--raised); }
+.strip-key .k-full { background: color-mix(in oklab, var(--good) 40%, transparent); border-color: color-mix(in oklab, var(--good) 55%, transparent); }
+.strip-key .k-some { background: linear-gradient(to top, color-mix(in oklab, var(--accent) 45%, transparent) 55%, var(--raised) 55%); }
+.page-strip { display: flex; flex-wrap: wrap; gap: 4px; max-height: 124px; overflow-y: auto; padding: 3px; }
+.page-strip:empty { display: none; }
+.page-strip button { width: 32px; height: 36px; padding: 0; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; color: var(--muted);
+  font: inherit; font-size: .72rem; font-weight: 600; font-variant-numeric: tabular-nums;
+  background: linear-gradient(to top, color-mix(in oklab, var(--accent) 45%, transparent) var(--fill, 0%), var(--raised) var(--fill, 0%)); }
+.page-strip button.some, .page-strip button.full { color: var(--text); }
+.page-strip button.full { background: color-mix(in oklab, var(--good) 40%, transparent); border-color: color-mix(in oklab, var(--good) 55%, transparent); }
+.page-strip button:hover { border-color: var(--line-strong); color: var(--text); }
+.page-strip button.on { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--text); }
+
+.set-binder .binder-wrap { width: 100%; max-width: 1040px; margin: 0 auto; }
+.set-binder .binder-wrap[style*="--cols:2"] { max-width: 760px; }
+.set-binder .binder-wrap[style*="--cols:4"] { max-width: 1180px; }
+.set-binder .binder-page { grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); align-content: start; }
+.set-binder .binder-page.full { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--good) 60%, transparent); }
+.set-binder .binder-page.full .page-no { color: color-mix(in oklab, var(--good) 75%, #fff); }
+.set-binder .page-no { color: rgba(255, 255, 255, .5); }
+.set-binder .pocket { display: block; width: 100%; }
+.set-binder .pocket.missing { background: rgba(255, 255, 255, .03); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .17); }
+.set-binder .pocket.missing img { filter: grayscale(1); opacity: .26; transition: opacity var(--speed); }
+.set-binder .pocket.missing:hover img, .set-binder .pocket.missing.picked img { opacity: .62; }
+.set-binder .pocket.missing::before { opacity: .45; }
+.set-binder .pocket .num { position: absolute; left: 5px; bottom: 5px; z-index: 2; font-size: .68rem; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  background: rgba(10, 12, 15, .8); color: #fff; font-variant-numeric: tabular-nums; }
+.set-binder .pocket.missing .num { background: rgba(255, 255, 255, .16); }
+.set-binder .pocket.gap { display: grid; place-items: center; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); border: 1px dashed rgba(255, 255, 255, .16); }
+.set-binder .pocket.gap .num { position: static; background: none; color: rgba(255, 255, 255, .45); }
+.set-binder .pocket .alt-badge { position: absolute; left: 5px; right: 5px; top: 50%; transform: translateY(-50%); z-index: 2; text-align: center; font-size: .66rem;
+  font-weight: 700; line-height: 1.25; color: #fff; background: rgba(10, 12, 15, .74); padding: 3px 4px; border-radius: 6px; }
+.pocket-info { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; justify-content: center; text-align: center; min-height: 42px; }
+.pocket-info .have { color: var(--good); font-weight: 600; }
+.pocket-info .lack { font-weight: 600; }
+.pocket-info .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.pocket-info .btn { padding: 6px 12px; font-size: .85rem; }
+
 .tiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: var(--gap); }
 .keep { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 0 4px; }
 .keep .btn { padding: 5px 12px; }
@@ -63,6 +130,9 @@
 .spare .amt { text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 700px) {
+  .binder-tools .per { flex: 1 1 100%; }
+  .set-binder .pocket .num { font-size: .62rem; padding: 0 5px; left: 3px; bottom: 3px; }
+  .set-binder .pocket .alt-badge { font-size: .58rem; left: 2px; right: 2px; }
   .tiles.three { grid-template-columns: 1fr 1fr; }
   .tiles.three .stat:last-child { grid-column: 1 / -1; }
   .set-grid { grid-template-columns: 1fr; }

@@ -80,7 +80,7 @@ def _copies(rows: list[dict]) -> int:
     for r in rows:
         try:
             n += max(1, int(float(r.get("Quantity") or 1)))
-        except ValueError:
+        except (ValueError, OverflowError):
             n += 1
     return n
 

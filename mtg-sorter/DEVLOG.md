@@ -16,7 +16,8 @@ Weeks run Monday to Sunday. Pull request numbers (#NN) link the work to the code
 | [6](#week-6-nov-23-to-29-mk2-sorts-then-the-mault-sorter-takes-over) | Nov 23 to 29 | Mk2 sorts, then the Mault sorter takes over; a big week for the app |
 | [7](#week-7-nov-30-to-dec-6-exact-prices-trades-and-a-tablet-app) | Nov 30 to Dec 6 | Exact Montreal prices, trades, a React Native tablet app |
 | [8](#week-8-dec-7-to-13-tilt-flaps-and-a-tidy-repository) | Dec 7 to 13 | Tilt-flap modules and a tidy repository |
-| [9](#week-9-dec-14-to-20-the-sorter-runs-by-itself-and-an-audit-of-the-app) | Dec 14 to 20 | The sorter runs by itself; an audit of the whole app (in progress) |
+| [9](#week-9-dec-14-to-20-the-sorter-runs-by-itself-and-an-audit-of-the-app) | Dec 14 to 20 | The sorter runs by itself; an audit of the whole app; a recognizer that reads every card |
+| [10](#week-10-dec-21-to-27-a-faster-sorter-a-shorter-menu-and-a-binder-for-sets) | Dec 21 to 27 | A faster sorter, a shorter menu, a second audit and a binder view for sets |
 
 ---
 
@@ -375,8 +376,6 @@ def number_match(shown, wanted) -> int:
 
 ## Week 9: Dec 14 to 20. The sorter runs by itself, and an audit of the app
 
-*In progress.*
-
 **Progress**
 
 - The Mault sorter with the tilt-flap modules ran whole piles on its own: it reads each card
@@ -448,9 +447,29 @@ def number_match(shown, wanted) -> int:
     is changed, and the copy made before a restore is checked like the rest.
   - Deleted cards wait 30 days in **Recently deleted** on the Collection page, and **Put
     back** brings them back with their price paid, tags and place.
+- Bins rules saved in the middle of a sort run reach the run from its next card (#206), and
+  **Try a card** on the Bins page names the bin and the rule that sends a card there.
+- Tools for selling (#208): a **Sell tiers** setup for the bins, a Card Kingdom sell list and
+  a Mana Pool listing file, and scan-out: run a sold pile through the sorter, press **Sold**
+  on that run, and one copy of each card it read comes off the collection. Past runs show a
+  report (what the cards are worth, cards an hour, how many went to each bin), and a Discord
+  webhook or an ntfy topic gets the same news as phone notifications.
+- A recognizer that reads every card (#207, #209). The fingerprint found 11 of the 55 cards
+  the sorter had left unread; a small neural network that compares card pictures (Milo) now
+  reads every card first, either way up, and RapidOCR reads the name where the picture alone
+  isn't sure. Past runs keep their pictures, and **Read again** reads the unread ones with
+  the recognizer as it is today.
+- A gate sensor stuck on "card" no longer makes the run tip the flap on nothing over and
+  over: the run stops and says which screw to turn.
 
 **Challenges and how I solved them**
 
+- *One run left 20 of 107 cards unread, every one lying flat and clear.* The pictures the
+  run had kept showed why: on the black module a black-bordered card has no edge to find,
+  so only its art box or text box was tried. Sliding a card-sized outline over the spot
+  where cards lie reads all of them, and each read now waits for two more looks that agree
+  before it is saved. I replayed the run's own photos through the new code before trusting
+  it: 48 right, 0 wrong, 7 unread (4 of those were proxies).
 - *A button answered "error 500" and the log said nothing.* Flask only prints a crash report
   when nothing else listens on Python's root logger, and the Machine health page had started
   listening there for its list of problems. From that day no crash was written anywhere. The
@@ -493,6 +512,8 @@ assert "the reason nobody could find" in terminal.getvalue()
   new database.
 - A page for strangers needs its own checklist: whatever the server adds to every page is
   as public as what the page shows.
+- Keep the pictures of what went wrong. The unread cards' photos turned "it sometimes
+  misses" into a set of cases I could replay until none was read wrong.
 
 ![The first-time guide on a new install](docs/devlog/w9_first_time_guide.png)
 
@@ -500,6 +521,103 @@ assert "the reason nobody could find" in terminal.getvalue()
 
 - Sort a real booster box with **Sets in this pile** on and compare the printings it picks
   with a run without it, and bring my old ManaBox file through the new import preview.
+
+---
+
+## Week 10: Dec 21 to 27. A faster sorter, a shorter menu and a binder for sets
+
+**Progress**
+
+- A faster sorter that stays reliable (#216, #218, #219). I measured 223 cards over four
+  runs first: about 20 seconds a card, 6 of them reading and 11 waiting. The waits went
+  first: the module only waits for parts that really move, the look whether a card has
+  left is only taken when it is acted on, and the lights are only dimmed for a card that
+  isn't read yet. A slow feeder gets more pulses before a feed gives up, and the spot where
+  cards lie stays a rectangle, so black-bordered cards are found at once.
+- Cards from sets newer than the recognizer's catalog are read by it too (#214, #215): the
+  printings the card database knows and the catalog lacks get their rows from their stock
+  pictures, in the background, whole new sets first.
+- A shorter menu (#211): 8 sections instead of 23 pages, each section's other pages as tabs
+  at the top of it. Nothing was removed, what is used now and then is one tap further away.
+- The owner can open anyone's account from Settings and work as them, with a yellow bar on
+  every page saying whose account it is (#210).
+- Real store prices for every card again (#213): the stores had started turning the server
+  away, so almost every price was a converted US estimate.
+- Bins: a rule that can never get a card says so, a deck's bin fills until the deck has its
+  cards and the rest go on to the next rule, and **Your last run, by these rules** shows
+  where each card of a real run would go under the rules on the page.
+- While cards are sorted, SortR points out what each one could do for a deck: a nicer copy
+  of a card it plays, a better card to swap in, or a card the deck is missing (#220).
+- The Shuffler page came out of the app. The shuffler will be a hand-crank machine with no
+  electronics.
+- **A set as a binder.** A friend is filling a binder with the Star Trek set by card number,
+  so the Sets page can now show a set the way a binder holds it: pages of pockets (9, 12, 4
+  or 16 to a page) in the order of the numbers, the cards you have in colour and the
+  missing ones grey, a map of all the pages, and a box that gives the page and pocket of any
+  card by its number or name. A set that comes with special versions is counted by its main
+  cards: Star Trek is 326 cards to collect, not its 587 printings.
+- A second audit of the whole app, this time sending it what it doesn't expect and opening
+  every page as each kind of account:
+  - A Discord notification address must really be Discord's, and a redirect is never
+    followed, so a member can't point the server at something on the home network.
+  - A request whose JSON is a list or a number where a form is expected gets a plain
+    "400", and answers never carry numbers a page can't read (Infinity).
+  - Counts and prices that can't be real (a quantity of 1e999, an endless price) no longer
+    break the pages that add them up.
+  - Files that hold keys are written so only the app can read them, uploads have a size
+    limit, and one account can't hold more than 8 phone scanners open.
+  - The recognizer's files are fetched from one fixed version and checked before use.
+  - Pages can't be shown inside another site's frame.
+  - The Pi setup script no longer reports a camera as missing when it is there.
+  - About 300 sets show their real symbol on the Sets page instead of a blank.
+
+**Challenges and how I solved them**
+
+- *Which cards are "the set"?* The card database keeps a card's number, name and prices,
+  not whether it is a borderless or showcase version. The numbers turned out to be enough:
+  a name that comes a second time further on is a special version of the first, and the
+  special versions begin where most of the next ten cards are names seen before. Basic
+  lands come in several pictures and stay, a star or dagger after a number marks a version,
+  and a set of Commander decks that opens with a few new cards keeps its reprints. I wrote
+  the cases as tests first, then ran the rule over all 963 sets Scryfall lists: of the 161
+  that print their size on the card, it gives exactly that many main cards for 114 and
+  comes within 25 for 39 more.
+
+```python
+# tests/test_set_parts.py
+def test_special_versions_numbered_after_the_set_are_told_apart():
+    cards = run(1, NEW) + run(13, NEW[:10])      # twelve cards, then ten of them again
+    assert split(cards) == "m" * 12 + "S" * 10   # m: main card, S: special version
+```
+
+- *Where does card 150 go?* A pocket's place is the card's position among the cards in the
+  binder, counted like reading: page 17, pocket 6, middle row on the right. A number the
+  card list doesn't have yet keeps an empty pocket, so the cards after it are already where
+  they will stay, but the jump from 579 to 1701 at the end of Star Trek leaves no thousand
+  empty pockets. This runs in the browser, and the tests run the same file through node.
+- *A camera that was there was reported missing.* The setup script looked for the camera's
+  name with `rpicam-hello --list-cameras | grep -q imx708`. `grep -q` stops at the first
+  match, the command before it is cut off while still writing, and with `pipefail` on that
+  counts as a failure. The list is now read whole before it is searched, and a test plays
+  a slow camera tool to prove it.
+- *Where do a card's 20 seconds go?* Each card's record now says where its seconds went
+  (ready, feed, choose, small print, drop). More than half was waiting on things that had
+  already happened, which no amount of faster reading would have fixed.
+
+**What I learned**
+
+- Measure where the time goes before making anything faster.
+- A rule checked against every real set beats one that works for the set in front of me:
+  the first version got Star Trek right and token sets wrong, where many cards share a name
+  (a Soldier, a Copy) without being versions of each other.
+- Sending an app what it doesn't expect finds different bugs than using it does.
+
+![A set as a binder: Star Trek open at card 150](docs/devlog/w10_binder_view.png)
+
+**Next week**
+
+- Fill the real binder from the binder view and note what is still missing from it, and
+  run a full box through the sorter with the new timings.
 
 ---
 

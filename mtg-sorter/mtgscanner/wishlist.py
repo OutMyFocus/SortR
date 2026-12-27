@@ -11,6 +11,7 @@ and laptop gets the same alerts.
 
 import functools
 import json
+import math
 import threading
 import time
 import uuid
@@ -71,15 +72,22 @@ def wanted_names() -> frozenset:
     return _cache["names"]
 
 
+MOST_MONEY = 1_000_000   # no card costs more; "1e308" is a slip, not a price
+
+
 def _target(v):
     if v is None or v == "":
         return None
     try:
         v = round(float(v), 2)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("The price has to be a number")
+    if not math.isfinite(v):   # "inf" and "nan" are numbers to Python, but no page can read them back
         raise ValueError("The price has to be a number")
     if v < 0:
         raise ValueError("The price can't be below zero")
+    if v > MOST_MONEY:
+        raise ValueError("That price is more than any card costs")
     return v
 
 

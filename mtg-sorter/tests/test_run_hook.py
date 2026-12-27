@@ -33,6 +33,22 @@ def test_nothing_is_sent_until_an_address_is_saved(hook):
     assert (hook / "run_hook.json").stat().st_mode & 0o077 == 0     # the token is the app's alone
 
 
+def test_the_token_is_never_readable_by_others_not_even_while_it_is_being_saved(hook, monkeypatch):
+    """It was written in place, open to every user of the computer, and closed afterwards:
+    for a moment anyone could read the token, and a save cut short left half a file."""
+    import os
+    import stat
+    moved, real = [], os.replace
+
+    def watch(src, dst):
+        moved.append((stat.S_IMODE(os.stat(src).st_mode), os.path.basename(str(dst))))
+        return real(src, dst)
+    monkeypatch.setattr(os, "replace", watch)
+    run_hook.save(url="https://example.com/hook", token="secret")
+    assert moved == [(0o600, "run_hook.json")]          # written aside, private from the first byte, then put in place
+    assert sorted(p.name for p in hook.iterdir()) == ["run_hook.json"]
+
+
 def test_the_message_carries_the_token_and_the_headers(hook):
     run_hook.save(url="https://example.com/hook", token="secret", headers="X-Kind: sorter")
     sent = []

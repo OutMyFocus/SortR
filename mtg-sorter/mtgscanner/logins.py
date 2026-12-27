@@ -397,9 +397,9 @@ def install(app, web_dir):
     def accounts_update():
         js = body()
         username = str(js.get("username") or "")
-        perms = js.get("perms")
-        if js.get("role") in accounts.ROLES and perms is None:
-            perms = accounts.ROLES[js["role"]]
+        perms, role = js.get("perms"), js.get("role")
+        if isinstance(role, str) and role in accounts.ROLES and perms is None:
+            perms = accounts.ROLES[role]
         if js.get("password") and username == accounts.owner() and accounts.current() != username:
             return jsonify({"error": "Only the owner can change the owner's password"}), 403
         try:

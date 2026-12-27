@@ -895,7 +895,7 @@ def cards_in(z: zipfile.ZipFile) -> int:
                 if (row.get("Name") or "").strip():
                     try:
                         total += max(0, int(float(row.get("Quantity") or 1)))
-                    except ValueError:
+                    except (ValueError, OverflowError):
                         total += 1
     return total
 

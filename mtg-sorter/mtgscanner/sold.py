@@ -34,8 +34,9 @@ def read_cards(run: dict, matcher) -> list[tuple[str, bool, str, float]]:
         card = card_of(matcher, c)
         if card is not None:
             out.append((card.id, bool(c.get("foil")), card.name, float(c.get("price") or 0)))
-        elif c.get("name"):
-            out.append(("", bool(c.get("foil")), str(c["name"]), float(c.get("price") or 0)))
+        elif c.get("name"):   # not in this computer's card list (a newer set): the run's own id still
+            out.append((str(c.get("id") or ""), bool(c.get("foil")), str(c["name"]),   # finds its row
+                        float(c.get("price") or 0)))
     return out
 
 

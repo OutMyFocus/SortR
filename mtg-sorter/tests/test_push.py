@@ -59,7 +59,7 @@ class Service:
     def __init__(self, status=201):
         self.status, self.got = status, []
 
-    def __call__(self, url, data=None, headers=None, timeout=None):
+    def __call__(self, url, data=None, headers=None, timeout=None, allow_redirects=True):
         self.got.append(SimpleNamespace(url=url, data=data, headers=headers))
         return SimpleNamespace(status_code=self.status)
 
@@ -75,6 +75,20 @@ def test_the_app_key_is_made_once_and_kept(tmp_path):
     first = push.public_key()
     assert len(base64.urlsafe_b64decode(first + "=" * (-len(first) % 4))) == 65
     assert push.public_key() == first and "PRIVATE KEY" in json.loads((tmp_path / "push_keys.json").read_text())["private"]
+
+
+def test_the_app_key_is_never_readable_by_others_not_even_while_it_is_being_saved(tmp_path, monkeypatch):
+    import os
+    import stat
+    moved, real = [], os.replace
+
+    def watch(src, dst):
+        moved.append((stat.S_IMODE(os.stat(src).st_mode), os.path.basename(str(dst))))
+        return real(src, dst)
+    monkeypatch.setattr(os, "replace", watch)
+    push._keys()
+    assert moved == [(0o600, push.keys_file().name)]
+    assert stat.S_IMODE(push.keys_file().stat().st_mode) == 0o600
 
 
 def test_only_the_device_can_read_the_message():
@@ -265,7 +279,7 @@ class Chat:
     def __init__(self):
         self.got = []
 
-    def __call__(self, url, data=None, json=None, headers=None, timeout=None):
+    def __call__(self, url, data=None, json=None, headers=None, timeout=None, allow_redirects=True):
         self.got.append(SimpleNamespace(url=url, data=data, json=json, headers=headers))
         return SimpleNamespace(status_code=204)
 
@@ -296,3 +310,75 @@ def test_the_owner_may_use_a_self_hosted_ntfy(app, tmp_path):  # noqa: F811
     assert nic.post("/api/push/hook", json={"url": "https://ntfy.home.example/sortr"}).get_json()["hook"]
     assert sam.post("/api/push/hook", json={"url": "https://ntfy.sh/sams"}).get_json()["hook"] == "https://ntfy.sh/sams"
     assert sam.post("/api/push/hook", json={"url": ""}).get_json()["hook"] == ""
+
+
+# --- A chat address can't be used to make the server call somewhere else ----------------------
+
+@pytest.mark.parametrize("url", ["https://evildiscord.com/api/webhooks/1/x", "https://notdiscordapp.com/api/webhooks/1/x",
+                                 "https://discord.com.evil.example/api/webhooks/1/x"])
+def test_a_look_alike_of_discord_is_not_discord(url):
+    """Anyone may point their notifications at Discord. A site whose name only ends in the
+    same letters is someone else's server, and a member could have had this one call it."""
+    with pytest.raises(ValueError):
+        push.set_hook(url)
+
+
+def test_discords_other_addresses_are_still_discord():
+    push.set_hook("https://ptb.discord.com/api/webhooks/1/x")
+    assert push.load()["hook"] == "https://ptb.discord.com/api/webhooks/1/x"
+    push.set_hook("https://discordapp.com/api/webhooks/1/x")
+    assert push.load()["hook"] == "https://discordapp.com/api/webhooks/1/x"
+
+
+class Elsewhere:
+    """A web server that answers a message by sending the caller on to another address
+    (its own /inside), and writes down every address it was asked for."""
+
+    def __init__(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        asked = self.asked = []
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_POST(self):
+                asked.append(self.path)
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path == "/inside":
+                    self.send_response(200)
+                else:
+                    self.send_response(307)
+                    self.send_header("Location", "/inside")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Answer)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def elsewhere():
+    server = Elsewhere()
+    yield server
+    server.close()
+
+
+def test_a_chat_message_is_not_sent_on_to_another_address(elsewhere):
+    """The chat server answers "go there instead": the message stops here. Followed, such an
+    answer made this server post to an address inside the home network, as itself."""
+    assert push.send_hook(elsewhere.url + "/hook", {"title": "Deal", "body": "Sol Ring is $1"}) is False
+    assert elsewhere.asked == ["/hook"]
+
+
+def test_a_phone_notification_is_not_sent_on_to_another_address(elsewhere):
+    phone = Phone(elsewhere.url + "/push")
+    keys = phone.subscription()["keys"]
+    sub = {"endpoint": phone.endpoint, "p256dh": keys["p256dh"], "auth": keys["auth"], "site": "https://sortr.example"}
+    assert push._post(sub, b'{"title":"x"}') == 307
+    assert elsewhere.asked == ["/push"]

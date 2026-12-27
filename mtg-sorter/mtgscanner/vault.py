@@ -741,7 +741,7 @@ def sources(rows: list[dict]) -> list[dict]:
         s = out.setdefault(name, {"name": name, "cards": 0, "added": r.get("Scanned at", ""), "scanned": name == SCANNED})
         try:
             s["cards"] += max(1, int(float(r.get("Quantity") or 1)))
-        except ValueError:
+        except (ValueError, OverflowError):
             s["cards"] += 1
         s["added"] = min(s["added"] or r.get("Scanned at", ""), r.get("Scanned at", "") or s["added"])
     return sorted(out.values(), key=lambda s: (s["scanned"], s["added"]))

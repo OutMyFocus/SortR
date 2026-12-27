@@ -14,13 +14,12 @@ pi_sync.SYNC_SECONDS); the Pi itself sends nothing.
 """
 import json
 import logging
-import os
 import threading
 import time
 
 import requests
 
-from . import config
+from . import config, files
 
 log = logging.getLogger(__name__)
 
@@ -86,13 +85,7 @@ def save(url=None, token=None, headers=None, on=None) -> dict:
             d["headers"] = _clean_headers(headers)
         if on is not None:
             d["on"] = bool(on)
-    config.DATA_DIR.mkdir(exist_ok=True)
-    path = _file()
-    path.write_text(json.dumps(d))
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    files.write_private(_file(), d)
     return public()
 
 

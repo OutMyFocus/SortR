@@ -198,9 +198,16 @@ Then open **http://localhost:5000** in your browser. You get:
   correct and import. Each row is looked up in the card database first, so an import works
   with no internet and doesn't stop half way when Scryfall does. **For trade**
   on a card puts it in your trade binder.
-- **Sets**: how complete each set in the card database is, with a ring and the set's symbol per set. Open a set to
+- **Sets**: how complete each set in the card database is, with a ring and the set's symbol per set. A set that
+  comes with special versions (borderless, showcase, extended art) is counted by its main cards, the
+  ones a binder of the set holds: Star Trek is 326 cards, not its 587 printings. Open a set to
   see every card in collector-number order, the missing ones greyed out, what they'd cost today,
-  and a count by rarity. **Add the missing cards to my wishlist** or **Copy the missing list**.
+  and a count by rarity; **Main set**, **With extras** and **Every version** choose which of its
+  cards count. **Add the missing cards to my wishlist** or **Copy the missing list**.
+  **Binder** shows the set the way a binder filled by card number holds it: pages of pockets (9,
+  12, 4 or 16 to a page), the cards you have in colour and the missing ones grey, a map of all the
+  pages, and a box that gives the page and pocket of any card by its number or name. A number the
+  card list doesn't have yet keeps its empty pocket, so the cards after it don't move later.
   **Spare copies** lists what you have beyond a playset (or however many you keep), cheapest
   printings first, with their value and a list to copy for a trade or a shop. Basic lands are
   left out unless you ask.

@@ -262,14 +262,23 @@ _state = {"loading": False, "failed": None, "tried": 0.0}
 _lock = threading.Lock()
 
 
-def _fetch(url: str, dest: Path):
+def _fetch(url: str, dest: Path, sha256: str | None = None):
+    """Download `url` to `dest`. With `sha256` the file has to be that very file, or it is
+    thrown away: a download cut short, or a file that was changed where it is kept."""
+    import hashlib
+
     import requests
     tmp = dest.with_suffix(dest.suffix + ".part")
+    seen = hashlib.sha256()
     with requests.get(url, stream=True, timeout=60) as r:
         r.raise_for_status()
         with open(tmp, "wb") as f:
             for chunk in r.iter_content(1 << 20):
                 f.write(chunk)
+                seen.update(chunk)
+    if sha256 and seen.hexdigest() != sha256.lower():
+        tmp.unlink(missing_ok=True)
+        raise ValueError(f"The download of {dest.name} isn't the file this app was made for (its checksum differs)")
     tmp.replace(dest)
 
 
@@ -279,10 +288,11 @@ def _load():
         folder = _folder()
         folder.mkdir(parents=True, exist_ok=True)
         model, catalog = folder / "model.onnx", folder / "catalog.npz"
-        for url, dest in ((config.EMBED_MODEL_URL, model), (config.EMBED_CATALOG_URL, catalog)):
+        for url, dest, sha256 in ((config.EMBED_MODEL_URL, model, getattr(config, "EMBED_MODEL_SHA256", None)),
+                                  (config.EMBED_CATALOG_URL, catalog, getattr(config, "EMBED_CATALOG_SHA256", None))):
             if not dest.exists():
                 log.info("Fetching %s", url)
-                _fetch(url, dest)
+                _fetch(url, dest, sha256)
         _embedder = Embedder(model, catalog, config.EMBED_THREADS)
         log.info("Card recognizer ready: %d printings", len(_embedder.ids))
     except Exception as e:      # never stops the app: the fingerprint reads alone

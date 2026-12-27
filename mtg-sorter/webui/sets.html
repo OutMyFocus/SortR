@@ -30,6 +30,8 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
   </svg>
 
   <header class="top">
@@ -57,18 +59,41 @@
       <section class="panel set-detail" id="setDetail" hidden>
         <div class="panel-head">
           <button class="btn ghost" id="backBtn"><svg><use href="#i-back" /></svg>All sets</button>
-          <div class="seg small" id="showSeg"><button data-v="missing" aria-pressed="true">Missing</button><button data-v="owned" aria-pressed="false">Owned</button><button data-v="all" aria-pressed="false">All</button></div>
+          <div class="head-segs">
+            <div class="seg small" id="showSeg"><button data-v="missing" aria-pressed="true">Missing</button><button data-v="owned" aria-pressed="false">Owned</button><button data-v="all" aria-pressed="false">All</button></div>
+            <div class="seg small" id="lookSeg" aria-label="How to show the set"><button data-v="list" aria-pressed="true">List</button><button data-v="binder" aria-pressed="false">Binder</button></div>
+          </div>
         </div>
         <div class="set-head">
           <div><h2 id="dName"></h2><p class="sub" id="dSub"></p></div>
           <div class="ring" id="dRing"></div>
         </div>
+        <!-- a set with special versions: its main cards, or every version of them -->
+        <div class="seg small scope-seg" id="scopeSeg" aria-label="Which cards of the set" hidden></div>
         <div class="rarity-row" id="dRarity"></div>
         <div class="row-acts">
           <button class="btn" id="wishBtn">Add the missing cards to my wishlist</button>
           <button class="btn ghost" id="copyBtn">Copy the missing list</button>
         </div>
         <div class="results-grid" id="dCards"></div>
+
+        <!-- the set as a binder: its cards in pockets, in the order of their numbers -->
+        <div class="set-binder" id="dBinder" hidden>
+          <div class="binder-tools">
+            <label class="search"><svg><use href="#i-search" /></svg><input id="bFind" placeholder="A card's number or name: where does it go?" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+            <label class="per">Pockets on a page
+              <select class="field" id="bPer">
+                <option value="9">9 (3 across, 3 down)</option><option value="12">12 (4 across, 3 down)</option>
+                <option value="4">4 (2 across, 2 down)</option><option value="16">16 (4 across, 4 down)</option>
+              </select></label>
+          </div>
+          <div class="find-list" id="bFound" aria-live="polite"></div>
+          <div class="strip-head"><span class="sub" id="bSum"></span>
+            <span class="strip-key sub"><i class="k-full"></i>complete<i class="k-some"></i>started<i class="k-none"></i>empty</span></div>
+          <div class="page-strip" id="bStrip" aria-label="The binder's pages"></div>
+          <div id="bBook"></div>
+          <div class="pocket-info" id="bInfo" aria-live="polite"></div>
+        </div>
       </section>
     </section>
 
@@ -90,6 +115,8 @@
 
   <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
   <script src="/static/common.js"></script>
+  <script src="/static/setsym.js"></script>
+  <script src="/static/binder.js"></script>
   <script src="/static/sets.js"></script>
 </body>
 </html>

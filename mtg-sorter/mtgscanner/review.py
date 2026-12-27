@@ -17,7 +17,7 @@ from flask import jsonify, request, send_from_directory
 
 from . import accounts, config
 from .collection import COLLECTION_LOCK, remove_entry
-from .library import _set_price, lookup, read_rows, row_foil, row_proxy, write_rows
+from .library import _float, _set_price, lookup, read_rows, row_foil, row_proxy, write_rows
 from .sorting import card_price
 
 WHY = {"printing": "Which printing?", "look": "Not a sure match"}
@@ -78,10 +78,7 @@ def waiting(scanner, rows: list[dict]) -> list[dict]:
                 card = scanner.matcher.find_card(other)
                 price = card_price(card, foil, scanner.vault, getattr(scanner, "live", None))[0]
                 options.append(c | {"price": price})
-        try:
-            price = float(r.get("Price CAD") or "")
-        except ValueError:
-            price = None
+        price = _float(r.get("Price CAD"))
         out.append({"row": i, "id": card_id, "at": r.get("Scanned at", ""), "why": why, "why_label": WHY[why],
                     "name": r.get("Name", ""), "set": (r.get("Set code") or "").upper(), "set_name": r.get("Set name", ""),
                     "number": r.get("Collector number", ""), "foil": foil, "proxy": row_proxy(r), "price": price,

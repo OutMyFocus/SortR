@@ -443,13 +443,14 @@ class Matcher:
                 views[key] = view
             return view
 
-    def set_numbers(self) -> dict[str, set[str]]:
-        """{SET: every collector number the database has for it}, in one query."""
-        out: dict[str, set[str]] = {}
+    def set_lists(self) -> dict[str, list[tuple]]:
+        """{SET: (collector number, name, price, foil price) of each of its cards}, in one query."""
+        out: dict[str, list[tuple]] = {}
         with self._lock:
-            rows = self.conn.execute("SELECT upper(set_code), collector_number FROM cards").fetchall()
-        for code, number in rows:
-            out.setdefault(code, set()).add(number)
+            rows = self.conn.execute(
+                "SELECT upper(set_code), collector_number, name, price_usd, price_usd_foil FROM cards").fetchall()
+        for code, *card in rows:
+            out.setdefault(code, []).append(tuple(card))
         return out
 
     def set_cards(self, set_code: str) -> list[Card]:

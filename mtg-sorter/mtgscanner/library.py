@@ -18,6 +18,7 @@ chart and the cards that moved the most this week.
 import csv
 import io
 import json
+import math
 import shutil
 import threading
 from datetime import date, datetime, timedelta
@@ -123,10 +124,15 @@ def row_proxy(row: dict) -> bool:
     return (row.get("Proxy") or "").strip().lower() in ("yes", "true", "1", "proxy")
 
 
+MOST_COPIES = 1_000_000   # of one row. More isn't a count, it's a cell something else wrote wrong.
+
+
 def qty(row: dict) -> int:
+    """How many copies a row is: 1 when the cell isn't a number ("inf", "1e999"), and never
+    so many that copies times a price stops being a number a page can show."""
     try:
-        return max(1, int(float(row.get("Quantity") or 1)))
-    except ValueError:
+        return max(1, min(MOST_COPIES, int(float(row.get("Quantity") or 1))))
+    except (ValueError, OverflowError):
         return 1
 
 
@@ -158,10 +164,12 @@ def _same(row: dict) -> tuple[str, bool, bool]:
 
 
 def _float(text) -> float | None:
+    """A cell as a number, or None: blank, not a number, or one no amount can be ("inf", "nan")."""
     try:
-        return float(text) if str(text).strip() else None
+        value = float(text) if str(text).strip() else None
     except (TypeError, ValueError):
         return None
+    return value if value is None or math.isfinite(value) else None
 
 
 def color_group(colors: str | None) -> str:

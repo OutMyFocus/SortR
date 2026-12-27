@@ -32,7 +32,7 @@ from urllib.parse import urlsplit
 import requests
 from flask import jsonify, request, send_from_directory
 
-from . import accounts, config
+from . import accounts, config, files
 
 try:   # the one extra package; without it the rest of the app works, minus notifications
     from cryptography.hazmat.primitives import hashes, serialization
@@ -105,11 +105,7 @@ def _keys():
                                                         serialization.PublicFormat.UncompressedPoint))
         pem = private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                     serialization.NoEncryption()).decode()
-        _write(keys_file(), {"private": pem, "public": public})
-        try:
-            keys_file().chmod(0o600)
-        except OSError:
-            pass
+        files.write_private(keys_file(), {"private": pem, "public": public})
         return private, public
 
 
@@ -141,7 +137,17 @@ HOOK_HOSTS = ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discor
 
 
 def _discord(host: str) -> bool:
-    return host.endswith("discord.com") or host.endswith("discordapp.com")
+    """Discord itself or one of its own addresses (ptb.discord.com). Not a site whose name only
+    ends the same way: evildiscord.com is anyone's, and a member could set it as their hook."""
+    return any(host == site or host.endswith("." + site) for site in ("discord.com", "discordapp.com"))
+
+
+def _send(url, **kw):
+    """requests.post that stops at the address it was given. A chat or push service has no
+    reason to answer "post this somewhere else instead", and a server that does could send
+    this app's own request into the home network (to this app itself, where a request from
+    the same computer counts as the owner's)."""
+    return requests.post(url, allow_redirects=False, **kw)
 
 
 def hook_allowed(url: str, admin: bool = False) -> bool:
@@ -174,11 +180,11 @@ def send_hook(url: str, payload: dict, post=None) -> bool:
     title, text = payload.get("title", "SortR"), payload.get("body", "")
     try:
         if _discord(host):
-            r = (post or requests.post)(url, json={"content": f"**{title}**\n{text}".strip()[:1900],
-                                                   "username": "SortR"}, timeout=10)
+            r = (post or _send)(url, json={"content": f"**{title}**\n{text}".strip()[:1900],
+                                           "username": "SortR"}, timeout=10)
         else:
-            r = (post or requests.post)(url, data=(text or title).encode(), timeout=10,
-                                        headers={"Title": title.encode("ascii", "replace").decode(), "Tags": "flower_playing_cards"})
+            r = (post or _send)(url, data=(text or title).encode(), timeout=10,
+                                headers={"Title": title.encode("ascii", "replace").decode(), "Tags": "flower_playing_cards"})
         return 200 <= r.status_code < 300
     except (requests.RequestException, ValueError, TypeError) as e:
         log.warning("A message to the chat app didn't go out: %s", e)
@@ -197,6 +203,7 @@ def allowed(endpoint: str) -> bool:
 
 def subscribe(sub: dict, site: str, agent: str = "", username: str | None = None) -> int:
     """Remember a device. Returns how many this account has now."""
+    sub = sub if isinstance(sub, dict) else {}
     keys = sub.get("keys") if isinstance(sub.get("keys"), dict) else {}
     endpoint, p256dh, auth = str(sub.get("endpoint") or ""), str(keys.get("p256dh") or ""), str(keys.get("auth") or "")
     if not allowed(endpoint) or len(endpoint) > 1000:
@@ -280,7 +287,7 @@ def _post(sub: dict, payload: bytes, post=None) -> int:
     body = encrypt(payload, sub["p256dh"], sub["auth"])
     headers = {"Authorization": signed_header(sub["endpoint"], sub.get("site", "")), "Content-Encoding": "aes128gcm",
                "Content-Type": "application/octet-stream", "TTL": "86400", "Urgency": "normal"}
-    r = (post or requests.post)(sub["endpoint"], data=body, headers=headers, timeout=10)
+    r = (post or _send)(sub["endpoint"], data=body, headers=headers, timeout=10)
     return r.status_code
 
 

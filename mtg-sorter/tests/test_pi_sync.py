@@ -225,6 +225,37 @@ def test_the_server_learns_its_address_from_the_tunnel(db, folders, monkeypatch)
     assert server.get("/api/machine/saved").status_code == 404
 
 
+def test_only_someone_logged_in_teaches_the_server_its_address(db, folders, monkeypatch):  # noqa: F811
+    """Anyone on the home network can reach the server and say they came through the tunnel
+    from any address. The Pi sends its pages to the learned address and deck share links
+    start with it, so a made-up one would send people to a stranger's site."""
+    monkeypatch.setenv("MTG_MACHINE_URL", PI_URL)
+    accounts.setup("nic", "secret123")
+    app = create_app(Scanner(db, None, source=None), pi_machine())
+    stranger = app.test_client()
+    stranger.get("/login", base_url="http://elsewhere.example", headers={"CF-Connecting-IP": "1.2.3.4"},
+                 environ_base={"REMOTE_ADDR": "10.0.0.77"})
+    assert pi_sync.public_url() is None
+    nic = app.test_client()
+    through_the_tunnel = {"base_url": "http://mtg.example.com", "headers": {"CF-Connecting-IP": "1.2.3.4"},
+                          "environ_base": {"REMOTE_ADDR": "172.17.0.5"}}
+    assert nic.post("/api/login", json={"username": "nic", "password": "secret123"},
+                    **through_the_tunnel).status_code == 200
+    nic.get("/settings", **through_the_tunnel)
+    assert pi_sync.public_url() == SITE
+
+
+def test_with_a_pin_only_someone_past_it_teaches_the_server_its_address(db, folders, monkeypatch):  # noqa: F811
+    from mtgscanner import security
+    monkeypatch.setenv("MTG_MACHINE_URL", PI_URL)
+    security.set_pin("4821")
+    app = create_app(Scanner(db, None, source=None), pi_machine())
+    stranger = app.test_client()
+    stranger.get("/lock", base_url="http://elsewhere.example", headers={"CF-Connecting-IP": "1.2.3.4"},
+                 environ_base={"REMOTE_ADDR": "10.0.0.77"})
+    assert pi_sync.public_url() is None
+
+
 def test_the_maintenance_page_shows_the_link(folders, link, monkeypatch):
     sync, _ = link
     monkeypatch.setattr(pi_sync, "_sync", sync)

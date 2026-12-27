@@ -215,7 +215,7 @@ def test_small_print_strips_are_read_side_by_side(monkeypatch):
         with lock:
             at_once[0] += 1
             most[0] = max(most[0], at_once[0])
-        time.sleep(0.2)
+        time.sleep(0.5)      # (long next to a busy test computer's hiccups: the limits below leave 0.3 s for those)
         with lock:
             at_once[0] -= 1
         return text
@@ -224,12 +224,12 @@ def test_small_print_strips_are_read_side_by_side(monkeypatch):
     corners = np.array([[20, 20], [280, 20], [280, 380], [20, 380]], np.float32)
     start = time.monotonic()
     assert collector_line.read(frame, corners, False, seconds=5) is None       # nothing readable: every strip tried
-    assert time.monotonic() - start < 0.55 and most[0] == 2                    # 1 alone, then 2 together (0.6 s in a row)
+    assert time.monotonic() - start < 1.3 and most[0] == 2                     # 1 alone, then 2 together (1.5 s in a row)
     start = time.monotonic()
     assert collector_line.read_numbers(frame, corners, False, seconds=5) == (set(), "")
-    assert time.monotonic() - start < 0.4 and most[0] == 3
+    assert time.monotonic() - start < 0.8 and most[0] == 3                     # all 3 together (1.5 s in a row)
     # read on the first strip: the others are never begun
     monkeypatch.setattr(collector_line, "_ocr", lambda black: slow(black, "R 0355\nFRA EN Artist"))
     start = time.monotonic()
     line = collector_line.read(frame, corners, False, seconds=5)
-    assert (line.number, line.set_code) == ("355", "fra") and time.monotonic() - start < 0.35
+    assert (line.number, line.set_code) == ("355", "fra") and time.monotonic() - start < 0.8

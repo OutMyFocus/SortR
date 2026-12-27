@@ -179,6 +179,20 @@ def install(app, web_dir):
     # First of all the checks, before the login (logins.py) and the PIN.
     app.before_request_funcs.setdefault(None, []).insert(0, same_site_only)
 
+    @app.after_request
+    def how_a_browser_may_use_this(resp):
+        """Told with every answer (a page that says something stricter itself keeps that):
+        - not shown inside another site's page, where a click meant for that page could be
+          made to land on a button here (the public demo may be: nothing changes there);
+        - taken as the kind of file it says it is, never guessed to be a script;
+        - not named to the sites its links and pictures come from."""
+        from . import demo
+        if not demo.ON:
+            resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        return resp
+
     @app.before_request
     def guard():
         path = request.path

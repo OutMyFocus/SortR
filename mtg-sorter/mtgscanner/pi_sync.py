@@ -221,9 +221,19 @@ def public_url() -> str | None:
     return clean_site(os.environ.get("MTG_PUBLIC_URL")) or clean_site(_read_json(state_file()).get("site"))
 
 
+def _someone_let_in() -> bool:
+    """Logged in, or past the PIN lock where there are no accounts (no lock: everyone is)."""
+    if accounts.enabled():
+        return accounts.user_from_token(request.cookies.get(accounts.COOKIE)) is not None
+    from . import security
+    return security.has_valid_cookie()
+
+
 def learn_site():
-    """A page reached through the Cloudflare tunnel: that's the address people use."""
-    if not remote_url() or "CF-Connecting-IP" not in request.headers:
+    """A page reached through the Cloudflare tunnel: that's the address people use. Only from
+    someone who is let in: anyone on the home network can ask the server directly and say they
+    came through a tunnel from any address, and the Pi sends its pages to the one learned."""
+    if not remote_url() or "CF-Connecting-IP" not in request.headers or not _someone_let_in():
         return
     site = clean_site("https://" + request.host)
     if not site or site == _learned.get("site"):

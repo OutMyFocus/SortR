@@ -67,8 +67,15 @@ MAX_LEARNED_DISTANCE = 60
 # over the closest different card it read 42, none wrong; the closest other card often
 # trails the right one by only 0.00-0.04, so a smaller lead is only "unsure".
 EMBEDDER = True
-EMBED_MODEL_URL = "https://huggingface.co/HanClinto/milo/resolve/main/model.onnx"
-EMBED_CATALOG_URL = "https://huggingface.co/HanClinto/milo/resolve/main/catalogs/milo1-scryfall-mtg-2026-07-09.npz"
+# One fixed copy of each file (the commit they were tried at), checked after the download:
+# "resolve/main" would be whatever is uploaded there next. To move to a newer network or
+# catalog, change the commit and both sums together (sha256sum of the downloaded file).
+EMBED_COMMIT = "9bcc5e809e936b8c5630d1e7101aae1de1e76621"
+EMBED_MODEL_URL = f"https://huggingface.co/HanClinto/milo/resolve/{EMBED_COMMIT}/model.onnx"
+EMBED_MODEL_SHA256 = "bd13d8d60383c69da04dce261f32e93fdaeaa8fd618fbc991e7385f71b3d45df"
+EMBED_CATALOG_URL = (f"https://huggingface.co/HanClinto/milo/resolve/{EMBED_COMMIT}"
+                     "/catalogs/milo1-scryfall-mtg-2026-07-09.npz")
+EMBED_CATALOG_SHA256 = "c5cb0dc150eb9f5b183396dd25aecaa9efc5ce3d001dd8bef282fcc73ee778be"
 EMBED_THREADS = 2              # 2 was faster than 4 on the Pi 5 with the app running beside it
 EMBED_SURE_MARGIN = 0.07       # lead over the closest other card that makes a read sure (a bare bed reached 0.059)
 EMBED_UNSURE_MARGIN = 0.02     # below this the read isn't even offered as a guess

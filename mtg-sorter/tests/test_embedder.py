@@ -240,3 +240,66 @@ def test_a_name_s_printing_without_a_row_is_left_to_the_fingerprint(net, monkeyp
     assert card is old and far > config.NAME_MAX_DISTANCE
     card, far = card_name._printing_by_network(net, pictures["red"], corners, [old, new])
     assert card is old and far == 0
+
+
+# --- where the network comes from ------------------------------------------------------
+
+class Download:
+    """Stands in for requests.get: hands out `data` in pieces."""
+
+    def __init__(self, data: bytes):
+        self.data, self.asked = data, []
+
+    def __call__(self, url, **kw):
+        self.asked.append(url)
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, size):
+        yield self.data[:3]
+        yield self.data[3:]
+
+
+def test_the_network_is_fetched_as_one_fixed_copy_not_whatever_is_newest():
+    """`resolve/main/` is whatever its author uploads next: a new install would run a file
+    nobody here ever tried. A commit's own address always gives the same file."""
+    import re
+    for url in (config.EMBED_MODEL_URL, config.EMBED_CATALOG_URL):
+        assert re.search(r"/resolve/[0-9a-f]{40}/", url), url
+    for sum_ in (config.EMBED_MODEL_SHA256, config.EMBED_CATALOG_SHA256):
+        assert re.fullmatch(r"[0-9a-f]{64}", sum_)
+
+
+def test_a_download_that_is_not_the_file_this_app_was_made_for_is_thrown_away(tmp_path, monkeypatch):
+    import hashlib
+
+    import requests
+    good = b"the network, as it was tried"
+    dest = tmp_path / "model.onnx"
+    monkeypatch.setattr(requests, "get", Download(b"something else entirely"))
+    with pytest.raises(ValueError, match="isn't the file"):
+        embedder._fetch("https://example.test/model.onnx", dest, hashlib.sha256(good).hexdigest())
+    assert not dest.exists() and not list(tmp_path.iterdir())      # nothing left behind to be loaded later
+    monkeypatch.setattr(requests, "get", Download(good))
+    embedder._fetch("https://example.test/model.onnx", dest, hashlib.sha256(good).hexdigest())
+    assert dest.read_bytes() == good
+
+
+def test_loading_checks_both_files(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    checked = []
+    monkeypatch.setattr(embedder, "_folder", lambda: tmp_path)
+    monkeypatch.setattr(embedder, "_fetch", lambda url, dest, sha256=None: checked.append((dest.name, sha256)))
+    monkeypatch.setattr(embedder, "Embedder", lambda *a: SimpleNamespace(ids=[]))
+    monkeypatch.setattr(embedder, "_embedder", None)         # (put back after the test)
+    monkeypatch.setattr(embedder, "_state", dict(embedder._state))
+    embedder._load()
+    assert checked == [("model.onnx", config.EMBED_MODEL_SHA256), ("catalog.npz", config.EMBED_CATALOG_SHA256)]

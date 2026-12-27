@@ -30,6 +30,14 @@ step() { printf '\n\033[1;33m==> %s\033[0m\n' "$*"; }
 ok()   { printf '    \033[32mok\033[0m  %s\n' "$*"; }
 note() { printf '    \033[33m!!\033[0m  %s\n' "$*"; }
 as_user() { if [ "$(id -un)" = "$USER_NAME" ]; then "$@"; else sudo -u "$USER_NAME" -- "$@"; fi; }
+# Is the Camera Module 3 plugged in? The whole list is read before it's looked through: stopping
+# at the camera's name would cut rpicam-hello off while it still has more to say, which counts
+# as a failure here and would read as "no camera".
+camera_seen() {
+    local list
+    list=$(rpicam-hello --list-cameras 2>&1 || true)
+    grep -q imx708 <<<"$list"
+}
 
 main() {
     if [ "$(id -un)" != "$USER_NAME" ] && [ "$(id -u)" != 0 ]; then
@@ -75,7 +83,7 @@ main() {
     else
         note "raspi-config not found (not Raspberry Pi OS?), skipping I2C"
     fi
-    if rpicam-hello --list-cameras 2>&1 | grep -q imx708; then
+    if camera_seen; then
         ok "camera found (Camera Module 3)"
     elif [ -f "$CONFIG" ] && ! grep -q '^dtoverlay=imx708' "$CONFIG"; then
         # The Pi sometimes misses the Camera Module 3 on its own; naming its driver fixes that.

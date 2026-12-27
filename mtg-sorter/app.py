@@ -21,6 +21,7 @@ import contextlib
 import itertools
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -35,7 +36,8 @@ os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", "60000000")
 
 import cv2
 import numpy as np
-from flask import Flask, Response, abort, jsonify, make_response, request, send_file, send_from_directory
+from flask import Flask, Request, Response, abort, jsonify, make_response, request, send_file, send_from_directory
+from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
 from mtgscanner import camera as cameras_mod, config, deck_finds, embedder, view
 from mtgscanner.printings import FETCH_SECONDS, StockPictures
@@ -193,7 +195,10 @@ def needed_for(name: str) -> list[str]:
 
 
 FRAME_MAX_BYTES = 10 * 1024 * 1024   # the biggest picture a phone may send to /api/frame
+PHOTO_MAX_BYTES = 60 * 1024 * 1024   # the biggest file the Photos tab looks at (a phone's photo is 3 to 15 MB)
 JSON_MAX_BYTES = 32 * 1024 * 1024    # the most a button may send (a long import file is a few MB)
+MOST_SCANNERS_EACH = 8         # phones and computers scanning at once for one person (see browser_camera)
+CAMERA_TOKEN_MAX = 100         # the page makes up 36 letters (a UUID)
 STREAM_RESEND_SECONDS = 2.0    # a still picture is sent again this often (see stream())
 STREAM_GIVE_UP_SECONDS = 10.0  # a stream with no picture at all ends after this long
 LIVE_WAIT_SECONDS = 2.0        # /api/live waits this long for a newer picture before answering
@@ -2135,8 +2140,50 @@ def make_lights():
     return RemoteLights(remote_url()) if remote_url() else Lights()
 
 
+NOT_AN_OBJECT = 'Send a JSON object, like {"name": "..."}'
+
+
+class ObjectRequest(Request):
+    """Every button sends one JSON object ({...}), and every route that reads one counts on
+    it. buttons_send_an_object (in create_app) turns anything else away as it comes in, but
+    not a body labelled as a form: that may be a big file, so it isn't read there. A route
+    that reads such a body as JSON all the same gets an object here, or the sender a "no"."""
+
+    def get_json(self, force=False, silent=False, cache=True):
+        sent = super().get_json(force=force, silent=silent, cache=cache)
+        if isinstance(sent, dict) or (sent is None and silent):
+            return sent
+        abort(make_response(jsonify({"error": NOT_AN_OBJECT}), 400))
+
+
+def _numbers_only(value):
+    """The same answer, with nothing (null) where a number isn't one."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _numbers_only(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_numbers_only(v) for v in value]
+    return value
+
+
+class ReadableJSON(DefaultJSONProvider):
+    """Answers every browser can read. Python writes infinity and "not a number" as Infinity
+    and NaN, which aren't JSON: the page that asked then reads nothing at all. One such
+    number (a price cell another program wrote as "inf") emptied the whole page. It now
+    comes through as nothing (null), and the rest of the answer with it."""
+
+    def dumps(self, obj, **kwargs):
+        try:
+            return super().dumps(obj, allow_nan=False, **kwargs)
+        except ValueError:
+            return super().dumps(_numbers_only(obj), **kwargs)
+
+
 def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights | None = None) -> Flask:
     app = Flask(__name__, static_folder=None)
+    app.request_class = ObjectRequest
+    app.json = ReadableJSON(app)
 
     speed.install(app)  # gzip, "same as before" answers and long-lived scripts; first, so it runs last
     demo.install(app, scanner)  # the public demo (MTG_DEMO=1): sample cards, looking only
@@ -2179,7 +2226,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             except ValueError:
                 return None
         if not isinstance(sent, dict):
-            return jsonify({"error": "Send a JSON object, like {\"name\": \"...\"}"}), 400
+            return jsonify({"error": NOT_AN_OBJECT}), 400
         return None
 
     add_machine_routes(app, machine, WEB)  # the /machine test page
@@ -2242,6 +2289,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     # the camera: those name their own scanner (see browser_camera below) in the X-Scanner
     # header (or ?scanner= for the picture stream), so each phone scans on its own table.
     scanners: dict[str, Scanner] = {}
+    scanners_lock = threading.Lock()   # one new scanner at a time, so the count holds
     app.config["scanners"] = scanners
 
     # With accounts on, someone without the machine permission never gets the machine's
@@ -2621,23 +2669,39 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     # with the token it made up, in the X-Scanner header of everything it asks for.
     # When the page closes (or goes quiet for ten minutes) its scanner is dropped.
 
+    def make_room(me):
+        """One person's scanners stay few. Every page that turns its camera on gets a scanner
+        and a thread of its own, and one that just goes away keeps them for ten minutes: a
+        page stuck reloading (or a script) could fill the server with them. So one more than
+        MOST_SCANNERS_EACH drops the one whose page has sent no picture for the longest."""
+        own = [(t, s) for t, s in list(scanners.items()) if not s.stopped and mine(s) == me]
+        while len(own) >= MOST_SCANNERS_EACH:
+            quietest = max(own, key=lambda ts: getattr(ts[1].source, "quiet_for", lambda: 0.0)())
+            own.remove(quietest)
+            scanners.pop(quietest[0], None)
+            with quietest[1].lock:
+                quietest[1].forget_tracks()
+            quietest[1].stop()
+
     def browser_camera(body):
         token = str(body.get("token") or "")
-        if not token:
+        if not token or len(token) > CAMERA_TOKEN_MAX:
             return jsonify({"error": "Missing camera token"}), 400
         who = str(body.get("who") or "").strip()[:40]
-        sc = scanners.get(token)
-        if sc is not None and not sc.stopped and accounts.enabled() and mine(sc) != accounts.current():
-            refuse("That's someone else's scanner")
-        if sc is None or sc.stopped:
-            source = BrowserSource(token, str(body.get("name") or "")[:40] or None)
-            sc = Scanner(scanner.matcher, scanner.vault, source, scanner.live)
-            sc.captures = scanner.captures    # one log of collected scans for everyone
-            sc.learn = scanner.learn
-            sc.by = sc.account = accounts.current()   # cards go into the phone's person's collection
-            sc.on_stop = lambda gone: scanners.pop(token, None) if scanners.get(token) is gone else None
-            scanners[token] = sc
-            threading.Thread(target=sc.run, name=f"scanner-{token[:8]}", daemon=True).start()
+        with scanners_lock:
+            sc = scanners.get(token)
+            if sc is not None and not sc.stopped and accounts.enabled() and mine(sc) != accounts.current():
+                refuse("That's someone else's scanner")
+            if sc is None or sc.stopped:
+                make_room(accounts.current())
+                source = BrowserSource(token, str(body.get("name") or "")[:40] or None)
+                sc = Scanner(scanner.matcher, scanner.vault, source, scanner.live)
+                sc.captures = scanner.captures    # one log of collected scans for everyone
+                sc.learn = scanner.learn
+                sc.by = sc.account = accounts.current()   # cards go into the phone's person's collection
+                sc.on_stop = lambda gone: scanners.pop(token, None) if scanners.get(token) is gone else None
+                scanners[token] = sc
+                threading.Thread(target=sc.run, name=f"scanner-{token[:8]}", daemon=True).start()
         if "who" in body:
             sc.owner = who
         if "for" in body and accounts.enabled():   # ...or the one an admin picked on the page
@@ -2863,6 +2927,8 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         )
         if changes is None:
             return jsonify({"error": "Send a card id, or verdict saved/ignore"}), 400
+        if not isinstance(body.get("crop"), str):
+            return jsonify({"error": "Send the scan's crop, to say which scan this is"}), 400
         with scanner.lock:
             if not scanner.captures.update(body["crop"], **changes):
                 return jsonify({"error": "That scan isn't in the log"}), 404
@@ -2942,7 +3008,11 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         # "index": which of the uploaded files a result is for (phones name every photo
         # image.jpg, so the page can't go by the name)
         for index, f in enumerate(request.files.getlist("photos")):
-            frame = decode_picture(f.read())
+            data = f.read(PHOTO_MAX_BYTES + 1)   # (no further: a huge file never fills the memory)
+            if len(data) > PHOTO_MAX_BYTES:
+                results.append({"file": f.filename, "index": index, "error": "This file is too big to be a photo"})
+                continue
+            frame = decode_picture(data)
             if frame is None:
                 results.append({"file": f.filename, "index": index, "error": "Couldn't open this file"})
                 continue

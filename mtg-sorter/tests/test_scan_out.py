@@ -54,6 +54,25 @@ def test_a_run_is_taken_off_only_once_and_can_be_put_back(cards):
     assert sum(int(r["Quantity"]) for r in library.read_rows(cards) if r["Name"] == "Bolt") == 3
 
 
+def test_a_sold_card_this_computer_has_no_record_of_still_comes_off_by_its_own_id(cards):
+    """The Pi sorted a card from a set newer than the server's card list: the collection row
+    (copied from the Pi) and the run both carry the card's id, the server just can't look it
+    up. It was reported as "not in the collection" and stayed there."""
+    with cards.open("a") as f:
+        f.write("New Card,1,new,7,normal,id-new,\n")
+    run = {"cards": [{"n": 1, "status": "saved", "id": "id-new", "name": "New Card", "foil": False, "price": 4}]}
+    out = sold.take_off(cards, "r2", sold.read_cards(run, Matcher()))
+    assert out == {"removed": 1, "value": 4.0, "missing": []}
+    assert "New Card" not in [r["Name"] for r in library.read_rows(cards)]
+
+
+def test_a_sold_card_with_no_id_at_all_never_takes_another_card_off(cards):
+    run = {"cards": [{"n": 1, "status": "saved", "name": "Bolt", "foil": False, "price": 2.5}]}
+    out = sold.take_off(cards, "r3", sold.read_cards(run, Matcher()))
+    assert out["removed"] == 0 and out["missing"] == ["Bolt"]
+    assert sum(int(r["Quantity"]) for r in library.read_rows(cards)) == 4
+
+
 def test_the_run_report_has_value_pace_and_bins(tmp_path, monkeypatch):
     monkeypatch.setattr(run_log, "folder", lambda: tmp_path)
     (tmp_path / "20261220-100000").mkdir()

@@ -8,7 +8,8 @@ from app import Scanner, create_app
 from mtgscanner import config
 from mtgscanner.collection import COLUMNS
 from mtgscanner.sets import number_key, spares
-from test_scanner import db  # noqa: F401  (db is a fixture)
+from mtgscanner.vision import fingerprint
+from test_scanner import db, fake_card  # noqa: F401  (db is a fixture)
 
 
 @pytest.fixture(autouse=True)
@@ -23,14 +24,29 @@ def client(db):  # noqa: F811
     return create_app(Scanner(db, None, source=None)).test_client()
 
 
-def write_csv(rows):
+def write_csv(rows, code="TST", set_name="Test Set"):
     """rows: (name, card id, collector number, quantity, foil)"""
     with config.COLLECTION_CSV.open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(COLUMNS)
         for name, card_id, number, n, foil in rows:
-            w.writerow([name, n, "TST", "Test Set", number, "foil" if foil else "normal", "rare", card_id, "1.00", "",
+            w.writerow([name, n, code, set_name, number, "foil" if foil else "normal", "rare", card_id, "1.00", "",
                         "Bulk", "2026-11-01T10:00:00"])
+
+
+def add_set(db, code, set_name, cards):  # noqa: F811
+    """Put cards in the card database: (collector number, card name) each."""
+    picture = fingerprint(fake_card(0))
+    for number, name in cards:
+        db.conn.execute("INSERT INTO cards VALUES (?, ?, ?, ?, ?, 'common', '', 0.25, 1.0, ?)",
+                        (f"{code}-{number}", name, code, set_name, number, picture))
+    db.conn.commit()
+
+
+# A new set the way they are numbered now: its twelve cards, then ten of them again as
+# special versions (borderless, showcase) under higher numbers.
+CREW = [(str(n), f"Officer {n}") for n in range(1, 13)]
+CREW_AGAIN = [(str(12 + n), f"Officer {n}") for n in range(1, 11)]
 
 
 def test_collector_numbers_sort_like_the_set():
@@ -59,6 +75,46 @@ def test_numbers_the_database_lacks_dont_make_a_set_complete(client):
     assert (listed["owned"], listed["percent"], listed["copies"]) == (3, 75.0, 4)
     assert listed["owned"] == page["owned"] == 3
     assert [c["number"] for c in page["cards"] if not c["qty"]] == ["3"]
+
+
+def test_a_set_with_special_versions_counts_its_main_cards(client, db):  # noqa: F811
+    add_set(db, "trk", "Star Set", CREW + CREW_AGAIN)
+    write_csv([("Officer 1", "trk-1", "1", 1, False), ("Officer 2", "trk-2", "2", 2, False),
+               ("Officer 1", "trk-13", "13", 1, True)], "TRK", "Star Set")
+    sets = {s["set"]: s for s in client.get("/api/sets").get_json()["sets"]}
+    star = sets["TRK"]
+    assert (star["total"], star["owned"], star["percent"]) == (22, 3, 13.6)      # every version, as before
+    assert star["main"] == {"total": 12, "owned": 2, "percent": 16.7}            # the set as a binder holds it
+    assert "main" not in sets["TST"]                                             # a set that is only main cards
+
+
+def test_sets_are_listed_by_how_much_of_the_main_set_you_have(client, db):  # noqa: F811
+    add_set(db, "trk", "Star Set", CREW + CREW_AGAIN)
+    add_set(db, "old", "Old Set", [(str(n), f"Relic {n}") for n in range(1, 11)])
+    # 3 of Star Set's 12 main cards (25 %, but only 14 % of its 22 versions), 2 of Old Set's 10 (20 %).
+    with config.COLLECTION_CSV.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(COLUMNS)
+        for code, name, number in [("TRK", "Star Set", "1"), ("TRK", "Star Set", "2"), ("TRK", "Star Set", "3"),
+                                   ("OLD", "Old Set", "1"), ("OLD", "Old Set", "2")]:
+            w.writerow(["A card", 1, code, name, number, "normal", "common", "", "1.00", "", "Bulk", "2026-11-01T10:00:00"])
+    assert [s["set"] for s in client.get("/api/sets").get_json()["sets"]] == ["TRK", "OLD", "TST"]
+
+
+def test_each_card_of_a_set_says_which_part_of_it_it_is(client, db):  # noqa: F811
+    add_set(db, "trk", "Star Set", CREW + CREW_AGAIN)
+    cards = client.get("/api/sets/trk").get_json()["cards"]
+    assert [c["part"] for c in cards] == ["main"] * 12 + ["special"] * 10
+    assert {c["part"] for c in client.get("/api/sets/tst").get_json()["cards"]} == {"main"}
+
+
+def test_the_set_list_follows_cards_added_to_the_card_database(client, db):  # noqa: F811
+    write_csv([("Card 9", "id9", "9", 1, False)])
+    before = client.get("/api/sets").get_json()["sets"][0]
+    assert (before["total"], before["owned"]) == (4, 0)
+    add_set(db, "tst", "Test Set", [("9", "Card 9")])          # build_db.py or a new set filling in
+    after = client.get("/api/sets").get_json()["sets"][0]
+    assert (after["total"], after["owned"]) == (5, 1)
 
 
 def test_empty_collection_has_no_started_sets(client):
