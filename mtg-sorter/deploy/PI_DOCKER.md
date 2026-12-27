@@ -31,7 +31,7 @@ To go back to running from the git copy: `mtg docker off`.
 | Piece | What it does |
 |---|---|
 | `mtg-sorter-docker.service` | Installed as `mtg-sorter.service`. Runs the image with `--privileged` (camera, I2C servo board, GPIO feeder, SPI lights, `vcgencmd`) and `--network host` |
-| `update-docker.sh` | `update.sh` hands over to it. Every 5 minutes: pulls the newest image; if it's new, restarts with it; if that doesn't start, goes back to the image that did |
+| `update-docker.sh` | `update.sh` hands over to it. Every 5 minutes: pulls the newest image; if it's new, restarts with it; if that doesn't start, goes back to the image that did. While a sort run is going it waits (`sort-running.sh`) |
 | `mtg-sorter-host.path`, `mtg-sorter-host` | The app can't use sudo inside the container. For Restart, Reboot, Update now, logs, Wi-Fi and SPI it drops a file in `data/host/`, and the Pi runs the job through `mtg-sorter-admin` (the same fixed list of jobs as before) |
 | `/etc/mtg-sorter/docker` | The switch. While it exists, `install.sh` installs the Docker versions of the services |
 

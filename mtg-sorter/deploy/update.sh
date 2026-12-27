@@ -8,6 +8,8 @@
 #      changed, and restarts the app.
 #   3. Checks the app answers afterwards. If the new version doesn't start, it goes back to
 #      the version that worked and skips that commit until a newer one arrives.
+# While a sort run is going it does none of this, and looks again 5 minutes later
+# (sort-running.sh). Update now goes ahead anyway.
 # What happened is written to data/update_status.json for the Maintenance page.
 # Your card database and collection (mtg-sorter/data/) aren't in git, so a pull never touches them.
 set -euo pipefail
@@ -48,6 +50,13 @@ main() {
         exec bash "$APP/deploy/update-docker.sh"
     fi
     cd "$REPO"
+
+    # A sort run is going: leave everything alone and look again in 5 minutes. Update now (a
+    # person asking) goes ahead anyway.
+    if [ ! -e "$FORCE" ] && [ ! -e "$RETRY" ] && bash "$APP/deploy/sort-running.sh"; then
+        echo "A sort run is going, so updates wait until it's done."
+        exit 0
+    fi
 
     # 1. System files, every run, so changes to them arrive even without a new commit.
     installed=$(bash "$APP/deploy/install.sh" || echo "install.sh failed")

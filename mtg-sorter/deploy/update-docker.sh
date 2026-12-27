@@ -10,6 +10,8 @@
 #      restarts the app with it.
 #   3. Checks the app answers. If it doesn't, goes back to the image that worked and skips
 #      the new one until a newer one comes out.
+# While a sort run is going it does none of this, and looks again 5 minutes later
+# (sort-running.sh). Update now goes ahead anyway.
 # What happened is written to data/update_status.json for the Maintenance page.
 set -euo pipefail
 
@@ -49,6 +51,13 @@ app_answers() {
 }
 
 main() {
+    # A sort run is going: leave everything alone and look again in 5 minutes. Update now (a
+    # person asking) goes ahead anyway.
+    if [ ! -e "$FORCE" ] && [ ! -e "$RETRY" ] && bash "$APP/deploy/sort-running.sh"; then
+        echo "A sort run is going, so updates wait until it's done."
+        exit 0
+    fi
+
     # Asked for by a person? Read once, so a leftover can't make a later timer run retry.
     retry=0
     if [ -e "$FORCE" ] || [ -e "$RETRY" ]; then retry=1; fi
@@ -77,6 +86,12 @@ main() {
     fi
     if [ -e "$BAD" ] && [ "$(cat "$BAD")" = "$new" ] && [ "$retry" = 0 ]; then
         exit 0   # this image already failed to start; wait for a newer one (or Update now)
+    fi
+
+    # The download can take minutes: a run may have started meanwhile.
+    if [ "$retry" = 0 ] && bash "$APP/deploy/sort-running.sh"; then
+        echo "A new image is ready, but a sort run is going: it goes in once the run is done."
+        exit 0
     fi
 
     docker tag "$IMAGE" "$RUN"

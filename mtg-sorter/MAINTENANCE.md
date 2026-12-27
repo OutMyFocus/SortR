@@ -163,7 +163,8 @@ SSH in from PowerShell on your PC: `ssh nic@mtgsorter.local` (or `ssh nic@10.0.0
 - `deploy/setup.sh` sets up or repairs the Pi. It's safe to run any time.
 - `deploy/update.sh` runs every 5 minutes (`mtg-sorter-update.timer`). It installs the
   system files (`deploy/install.sh`), pulls `main`, restarts the app, and rolls back if the app
-  doesn't come up. It writes what happened to `data/update_status.json`.
+  doesn't come up. It writes what happened to `data/update_status.json`. While a sort run is
+  going (or paused), it waits and looks again 5 minutes later. Update now doesn't wait.
 - In Docker mode (`mtg docker on`), `deploy/update.sh` hands over to `deploy/update-docker.sh`,
   which pulls the server's newest image instead of `main`. The app in the container can't use
   sudo, so it asks the Pi for root jobs by leaving a file in `data/host/`. See
