@@ -382,7 +382,7 @@ def clean_cond(c, where) -> dict:
     elif f == "finds":
         kinds = c.get("kinds")
         kinds = kinds if isinstance(kinds, list) else deck_finds.KINDS
-        out.update(deck=_text(c.get("deck"), 60), kinds=[k for k in deck_finds.KINDS if k in kinds])
+        out.update(deck=_text(c.get("deck"), 120), kinds=[k for k in deck_finds.KINDS if k in kinds])
     elif f == "wishlist":
         _keep_names(c, out)
     elif f == "copies":
@@ -395,6 +395,26 @@ def clean_cond(c, where) -> dict:
     elif f == "edhrec":
         n = _num(c.get("max", 1000), f"{where}: the rank", whole=True)
         out["max"] = 1000 if n is None else n
+    return out
+
+
+def _members(rules: dict) -> set[str]:
+    """The other members whose decks a rule that's on finds cards for."""
+    return {who for r in rules.get("rules", []) if r.get("on", True) for c in r.get("conds", [])
+            if c["f"] == "finds" and (who := deck_finds.member_of(c["deck"])[0])}
+
+
+def from_page(data) -> dict:
+    """clean(), for rules sent by someone. Only the owner looks into other members' decks: a
+    rule for them that the owner didn't save already is refused from anyone else."""
+    from . import accounts
+    out = clean(data)
+    me = accounts.manager() or accounts.current()
+    if me and me != accounts.owner():
+        def theirs(rules):
+            return {c["deck"] for r in rules["rules"] for c in r["conds"] if c["f"] == "finds" and c["deck"].startswith("@")}
+        if theirs(out) - theirs(load()):
+            raise ValueError("Only the owner can sort for other members' decks")
     return out
 
 
@@ -586,7 +606,7 @@ def _tell_saved() -> str | None:
 
 
 def save(data) -> dict:
-    rules = clean(data)
+    rules = from_page(data)
     rules.pop("finds", None)
     path = rules_file()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -675,6 +695,7 @@ class Ask:
         # here when it didn't come with the rules), whether this card is in the collection
         # already, and what the run found for the decks before it
         self._finds, self.owned, self.taken = finds, owned, taken
+        self._live_finds = False         # looked up here, so other members' decks can be too
         self._facts = None
         self.key = name_key(getattr(card, "name", ""))
 
@@ -687,6 +708,10 @@ class Ask:
     def deck_find(self, kinds, deck="") -> dict | None:
         if self._finds is None:
             self._finds = _finds_now()
+            self._live_finds = True
+        who = deck_finds.member_of(deck)[0]
+        if who and self._live_finds and who not in self._finds.get("others", {}):
+            self._finds = with_members(self._finds, {who})
         return deck_finds.find(self.card, self.foil, self.price, self._finds, kinds, deck, self.owned,
                                self.taken, self.live)
 
@@ -824,6 +849,27 @@ def _finds_now() -> dict:
         return {}
 
 
+def with_members(finds: dict, members: set[str]) -> dict:
+    """These finds with what those members' decks could use (deck_finds.for_member)."""
+    others = dict(finds.get("others") or {})
+    for who in sorted(members):
+        try:
+            others[who] = deck_finds.for_member(who)
+        except Exception:
+            log.exception("Working out what %s's decks could use failed", who)
+    return {**finds, "others": others}
+
+
+def said_find(rules: dict, n: int | None, ask) -> dict | None:
+    """What a sorted card is good for (deck_finds.find): the other member's deck that rule `n`
+    took it for, else one of your own decks."""
+    for c in rules["rules"][n - 1]["conds"] if n else []:
+        if c["f"] == "finds" and not c["not"] and c["deck"].startswith("@"):
+            if found := ask.deck_find(c["kinds"], c["deck"]):
+                return found
+    return ask.deck_find(deck_finds.KINDS)
+
+
 def no_finds(rules: dict) -> dict:
     """These rules for a proxy: nothing a deck is looking for."""
     return {**rules, "finds": {}}
@@ -926,8 +972,10 @@ def resolve(rules: dict, collection: Path | None = None) -> dict:
             elif c["f"] == "copies" and "owned" not in c and collection is not None:
                 c["owned"] = dict(owned_counts(collection))
     if "finds" not in out:      # also without a rule for them: the run says what it finds
-        finds = _finds_now()
-        if finds.get("decks"):
+        finds, members = _finds_now(), _members(out)
+        if members:
+            finds = with_members(finds, members)
+        if finds.get("decks") or members:
             out["finds"] = finds
     return out
 
