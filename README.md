@@ -21,16 +21,8 @@
   <a href="#what-the-machine-does">The machine</a> · <a href="#what-the-app-does">The app</a> · <a href="#try-it">Try it</a> · <a href="#how-it-fits-together">How it works</a> · <a href="mtg-sorter/DEVLOG.md">How it was built</a>
 </p>
 
-<table>
-  <tr>
-    <td width="31%"><img src="docs/sorter_drop.gif" alt="The sorter tips a card into bin 1"></td>
-    <td width="69%"><img src="docs/screenshots/scanner.webp" alt="The Scanner page reading a foil card lying in the sorter: its name, set, number and price"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>The sorter tipping a card into bin 1</sub></td>
-    <td align="center"><sub>A shiny foil lying in the sorter, read down to its set and number, with today's store prices</sub></td>
-  </tr>
-</table>
+<p align="center"><img src="docs/screenshots/scanner.webp" alt="The Scanner page reading a foil card lying in the sorter: its name, set, number and price" width="820"></p>
+<p align="center"><sub>A shiny foil lying in the sorter, read down to its set and number, with today's store prices</sub></p>
 
 <table align="center">
   <tr>
