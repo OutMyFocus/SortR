@@ -1334,8 +1334,9 @@ class SortRun:
                 mine = {**rules, "wanted": {}, "finds": {}} if proxy else rules
                 bin_no, label = sort_rules.pick(shown, foil, price, mine, self.taken, copy,
                                                 live, owned, self.found, self.filled)
+                hit = (sort_rules.rule_for(shown, foil, price, mine, copy, live, owned, self.found, self.filled)
+                       if mine.get("rules") else None)
                 if not wanted and not self._other_set(shown) and sort_rules.fills(rules):
-                    hit = sort_rules.rule_for(shown, foil, price, mine, copy, live, owned, self.found, self.filled)
                     ask = sort_rules.Ask(shown, foil, price, copy, live, mine.get("finds"), owned, self.found, self.filled)
                     with self.lock:         # (the page may start a deck's count again meanwhile)
                         deck = deck_fill.note(mine, hit, ask, self.filled)
@@ -1343,8 +1344,11 @@ class SortRun:
                         card["fills"] = deck
                         deck_fill.save(self.filled)
                 # What it could do for one of the decks, whatever bin it goes to: the page says so
-                find = None if proxy else deck_finds.find(shown, foil, saved.get("price"), rules.get("finds"),
-                                                          owned=owned, taken=self.found, live=live)
+                find = None
+                if not proxy:
+                    ask = sort_rules.Ask(shown, foil, price, copy, live, rules.get("finds") or {}, owned, self.found, self.filled)
+                    hit = None if wanted or self._other_set(shown) else hit
+                    find = sort_rules.said_find(rules, hit, ask)
                 if find:
                     deck_finds.note(self.found, shown, find)
                     card["find"], card["find_kind"] = find["text"], find["kind"]

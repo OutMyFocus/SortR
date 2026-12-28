@@ -160,12 +160,20 @@
     rarity: ["Rarity", { values: [] }, "Card"], set: ["Set", { values: [] }, "Card"],
     name: ["Name", { mode: "contains", text: "" }, "Card"], text: ["Rules text has", { text: "" }, "Card"],
     format: ["Format", { format: "commander", status: "legal" }, "Play"], deck: ["My decks", { deck: "", how: "list" }, "Play"],
-    finds: ["Good finds for my decks", { deck: "", kinds: ["missing", "nicer", "swap"] }, "Play"],
+    finds: ["Good finds for decks", { deck: "", kinds: ["missing", "nicer", "swap"] }, "Play"],
     wishlist: ["On my wishlist", {}, "Play"], edhrec: ["EDHREC rank", { max: 1000 }, "Play"], gc: ["Game Changer", {}, "Play"],
   };
   const NEEDS_LIST = new Set(["identity", "type", "typeline", "mv", "format", "text", "edhrec", "gc"]);
   const FINDS = { missing: "missing from the deck", nicer: "nicer copy", swap: "better card to swap in" };
-  const deckOptions = c => opt("", "any of my decks", c.deck) + info.decks.map(d => opt(d.id, d.name, c.deck)).join("") + (c.deck && !info.decks.some(d => d.id === c.deck) ? opt(c.deck, "A deck that's gone", c.deck) : "");
+  // My decks, then (for the owner) every other member's: "@kim" is any of Kim's decks, "@kim/id" one.
+  const members = () => info.members || [];
+  const memberDecks = () => members().flatMap(m => [["@" + m.username, `any of ${m.name}'s decks`], ...m.decks.map(d => [`@${m.username}/${d.id}`, `${m.name}'s ${d.name}`])]);
+  const known = id => info.decks.some(d => d.id === id) || memberDecks().some(([v]) => v === id);
+  const goneName = id => id.startsWith("@") ? "another member's deck" : "a deck that's gone";
+  const deckOptions = c => { const mine = opt("", "any of my decks", c.deck) + info.decks.map(d => opt(d.id, d.name, c.deck)).join("");
+    return (members().length ? `<optgroup label="My decks">${mine}</optgroup>` : mine)
+      + members().map(m => `<optgroup label="${esc(m.name)}'s decks">${opt("@" + m.username, `any of ${m.name}'s decks`, c.deck)}${m.decks.map(d => opt(`@${m.username}/${d.id}`, d.name, c.deck)).join("")}</optgroup>`).join("")
+      + (c.deck && !known(c.deck) ? opt(c.deck, goneName(c.deck), c.deck) : ""); };
   const COLOR_MODES = { any: "has any of", all: "has all of", exact: "is exactly", within: "fits inside", group: "main color is" };
   const FORMAT_NAMES = { standard: "Standard", pioneer: "Pioneer", modern: "Modern", legacy: "Legacy", vintage: "Vintage", pauper: "Pauper",
     commander: "Commander", brawl: "Brawl", historic: "Historic", premodern: "Premodern", oathbreaker: "Oathbreaker" };
@@ -175,7 +183,7 @@
   const num = (k, v, ph, step = 1) => `<input class="field" type="number" min="0" step="${step}" data-c="${k}" placeholder="${ph}" value="${v ?? ""}">`;
   const chips = (k, list, have, label = x => x, dot) => `<span class="chips">${list.map(x => `<button type="button" class="chip" data-chip="${k}" data-v="${esc(x)}" aria-pressed="${have.includes(x)}">${dot ? `<i style="background:var(--mana-${x})"></i>` : ""}${esc(label(x))}</button>`).join("")}</span>`;
   const colorChips = c => chips("colors", ["W", "U", "B", "R", "G", "C"].concat(c.mode === "group" || c.mode === "any" ? ["M"] : []), c.colors, x => COLOR_NAMES[x], true);
-  const deckName = id => (info.decks.find(d => d.id === id) || {}).name || "a deck that's gone";
+  const deckName = id => (info.decks.find(d => d.id === id) || {}).name || (memberDecks().find(([v]) => v === id) || [])[1] || goneName(id);
 
   function editor(c) {
     switch (c.f) {
@@ -198,7 +206,7 @@
         (info.decks.length ? "" : `<span class="muted">No decks saved yet: add them on the Decks page.</span>`) +
         (c.how === "list" && !c.not && !piles() ? `<button type="button" class="chip" data-fill aria-pressed="${!!c.fill}" title="Counts the copies the sorter drops for the deck. Once it has as many as its list says, the rest go by the next rules">Stop when the deck has them all</button>` : "");
       case "finds": return chips("kinds", Object.keys(FINDS), c.kinds, x => FINDS[x]) + `<span class="muted">for</span><select class="field" data-c="deck">${deckOptions(c)}</select>` +
-        `<span class="muted">${info.decks.length ? "Nicer means special art or foil, or worth a lot more. Better cards to swap in are for Commander decks." : "No decks saved yet: add them on the Decks page."}</span>`;
+        `<span class="muted">${c.deck.startsWith("@") ? "Goes by the cards they own. A card your own decks still need stays with you. Better cards to swap in are for Commander decks." : info.decks.length ? "Nicer means special art or foil, or worth a lot more. Better cards to swap in are for Commander decks." : "No decks saved yet: add them on the Decks page."}</span>`;
       case "copies": return `<span class="muted">more than</span>${num("over", c.over, "4")}<span class="muted">of the same card: copy ${(c.over ?? 4) + 1} and up</span>`;
       case "edhrec": return `<span class="muted">in the top</span>${num("max", c.max, "1000")}`;
       case "noprice": return `<span class="muted">tokens, very old or odd printings</span>`;

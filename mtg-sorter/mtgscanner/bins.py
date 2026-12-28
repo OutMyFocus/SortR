@@ -88,6 +88,21 @@ def add_bins_routes(app, scanner, web_dir):
             rows = read_rows(accounts.collection_csv())
         return holdings(rows, scanner.matcher, scanner.vault, getattr(scanner, "live", None))
 
+    def members() -> list[dict]:
+        """The other members with their decks, for the owner's rules (good finds for them)."""
+        me = accounts.manager() or accounts.current()
+        if not me or me != accounts.owner():
+            return []
+        out = []
+        for who in accounts.usernames():
+            if who == accounts.current():
+                continue
+            with accounts.acting_as(who):
+                theirs = [{"id": d["id"], "name": d.get("name") or "Untitled deck"} for d in decks.load_decks()]
+            if theirs:
+                out.append({"username": who, "name": accounts.public(who)["name"], "decks": theirs})
+        return out
+
     def answer(rules=None, run=None):
         rules = rules or sort_rules.load()
         piles = sort_rules.whose() != sort_rules.MACHINE
@@ -122,6 +137,7 @@ def add_bins_routes(app, scanner, web_dir):
             "fallback_tray": None if piles else SortRun.tray_for(rules, 0),
             "decks": [{"id": k, "name": d["name"], "ci": d["ci"], "cards": len(d["names"])}
                       for k, d in sort_rules.deck_info().items()],
+            "members": members(),
             "wishlist": len(wishlist.load_items()),
             # after a save: "following" when a sort run that is going took the new rules
             "run": run,
@@ -135,7 +151,7 @@ def add_bins_routes(app, scanner, web_dir):
         js = body()
         try:
             rules = (sort_rules.preset(js["preset"], js.get("wanted")) if js.get("preset")
-                     else sort_rules.clean(js))
+                     else sort_rules.from_page(js))
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         return answer(rules)
@@ -179,7 +195,7 @@ def add_bins_routes(app, scanner, web_dir):
         from .sorting import card_price
         js = body()
         try:
-            rules = sort_rules.clean(js["rules"]) if isinstance(js.get("rules"), dict) else sort_rules.load()
+            rules = sort_rules.from_page(js["rules"]) if isinstance(js.get("rules"), dict) else sort_rules.load()
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         card = lookup(scanner, str(js.get("id") or ""))
@@ -204,7 +220,7 @@ def add_bins_routes(app, scanner, web_dir):
             "name": card.name, "set": (card.set_code or "").upper(), "foil": foil, "price": price,
             "bin": tray, "label": rules["names"].get(str(tray), label), "rule": hit, "wanted": wanted,
             # what it could do for a deck: "Nicer copy for Dragons: special art"
-            "find": (sort_rules.Ask(card, foil, price, live=live, owned=owned).deck_find(sort_rules.deck_finds.KINDS) or {}).get("text"),
+            "find": (sort_rules.said_find(rules, hit, sort_rules.Ask(card, foil, price, live=live, owned=owned)) or {}).get("text"),
             "type": facts.get("type") or "", "token": bool(facts.get("token")), "known": bool(facts.get("known")),
         })
 

@@ -65,8 +65,8 @@ def check(run: dict, rules: dict, scanner, owned: dict | None = None) -> dict:
         n = None if wanted else sort_rules.rule_for(card, foil, price, use, copy, live, True, found, filled)
         bin_no = SortRun.tray_for(rules, sort_rules.pick(card, foil, price, use, taken, copy, live, True,
                                                         found, filled)[0])
-        find = None if proxy else sort_rules.deck_finds.find(card, foil, price, rules.get("finds"), owned=True,
-                                                             taken=found, live=live)
+        find = None if proxy else sort_rules.said_find(
+            rules, n, sort_rules.Ask(card, foil, price, copy, live, rules.get("finds") or {}, True, found, filled))
         if find:
             sort_rules.deck_finds.note(found, card, find)
         if wanted:
@@ -216,7 +216,7 @@ def add_check_routes(app, scanner, machine, own_run):
         js = js if isinstance(js, dict) else {}
         sort_rules.use(sort_rules.MACHINE)
         try:
-            rules = sort_rules.clean(js["rules"]) if isinstance(js.get("rules"), dict) else sort_rules.load()
+            rules = sort_rules.from_page(js["rules"]) if isinstance(js.get("rules"), dict) else sort_rules.load()
         except ValueError as e:
             return jsonify(error=str(e)), 400
         try:

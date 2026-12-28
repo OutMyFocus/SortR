@@ -17,6 +17,10 @@ swap in". Three kinds, looked for in this order:
 Which of your copies sits in the deck isn't known, so "nicer" doesn't guess: a card counts
 when it would be among the best copies you own, as many as your decks play.
 
+A rule can also look for another member's decks ("@name" for all of theirs, "@name/deck id"
+for one), so the owner can sort out cards that help them (for_member). Missing and nicer then
+go by the cards that member owns. A card the decks here still need is never given away.
+
 for_rules() works it all out for whoever is acting, as plain data: a sort run on the Pi
 gets it with the rules (sort_rules.resolve), as the decks, the collection and EDHREC's
 lists live on the server. find() answers for one card.
@@ -291,8 +295,39 @@ def for_rules() -> dict:
     return out
 
 
+def member_of(deck) -> tuple[str, str]:
+    """(username, deck id) of a deck condition for another member's decks: "@kim/abc" is
+    ("kim", "abc"), "@kim" is ("kim", "") for any of them. ("", deck) for your own."""
+    deck = str(deck or "")
+    if not deck.startswith("@"):
+        return "", deck
+    who, _, deck_id = deck[1:].partition("/")
+    return who, deck_id
+
+
+def for_member(username: str) -> dict:
+    """for_rules() for a member's decks, each named as theirs ("Kim's Dragons"). "mine" when
+    the cards being sorted go to that member anyway. Empty when there's no such account."""
+    if not accounts.enabled() or username not in accounts.usernames():
+        return {}
+    mine = username == accounts.current()
+    with accounts.acting_as(username):
+        out = for_rules()
+    name = accounts.public(username)["name"]
+    return {**out, "decks": {k: f"{name}'s {v}" for k, v in out["decks"].items()}, "mine": mine}
+
+
 def clean(data) -> dict:
     """for_rules() as it came over the network: anything out of shape is left out."""
+    out = _clean(data)
+    others = data.get("others") if isinstance(data, dict) else None
+    if isinstance(others, dict):
+        out["others"] = {str(who)[:60]: _clean(v) | {"mine": isinstance(v, dict) and v.get("mine") is True}
+                         for who, v in list(others.items())[:200]}
+    return out
+
+
+def _clean(data) -> dict:
     def num(v):
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     data = data if isinstance(data, dict) else {}
@@ -334,11 +369,26 @@ def _said(ids: list[str], names: dict) -> str:
 def find(card, foil: bool, price, finds: dict | None, kinds=KINDS, deck: str = "", owned: bool = False,
          taken: dict | None = None, live=None) -> dict | None:
     """What this card could do for a deck: {"kind", "text", "decks" (ids), "copy"}, or None.
-    `deck`: only this one. `owned`: this very card is in the collection already (it's being
+    `deck`: only this one, or another member's (member_of; the answer then has "who"). `owned`: this very card is in the collection already (it's being
     sorted again, or listed). `taken`: {name key: [copies]} found earlier in this run (note)."""
     if card is None or not finds:
         return None
     key = name_key(getattr(card, "name", ""))
+    who, deck_id = member_of(deck)
+    if who:
+        theirs = (finds.get("others") or {}).get(who)
+        if not theirs:
+            return None
+        if theirs.get("mine"):
+            return find(card, foil, price, theirs, kinds, deck_id, owned, taken, live)
+        mine = (finds.get("cards") or {}).get(key)
+        if mine:
+            got = sum(1 for x in (taken or {}).get(key) or [] if x[4] != "swap")
+            if sum(x[4] for x in mine["copies"]) + got + (0 if owned else 1) <= mine["need"]:
+                return None        # a deck here plays it, and there's no copy to spare
+        before = {key: (taken or {}).get(f"@{who} {key}") or []}
+        found = find(card, foil, price, theirs, kinds, deck_id, False, before, live)
+        return found and {**found, "who": who}
     names, before = finds.get("decks") or {}, (taken or {}).get(key) or []
     c = (finds.get("cards") or {}).get(key)
     if c is not None and (not deck or deck in c["decks"]):
@@ -375,4 +425,5 @@ def find(card, foil: bool, price, finds: dict | None, kinds=KINDS, deck: str = "
 
 def note(taken: dict, card, found: dict):
     """A run found this card for a deck: the next copy of it counts from there."""
-    taken.setdefault(name_key(card.name), []).append(found["copy"])
+    key = name_key(card.name)
+    taken.setdefault(f"@{found['who']} {key}" if found.get("who") else key, []).append(found["copy"])
