@@ -11,7 +11,7 @@ It has three parts, built in this order:
 | 2. Raspberry Pi + camera rig | Same software on a Pi 5 with Camera Module 3 and light bars | **Done** (the Pi can run the same Docker image as the server: [`deploy/PI_DOCKER.md`](deploy/PI_DOCKER.md)) |
 | 3. Feeder & sorter, Mk1 | Feeder, scan bed, tilting tray and trapdoors in the enclosure | Built and tested; out of service since its tilting bed broke on 2026-11-09 |
 | 4. Sorter Mk2 | Screwless rebuild: slide-in modules, 4 bins, 450-card magazine | Built and run; retired on 2026-11-26 in favour of the Mault sorter. Kept for reference: [`hardware/mk2/MK2.md`](hardware/mk2/MK2.md) |
-| 5. Mault sorter | The open Mault design (two modules, 4 bins + end bin), driven by the Pi and SortR with the Mk2's electronics | **Current machine**, being printed: [`hardware/mault/MAULT.md`](hardware/mault/MAULT.md). Servo moves and test buttons are in; full sort runs follow once it is built |
+| 5. Mault sorter | The open Mault design (two modules, 4 bins + end bin), driven by the Pi and SortR with the Mk2's electronics | **Current machine**, built and sorting about 300 cards an hour: [`hardware/mault/MAULT.md`](hardware/mault/MAULT.md) |
 
 **How it was built:** the week-by-week development log is in [DEVLOG.md](DEVLOG.md).
 

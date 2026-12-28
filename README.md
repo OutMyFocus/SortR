@@ -17,59 +17,133 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/tour.gif" alt="A tour of SortR: the Home page, the Collection page and the Bins rule builder" width="900">
-</p>
-
-<p align="center">
   <b>Free and open source.</b> No card limits, no ads, no subscription, and your collection stays on your own computer.<br>
-  <a href="#try-it">Try it</a> · <a href="#quick-start">Install it</a> · Coming from ManaBox, Moxfield, Archidekt, Deckbox, Dragon Shield or a spreadsheet? Bring your list in on the Collection page.
+  <a href="#what-the-machine-does">The machine</a> · <a href="#what-the-app-does">The app</a> · <a href="#try-it">Try it</a> · <a href="#how-it-fits-together">How it works</a> · <a href="mtg-sorter/DEVLOG.md">How it was built</a>
 </p>
-
-## What it does
-
-- **Recognizes any card from a camera picture.** It finds the card, straightens it and
-  fingerprints it with perceptual hashes, then matches it against all 108,000 printings on
-  Scryfall. Reprints with the same art are told apart by comparing the set symbol and the
-  small print.
-- **Prices it in Canadian dollars**, for that exact printing and finish, from Montreal game
-  stores first (Face to Face Games, Card Brawlers, L'Univers de la Carte), then Scryfall's
-  US price at the Bank of Canada's exchange rate.
-- **Sorts the physical cards.** A Raspberry Pi 5 drives the servos of a 3D-printed sorter
-  and drops each card in a bin. What goes in which bin is set with a rule builder (price,
-  colour, type, rarity, the cards your decks need...), no code needed.
-- **Manages the collection** in a web app that works on a computer, a phone (installable,
-  scans with the phone's own camera) and a tablet: collection with charts and exports to
-  Moxfield, ManaBox, Archidekt and TCGplayer, set completion, decks with a Commander deck
-  builder and upgrade paths, wishlist, trade binder, trades between members, a life counter
-  and game log, Magic news, and collector boosters ranked by their chase cards.
-- **Has accounts**: each person gets their own collection, with roles and permissions.
-- **Never loses your cards**: a checked backup every day, before every update and before
-  every restore, the last good one shown on Home, and 30 days of **Recently deleted** to put
-  back a card deleted by mistake.
-- **Helps you sell**: a sell-tiers bin setup (bulk, in-between, list singly, ship tracked),
-  sell lists for Card Kingdom and Mana Pool, and scan-out: run the sold pile through the
-  sorter and it comes off the collection.
-- **Tells you what matters** on your phone, in Discord or through ntfy: wishlist deals,
-  trade offers and the sorter's news.
-- **Looks after itself**: health checks, self-updates and a machine health page. No sorting
-  machine? One switch hides its pages.
 
 <table>
   <tr>
-    <td width="70%"><img src="docs/screenshots/collection.png" alt="Collection page with value chart, breakdown and most valuable cards"></td>
-    <td width="30%"><img src="docs/screenshots/phone_home.png" alt="SortR on a phone"></td>
+    <td width="31%"><img src="docs/sorter_drop.gif" alt="The sorter tips a card into bin 1"></td>
+    <td width="69%"><img src="docs/screenshots/scanner.webp" alt="The Scanner page reading a foil card lying in the sorter: its name, set, number and price"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Collection: value over time, breakdown, most valuable cards</sub></td>
-    <td align="center"><sub>On a phone, installed as an app</sub></td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="docs/screenshots/bins.png" alt="Bins page: rule builder and ready-made setups"></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub>Bins: pick a ready-made setup or build your own rules, and see the split before saving</sub></td>
+    <td align="center"><sub>The sorter tipping a card into bin 1</sub></td>
+    <td align="center"><sub>A shiny foil lying in the sorter, read down to its set and number, with today's store prices</sub></td>
   </tr>
 </table>
+
+<table align="center">
+  <tr>
+    <td align="center"><b>~300 cards an hour</b><br><sub>while it runs</sub></td>
+    <td align="center"><b>546 of 547</b><br><sub>cards read in one long run</sub></td>
+    <td align="center"><b>109,000+</b><br><sub>printings it knows</sub></td>
+    <td align="center"><b>1,700+</b><br><sub>automated tests</sub></td>
+  </tr>
+</table>
+
+## What the machine does
+
+Drop a pile of cards in the hopper and press **Start sorting**. For each card, the sorter:
+
+1. **Feeds** one card under the camera.
+2. **Reads** it: which card, which printing, foil or not.
+3. **Prices** it and checks it against your rules, your decks and your wishlist.
+4. **Tips** it into one of five bins, and feeds the next one.
+
+It takes 10 to 12.5 seconds a card, which is 290 to 345 cards an hour while it runs. A pile of
+1,000 cards is about 3 to 3.5 hours of sorting, plus refilling the hopper and emptying bins.
+
+<p align="center"><img src="docs/screenshots/bins.png" alt="The Bins page: a map of the sorter's five bins and what goes in each" width="820"></p>
+
+- **You decide what goes in each bin.** Build rules from price, color, type, rarity, set, mana
+  value, foil, format, extra copies, your wishlist or the cards a deck needs. Or pick a ready-made setup.
+- **Finds cards for your decks.** It points out a nicer copy of a card you play, a better card to
+  swap in, or one a deck is missing, and can drop them all in a bin of their own.
+- **Fills a deck.** The first 17 Swamps go to the deck, the rest go on to the next bin.
+- **Makes more piles than it has bins.** *Sort in passes* plans every run: eight color piles, or a
+  whole A to Z, by telling you which stack goes back in the hopper.
+- **Handles foils**, cards lying upside down, and sets newer than its catalog. A card it can't read
+  waits for you, and you can name it by hand.
+- **Remembers every run**: what was read, what it's worth, cards an hour, and a picture of every
+  card it couldn't read.
+- **Calls you when it needs you**: on your phone, in Discord or through ntfy.
+- **Has its own remote controls**: a [tablet app](sortr-panel/) and a page for a Kindle, next to the machine.
+
+<details>
+<summary><b>See how Sort in passes plans the runs</b></summary>
+<br>
+<img src="docs/screenshots/sort_in_passes.webp" alt="Sort in passes: eight color piles planned over three runs">
+</details>
+
+It's a 3D-printed machine run by a Raspberry Pi 5, a camera and a handful of small servos. The printed
+parts are the open [Mault](https://mault.xyz/build) design with SortR's own electronics and software:
+[parts, wiring and setup](mtg-sorter/hardware/mault/MAULT.md).
+
+## What the app does
+
+**You don't need the machine.** A phone or a webcam is enough for everything below.
+
+### Scan and price
+
+- Reads **a whole table of cards at once** from a webcam, a phone or photos you already took. Several phones can scan together.
+- Gets **the exact printing**, telling reprints with the same art apart by the set symbol and the small print.
+- Prices **that exact printing and finish**. In Canada, real store prices come first (Face to Face Games,
+  Card Brawlers, L'Univers de la Carte). In the US it's TCGplayer, in Europe Cardmarket, in your own money.
+- Learns from your corrections, and keeps a list of the scans it wasn't sure about for you to check.
+
+### Your collection
+
+<p align="center"><img src="docs/screenshots/collection.webp" alt="The Collection page: cards as pictures with their prices" width="820"></p>
+
+- Search and filter everything, see its value over time, and which cards moved this week.
+- **Knows where each card is**: name your boxes and binders, then ask "where is this card?"
+- Brings your list in from **ManaBox, Moxfield, Archidekt, Deckbox, Dragon Shield, Delver Lens, Helvault, TCGplayer**
+  or a spreadsheet, and exports it back out for the apps most people use.
+- Shows **any set as a binder**, page by page, with the missing cards in grey and what they'd cost.
+
+<p align="center"><img src="docs/screenshots/binder.webp" alt="A set shown as a binder: owned cards in color, missing cards in grey" width="820"></p>
+
+### Decks
+
+<p align="center"><img src="docs/screenshots/deck_upgrades.webp" alt="The Upgrades tab of a goblin deck: which cards to swap, why, and their prices" width="820"></p>
+
+- Paste a decklist and see what you own, what's missing and what it costs to finish.
+- **Upgrade path**: which card to cut, which to add, why, and the price, from three quick swaps to a full tune-up.
+- **Builds Commander decks from the cards you already have**, best first.
+- Checks the mana, the curve, the format's rules and the Commander bracket, finds combos, and shows every token the deck makes.
+- Deals a test hand, keeps earlier versions of the list, and shares a deck with a link.
+
+<details>
+<summary><b>See decks built from your own cards</b></summary>
+<br>
+<img src="docs/screenshots/decks.webp" alt="The Decks page: saved decks, and Commander decks the collection can make">
+</details>
+
+### Boosters, news and card lookup
+
+<p align="center"><img src="docs/screenshots/boosters.webp" alt="The Boosters page: collector packs ranked by their chase cards, with odds and prices" width="820"></p>
+
+- **Is that pack worth it?** Every collector booster ranked by its chase cards, with the odds, what a typical pack holds and what it costs.
+- Look up any Commander card, with its rulings and its price at each Canadian store.
+- Magic news, coming sets, previews and ban announcements in one place.
+
+### Trade, sell and play
+
+- **Trade with friends**: everyone gets their own account and collection, SortR suggests trades that work for both sides, and an accepted trade moves the cards between both collections.
+- **Sell**: sort by selling tier, make lists for Card Kingdom and Mana Pool, then run the sold pile through and it comes off your collection.
+- **Wishlist** with price alerts, and a trade binder to send around.
+- **Play**: a life counter for the table with commander damage, dice and a log of who wins with what.
+
+<p align="center"><img src="docs/screenshots/phone.webp" alt="SortR on a phone: home, collection, decks and the life counter" width="860"></p>
+<p align="center"><sub>On a phone it installs like an app. The screenshots on this page show a sample collection.</sub></p>
+
+### It looks after itself
+
+- A checked backup every day and before every update, and 30 days to bring back a card deleted by mistake.
+- Updates itself, watches its own health and says what needs a look.
+- Runs on your own computer, a home server or a Raspberry Pi. No sorting machine? One switch hides its pages.
+
+Every page is explained in the [full guide](mtg-sorter/README.md).
 
 ## How it fits together
 
@@ -102,14 +176,14 @@ published.
 
 | Part | Built with |
 |---|---|
-| Card recognition | Python, OpenCV, ImageHash (perceptual hashing), NumPy, SQLite fingerprint database |
+| Card recognition | Python, OpenCV, a small neural network (ONNX Runtime), RapidOCR for names, perceptual hashing (ImageHash) as a fallback, SQLite |
 | Web app and API | Flask, vanilla JavaScript, installable web app (PWA) with Web Push notifications |
 | Tablet control panel | React Native (Expo), TypeScript, Node test runner |
 | E-reader page | KOReader plugin in Lua |
 | Machine | Raspberry Pi 5, Camera Module 3, PCA9685 + MG90S servos, TCRT5000 sensors, WS2812B LEDs |
 | Hardware design | OpenSCAD, Bambu Studio projects for a Bambu A1 |
 | Deployment | Docker (amd64 + arm64), GitHub Actions, GitHub Container Registry, Unraid, Cloudflare Tunnel |
-| Tests | pytest (1,000+ tests), Node test runner, TypeScript type check |
+| Tests | pytest (1,700+ tests), Node test runner, TypeScript type check |
 
 ## Repository layout
 
@@ -183,9 +257,9 @@ How the project was built, week by week, with pictures: [DEVLOG.md](mtg-sorter/D
 
 ## Roadmap
 
-- Full sort runs on the Mault sorter with the tilt-flap modules
+- Faster sorting that stays as reliable, and fewer double feeds
 - More bins with a third sorting module
-- Better recognition of foils under glare and of non-English cards
+- Quicker reads of tokens and ad cards, and recognition of non-English cards
 
 ## Feedback and support
 
