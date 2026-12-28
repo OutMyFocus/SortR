@@ -179,7 +179,7 @@
     } else if (!data.store && link) {
       buy = `<div class="pack-buy"><a class="btn ghost" href="${esc(link[1])}" target="_blank" rel="noopener noreferrer">The pack on ${esc(link[0])}${ext}</a></div>`;
     }
-    const fold = `<button class="icon-btn pack-fold" data-fold="${esc(p.key)}" aria-expanded="true" aria-label="Hide the cards of ${esc(p.name)}" title="Hide its cards"><svg aria-hidden="true"><use href="#i-down" /></svg></button>`;
+    const fold = `<button class="icon-btn pack-fold" data-pack="${esc(p.key)}" aria-expanded="true" aria-label="Hide the cards of ${esc(p.name)}" title="Hide its cards"><svg aria-hidden="true"><use href="#i-down" /></svg></button>`;
     const head = `<header class="pack-head"><span class="rank">${n}</span><i class="set-sym" style="${symbol(p.set)}" aria-hidden="true"></i>
       <div class="pack-name"><h3>${esc(p.name)}</h3><small>${p.edition ? esc(p.edition) + " " : ""}Collector Booster${p.released ? " · " + month(p.released) : ""}</small></div>${buy}${fold}</header>`;
     const chips = [`<span class="chip-stat" title="What the cards of one pack are worth together, averaged over many packs."><b>${cash(p.average)}</b> a pack on average${s && s.price ? ` <em>${Math.round(100 * p.average / s.price)}% of its price</em>` : ""}</span>`];
@@ -227,7 +227,7 @@
       if (num) big = `<b>${num}</b><small>${word}</small>`;
     }
     return `<article class="panel pack folded${p.ready ? "" : " waiting"}" data-key="${esc(p.key)}" data-n="${n}">
-      <button class="pack-row${buy ? "" : " no-buy"}${found ? " found" : ""}" data-fold="${esc(p.key)}" aria-expanded="false"${p.ready ? "" : " disabled"}>
+      <button class="pack-row${buy ? "" : " no-buy"}${found ? " found" : ""}" data-pack="${esc(p.key)}" aria-expanded="false"${p.ready ? "" : " disabled"}>
         <span class="rank">${n}</span><i class="set-sym" style="${symbol(p.set)}" aria-hidden="true"></i>
         <span class="pack-name"><b>${esc(p.name)}</b><small>${when ? `<span class="when">${when}</span>` : ""}${buy ? `<span class="buy">${buy}</span>` : ""}</small></span>
         <span class="pack-also">${also}</span>
@@ -281,16 +281,16 @@
   }
 
   $("packs").onclick = e => {
-    const fold = e.target.closest("[data-fold]");
+    const fold = e.target.closest("[data-pack]");
     if (fold) {
-      const key = fold.dataset.fold, el = fold.closest(".pack"), p = data.packs.find(x => x.key === key);
+      const key = fold.dataset.pack, el = fold.closest(".pack"), p = data.packs.find(x => x.key === key);
       if (!p || !el) return;
       if (flipped.has(key)) flipped.delete(key); else flipped.add(key);
       const box = document.createElement("div");
       box.innerHTML = drawPack(p, el.dataset.n);
       const made = box.firstElementChild;
       el.replaceWith(made);                           // only this pack is redrawn: the page stays where it is
-      const again = made.querySelector("[data-fold]"); if (again) again.focus({ preventScroll: true });
+      const again = made.querySelector("[data-pack]"); if (again) again.focus({ preventScroll: true });
       if (unfolded(p) && open.has(key) && (!full[key] || full[key].error)) fetchFull(key);
       return;
     }

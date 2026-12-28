@@ -829,7 +829,8 @@ def test_the_page_is_a_short_list_that_opens_pack_by_pack():
     """Each pack is one row until it is opened. Opening them all is kept on the device it was
     asked on, so a phone doesn't get the long page a computer asked for."""
     js = (WEB / "boosters.js").read_text(encoding="utf-8")
-    assert "data-fold=" in js and 'aria-expanded="false"' in js and 'aria-expanded="true"' in js
+    assert "data-fold" not in js   # style.css hides all but the title of a data-fold panel: every row was blank
+    assert "data-pack=" in js and 'aria-expanded="false"' in js and 'aria-expanded="true"' in js
     kept = re.search(r"const DEVICE_ONLY = /(.+)/;", (WEB / "prefs.js").read_text(encoding="utf-8"))
     assert kept and re.match(kept.group(1), "mtg-boosters-cards")
     assert not re.match(kept.group(1), "mtg-boosters-sort")     # the way to sort still follows the account
