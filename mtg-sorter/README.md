@@ -247,6 +247,7 @@ Then open **http://localhost:5000** in your browser. You get:
   Your saved decks sit at the top of the page as picture tiles, each with its colors, its
   format and how much of it you own. The open deck shows its name and numbers, then one tab
   at a time: **Cards** (as pictures, a list, or by type, where cards are added and removed),
+  **Tokens** (a picture of every token the deck makes, with the cards that make it),
   **Checks**, **Upgrades**, **Test hand** and **Text** (the list itself, to paste or edit).
   A 60-card deck (40 or more, no commander) gets the deck builder too, with its own checks: deck
   size, sideboard of 15 at most, 4 copies at most, and which formats (Standard, Pioneer, Modern,

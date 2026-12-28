@@ -416,6 +416,20 @@ body.modal-open { overflow: hidden; }
 .deck-tabs::-webkit-scrollbar { display: none; }
 .deck-tabs[hidden], .deck-tabs button[hidden], .seg button[hidden] { display: none; }
 .deck-tabs button { white-space: nowrap; padding: 9px 12px; font-weight: 600; }
+.tab-n:empty { display: none; }
+.tab-n { color: var(--muted); font-weight: 650; }
+/* The Tokens tab (tokens.js): a picture of each token, and the cards that make it */
+.tokens { padding: var(--pad); }
+.tokens h4 { margin: 22px 0 6px; font-size: .95rem; }
+.tokens h4 + .sub { margin: 0 0 10px; }
+.tok-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 18px 14px; margin-top: 6px; }
+.tok { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.tok .pic { margin-bottom: 4px; }
+.tok .pic:hover { transform: none; }
+.tok p { margin: 0; font-size: .84rem; line-height: 1.45; }
+.tok .link-btn { margin: 0; padding: 0; min-height: 0; font-size: inherit; }
+.tok-others { margin: 0; padding-left: 18px; line-height: 1.6; }
+@media (max-width: 640px) { .tok-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .deck-pane { display: grid; gap: var(--gap); min-width: 0; }
 .deck-pane[hidden], .deck-add[hidden], .seg[hidden], .groups[hidden] { display: none; }
 .deck-pane > * { min-width: 0; }
@@ -476,7 +490,8 @@ body.modal-open { overflow: hidden; }
   .hstat small:empty { display: none; }
   .hero-top .deck-name { font-size: 1.2rem; }
   .deck-hero.has-art::before { background-size: 100% auto; opacity: .26; -webkit-mask-image: linear-gradient(180deg, #000, transparent 70%); mask-image: linear-gradient(180deg, #000, transparent 70%); }
-  .deck-tabs button { flex: 1 0 auto; padding: 9px 8px; }
+  .deck-tabs button { flex: 1 0 auto; padding: 9px 6px; }
+  .deck-tabs .tab-more { display: none; }   /* six tabs fit across a phone */
   .hand.pics { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .mk-cols { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .deck-pane .toolbar .actions { margin-left: 0; width: 100%; }

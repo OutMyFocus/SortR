@@ -63,6 +63,7 @@ from mtgscanner.bins_check import add_check_routes
 from mtgscanner.decks import add_deck_routes
 from mtgscanner.allocation import add_allocation_routes
 from mtgscanner.combos import add_combo_routes
+from mtgscanner.deck_tokens import add_deck_token_routes
 from mtgscanner.upgrades import add_upgrade_routes
 from mtgscanner.deck_ideas import add_idea_routes
 from mtgscanner.library import add_collection_routes, lookup
@@ -2270,6 +2271,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_allocation_routes(app, scanner)  # which deck uses which copy, and what's still to buy
     add_upgrade_routes(app, scanner)  # the deck builder's upgrade path (EDHREC)
     add_combo_routes(app, scanner)  # the deck builder's combos (Commander Spellbook)
+    add_deck_token_routes(app, scanner)  # the tokens an open deck makes (Scryfall)
     add_idea_routes(app, scanner)  # deck ideas from your own cards
     add_bins_routes(app, scanner, WEB)  # the /bins page
     add_check_routes(app, scanner, machine, run)  # ...the last run held against its rules, decks being filled

@@ -35,7 +35,7 @@ HIDDEN = ("/maintenance", "/machine", "/api/machine", "/lights", "/api/lights", 
           "/api/pi_sync", "/api/training", "/captures/", "/stream.mjpg", "/api/live", "/api/cameras", "/kindle", "/api/lock",
           "/lock", "/join")
 # Buttons that only look, so they work in the demo too.
-LOOKS = ("/api/collection/export", "/api/decks/check", "/api/decks/combos", "/api/decks/ideas/build",
+LOOKS = ("/api/collection/export", "/api/decks/check", "/api/decks/combos", "/api/decks/tokens", "/api/decks/ideas/build",
          "/api/bins/preview", "/api/bins/wanted/list", "/api/piles/preview", "/api/history/export")
 
 

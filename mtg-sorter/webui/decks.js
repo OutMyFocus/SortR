@@ -1,5 +1,5 @@
 // The Decks page: your saved decks on a shelf, and the open deck in tabs (its cards, the
-// checks, upgrades, a test hand, and the list as text). Paste a decklist to see what you
+// tokens they make, the checks, upgrades, a test hand, and the list as text). Paste a decklist to see what you
 // own, what's missing and what it costs. A saved deck keeps its earlier versions, and can
 // be shown to someone without an account through a link.
 (() => {
@@ -176,7 +176,7 @@
   }
   function allowed() {
     if (!hasCards()) return ["list"];
-    return ["cards", ...(builderOn ? ["checks"] : []), ...(builderOn && commanderDeck ? ["upgrades"] : []), ...(builderOn ? ["test"] : []), "list"];
+    return ["cards", "tokens", ...(builderOn ? ["checks"] : []), ...(builderOn && commanderDeck ? ["upgrades"] : []), ...(builderOn ? ["test"] : []), "list"];
   }
   // Show what fits this deck: the builder's tabs need 40 cards or a commander, upgrades a Commander deck (upgrades.js asks which card leads it when the list doesn't say).
   function syncTabs() {

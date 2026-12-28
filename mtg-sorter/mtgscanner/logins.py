@@ -28,7 +28,7 @@ GET_NEEDS = [
 ]
 # Pressing these needs a permission. Ones that only look (export, check, preview) need none.
 POST_NEEDS = {
-    "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/combos", "/api/decks/ideas/build", "/api/bins/preview",
+    "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/combos", "/api/decks/tokens", "/api/decks/ideas/build", "/api/bins/preview",
          "/api/bins/wanted/list", "/api/piles/preview",
          "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs", "/api/push/",
          "/api/place"],

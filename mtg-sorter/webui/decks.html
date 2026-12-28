@@ -72,7 +72,7 @@
       <p class="warn-line" id="rUnknown" hidden></p>
 
       <div class="seg deck-tabs" id="deckTabs" role="group" aria-label="Parts of this deck" hidden>
-        <button data-tab="cards" aria-pressed="true">Cards</button><button data-tab="checks" aria-pressed="false">Checks</button><button data-tab="upgrades" aria-pressed="false">Upgrades</button><button data-tab="test" aria-pressed="false">Test hand</button><button data-tab="list" aria-pressed="false">Text</button>
+        <button data-tab="cards" aria-pressed="true">Cards</button><button data-tab="tokens" aria-pressed="false">Tokens <span class="tab-n" id="tokCount"></span></button><button data-tab="checks" aria-pressed="false">Checks</button><button data-tab="upgrades" aria-pressed="false">Upgrades</button><button data-tab="test" aria-pressed="false">Test<span class="tab-more"> hand</span></button><button data-tab="list" aria-pressed="false">Text</button>
       </div>
 
       <div class="deck-pane" data-pane="cards" hidden>
@@ -105,6 +105,13 @@
         </div>
         <div class="groups" id="bGroups" hidden></div>
         <p class="hint center">Your cards are matched by name, so any printing counts. A card needed in both the main deck and sideboard uses your copies once.</p>
+      </div>
+
+      <div class="deck-pane" data-pane="tokens" hidden>
+        <div class="panel tokens">
+          <div class="panel-head"><h3>Tokens to bring</h3><span class="sub" id="tokSub"></span></div>
+          <div id="tokBody" aria-live="polite"></div>
+        </div>
       </div>
 
       <div class="deck-pane" data-pane="checks" hidden>
@@ -289,6 +296,7 @@ For a Commander deck, put the commander under a Commander line."></textarea>
   <script src="/static/builder.js"></script>
   <script src="/static/upgrades.js"></script>
   <script src="/static/combos.js"></script>
+  <script src="/static/tokens.js"></script>
   <script src="/static/ideas.js"></script>
   <script src="/static/alloc.js"></script>
 </body>
