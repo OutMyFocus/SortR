@@ -21,6 +21,12 @@
   <a href="#what-the-machine-does">The machine</a> · <a href="#what-the-app-does">The app</a> · <a href="#try-it">Try it</a> · <a href="#how-it-fits-together">How it works</a> · <a href="mtg-sorter/DEVLOG.md">How it was built</a>
 </p>
 
+<p align="center">
+  <img src="docs/sorter_cycle.webp" alt="The sorter with its yellow, green and purple bins: a card lands under the camera, is read, and tips off to the left" width="270">
+  <img src="docs/sorter_card_in.webp" alt="Close-up from above: a card slides out of the feeder and stops under the camera" width="360">
+</p>
+<p align="center"><sub>One card at real speed, from the feeder to its bin, and a close-up of a card sliding in under the camera</sub></p>
+
 <p align="center"><img src="docs/screenshots/scanner.webp" alt="The Scanner page reading a foil card lying in the sorter: its name, set, number and price" width="820"></p>
 <p align="center"><sub>A shiny foil lying in the sorter, read down to its set and number, with today's store prices</sub></p>
 
