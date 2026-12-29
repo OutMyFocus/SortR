@@ -368,7 +368,10 @@
                   stroke-linejoin="round" />
               </svg>
             </label>
-            <div class="cam-tools">
+            <div class="cam-tools" id="camTools">
+              <button class="cam-btn cam-tools-btn" id="camToolsBtn" aria-expanded="false" title="Turn, crop and straighten the picture, and where to look for cards">
+                <svg><use href="#i-sliders" /></svg><span>Camera tools</span>
+              </button>
               <button
                 class="cam-btn"
                 id="modeBtn"
@@ -431,14 +434,30 @@
             </div>
           </div>
 
+          <div class="stats" id="stats">
+            <div class="stat panel">
+              <span class="label">Cards this session</span><b id="statCount">0</b>
+            </div>
+            <div class="stat panel">
+              <span class="label">Session value</span><b id="statValue">$0.00</b>
+            </div>
+            <div class="stat panel bins-stat">
+              <span class="label">By bin</span>
+              <div class="bin-bar" id="binBar"></div>
+              <div class="bin-legend" id="binLegend"></div>
+            </div>
+          </div>
+
           <aside class="current panel" id="current">
             <!-- First in the panel: nothing above it grows or shrinks, so Stop sorting never moves under a finger (Nic, 2026-12-14) -->
             <div class="sorter" id="sorter" hidden>
               <button class="btn primary start" id="sortBtn" title="Feed, read and sort every card in the hopper by your Bins rules">
                 <svg><use href="#i-bolt" /></svg><span id="sortBtnText">Start sorting</span>
               </button>
-              <label class="sort-only" title="For cards that are in your collection already: they're read and dropped into their bins, and not saved a second time. Stays on until you untick it"><input type="checkbox" id="sortOnly"> Already in my collection (sort only)</label>
-              <div class="sort-saving" id="sortSaving" role="status"></div>
+              <div class="sort-mode" id="sortMode">
+                <label class="sort-only" title="For cards that are in your collection already: they're read and dropped into their bins, and not saved a second time. Stays on until you untick it"><input type="checkbox" id="sortOnly"> Sort only</label>
+                <div class="sort-saving" id="sortSaving" role="status"></div>
+              </div>
               <div class="sort-saving" id="sortSets" data-mode="sets" role="status"></div>
               <small id="sortInfo">Feeds every card, reads it, saves it and drops it into the bin your <a href="/bins">Bins</a> rules give it.</small>
               <div class="sort-wait" id="sortWait" hidden>
@@ -462,6 +481,17 @@
                 <button class="btn" id="sortAskReview">Review first</button>
                 <button class="btn" id="sortAskAll">Add them all</button>
                 <button class="btn ghost" id="sortAskLeave">Leave them out</button>
+              </div>
+            </div>
+            <!-- While the machine sorts: the card it read last, in place of "On the table" -->
+            <div class="sort-last" id="sortLast" hidden>
+              <div class="sort-last-art" id="sortLastArt"><img id="sortLastImg" alt="" hidden></div>
+              <div class="sort-last-text">
+                <h2 id="sortLastName"></h2>
+                <div class="sub" id="sortLastSet"></div>
+                <div class="price" id="sortLastPrice"></div>
+                <span class="bin" id="sortLastBin"></span>
+                <span class="wanted-tag" id="sortLastWhy" hidden></span>
               </div>
             </div>
             <div class="table-head">
@@ -555,30 +585,21 @@
           </aside>
         </div>
 
-        <div class="stats" id="stats">
-          <div class="stat panel">
-            <span class="label">Cards this session</span><b id="statCount">0</b>
-          </div>
-          <div class="stat panel">
-            <span class="label">Session value</span><b id="statValue">$0.00</b>
-          </div>
-          <div class="stat panel bins-stat">
-            <span class="label">By bin</span>
-            <div class="bin-bar" id="binBar"></div>
-            <div class="bin-legend" id="binLegend"></div>
-          </div>
-        </div>
 
         <div class="panel session">
           <div class="session-head">
             <h3>This session</h3>
+            <div class="seg" id="sessionOrder" role="group" aria-label="Order of the list">
+              <button data-order="new" aria-pressed="true">Newest</button>
+              <button data-order="value" aria-pressed="false">Most valuable</button>
+            </div>
             <div class="actions">
               <button class="btn ghost" id="undoBtn">
                 <svg><use href="#i-undo" /></svg>Undo last
               </button>
-              <a class="btn ghost" id="csvBtn" href="/api/collection.csv"
-                ><svg><use href="#i-download" /></svg>Download CSV</a
-              >
+              <button class="btn ghost" id="sessionCsv" title="Every card of this session with its price, the most valuable first, saved to your collection or not" disabled>
+                <svg><use href="#i-download" /></svg>Save this list
+              </button>
               <a class="btn ghost" href="/collection"
                 ><svg><use href="#i-stack" /></svg>Whole collection</a
               >

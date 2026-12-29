@@ -13,6 +13,8 @@ The page asks for its state several times a second, so it never waits for the Pi
 what is known, and a look at the Pi starts in the background when that is REFRESH old.
 """
 
+import csv
+import io
 import logging
 import threading
 import time
@@ -118,6 +120,7 @@ class SorterSession:
                 "bin_label": c.get("bin_label") or f"Bin {c.get('bin')}",
                 "time": datetime.fromtimestamp(at).strftime("%H:%M:%S") if at else "",
                 "wanted": bool(c.get("wanted")), "needed": [], "find": c.get("find"),
+                "image": f"https://api.scryfall.com/cards/{c['id']}?format=image&version=grid" if len(str(c.get("id") or "")) == 36 else "",
                 "sorter": True, "unsaved": unsaved,
                 "_at": at or (run.get("started_at") or 0) + (c.get("n") or 0),
             })
@@ -131,6 +134,12 @@ def _when(entry: dict) -> float:
         return 0.0
 
 
+def most_valuable(mine: list[dict], rows: list[dict], shown: int) -> list[dict]:
+    """The session's cards worth the most, for the list's "Most valuable" order."""
+    best = sorted([*mine, *rows], key=lambda c: -(c.get("price") or 0))[:shown]
+    return [{k: v for k, v in c.items() if not k.startswith("_")} for c in best]
+
+
 def merge(state: dict, rows: list[dict], shown: int):
     """Put the sorter's cards into a scanner's state, newest first, and count them."""
     if not rows:
@@ -139,6 +148,7 @@ def merge(state: dict, rows: list[dict], shown: int):
     theirs = [(r["_at"], {k: v for k, v in r.items() if k != "_at"}) for r in rows[-shown:]]
     state["session"] = [e for _, e in sorted(theirs[::-1] + mine, key=lambda x: x[0], reverse=True)][:shown]
     state["session_count"] += len(rows)
+    state["session_sorter"] = len(rows)
     state["session_unsaved"] = sum(1 for r in rows if r["unsaved"])
     totals = state["totals"]
     totals["count"] += len(rows)
@@ -146,3 +156,24 @@ def merge(state: dict, rows: list[dict], shown: int):
     for r in rows:
         if r["bin"] is not None:
             totals["bins"][r["bin"]] = totals["bins"].get(r["bin"], 0) + 1
+            totals.setdefault("labels", {})[r["bin"]] = r["bin_label"]
+
+
+CSV_COLUMNS = ["Card", "Set", "Number", "Finish", "Price CAD", "Bin", "Read at", "In a collection", "Proxy"]
+
+
+def to_csv(mine: list[dict], rows: list[dict]) -> str:
+    """The whole session as a file, the most valuable card first: `mine` are the scanner's own
+    saves, `rows` the sorter's cards. With Sort only on, this is where a pile's values are kept
+    (Nic, 2026-12-29)."""
+    cards = [(e, _when(e), True) for e in mine] + [(r, r["_at"], not r["unsaved"]) for r in rows]
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(CSV_COLUMNS)
+    for c, at, saved in sorted(cards, key=lambda x: (-(x[0].get("price") or 0), x[1])):
+        price = c.get("price")
+        w.writerow([c.get("name"), c.get("set"), c.get("number"), "foil" if c.get("foil") else "normal",
+                    "" if price is None else f"{price:.2f}", c.get("bin_label") or c.get("bin"),
+                    datetime.fromtimestamp(at).strftime("%Y-%m-%d %H:%M") if at else "",
+                    "yes" if saved else "no", "yes" if c.get("proxy") else ""])
+    return out.getvalue()

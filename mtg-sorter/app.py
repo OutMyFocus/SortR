@@ -83,7 +83,7 @@ from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify
 from mtgscanner.sort_run import add_sort_run_routes
 from mtgscanner import run_hook
 from mtgscanner.passes import add_passes_routes
-from mtgscanner.sorter_session import SorterSession, merge as merge_session
+from mtgscanner.sorter_session import SorterSession, merge as merge_session, most_valuable, to_csv as session_csv
 from mtgscanner.sorting import card_price, choose_bin
 from mtgscanner.system import ON_PI, add_system_routes
 from mtgscanner.tracking import GONE_AFTER, Track, free_number, is_piece, pair_up
@@ -2501,6 +2501,10 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         s["can_undo"] = bool(s["session"])   # Undo takes back this scanner's own saves, not the sorter's
         if sc is scanner:
             merge_session(s, sorter_session.rows(), SESSION_SHOWN)
+        if request.args.get("list") == "value":   # the list's "Most valuable" order: of all of them
+            with sc.lock:
+                mine = list(sc.session)
+            s["session_top"] = most_valuable(mine, sorter_session.rows() if sc is scanner else [], SESSION_SHOWN)
         s["locked"] = security.enabled()
         if accounts.enabled():   # whose cards this scanner saves into
             whose = accounts.public(sc.account or accounts.owner())
@@ -3087,6 +3091,20 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                     }
                 )
         return jsonify(results)
+
+    @app.get("/api/session.csv")
+    def session_download():
+        """This session's cards with their values, sorted without saving or not."""
+        sc = current()
+        with sc.lock:
+            mine = list(sc.session)
+        rows = sorter_session.rows() if sc is scanner else []
+        if not mine and not rows:
+            return Response("No cards in this session yet.", status=404)
+        # (the mark at the start has Excel read the accents right)
+        return Response("\ufeff" + session_csv(mine, rows), mimetype="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="session-{time.strftime("%Y-%m-%d-%H%M")}.csv"',
+            "Cache-Control": "no-store"})
 
     @app.get("/api/collection.csv")
     def download():

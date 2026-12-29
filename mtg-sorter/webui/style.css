@@ -248,9 +248,9 @@ main, .wrap { animation: page-in .35s var(--ease); }
 @keyframes shimmer { to { transform: translateX(100%); } }
 
 /* live view */
-.live { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); grid-template-areas: "cam card"; gap: var(--gap); }
-:root[data-layout="right"] .live { grid-template-columns: minmax(320px, 1fr) minmax(0, 1.6fr); grid-template-areas: "card cam"; }
-:root[data-layout="stack"] .live { grid-template-columns: 1fr; grid-template-areas: "cam" "card"; max-width: 900px; margin: 0 auto; }
+.live { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); grid-template-areas: "cam card" "stats card"; grid-template-rows: auto 1fr; align-items: start; gap: var(--gap); }
+:root[data-layout="right"] .live { grid-template-columns: minmax(320px, 1fr) minmax(0, 1.6fr); grid-template-areas: "card cam" "card stats"; }
+:root[data-layout="stack"] .live { grid-template-columns: 1fr; grid-template-areas: "cam" "card" "stats"; grid-template-rows: none; max-width: 900px; margin: 0 auto; }
 .camera { grid-area: cam; position: relative; background: var(--panel-solid); border-radius: var(--radius); overflow: hidden; aspect-ratio: 4 / 3;
   border: 1px solid var(--line); box-shadow: var(--shadow); }
 .camera img, .camera video { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -271,6 +271,8 @@ main, .wrap { animation: page-in .35s var(--ease); }
 .card-outline text { fill: var(--ink); font-family: var(--font); font-weight: 700; text-anchor: middle; dominant-baseline: central; user-select: none; }
 /* Slots mode: the boxes you drew, dashed while empty; drawing happens on the overlay. */
 .cam-tools { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: calc(100% - 28px); }
+/* the picture's tools stay folded behind one button, so they don't cover the cards */
+.cam-tools:not(.open) > :not(.cam-tools-btn) { display: none; }
 .cam-btn { display: inline-flex; align-items: center; gap: 7px; height: 33px; padding: 0 12px; border-radius: 999px; color: #fff; font-size: .82rem; font-weight: 550;
   background: rgba(10, 12, 15, .6); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, .12); cursor: pointer;
   transition: background var(--speed), border-color var(--speed), color var(--speed); }
@@ -363,7 +365,22 @@ a.bin { text-decoration: none; }
 .proxy-tag { margin-left: 8px; font-size: .7rem; font-weight: 700; letter-spacing: .04em; color: var(--warn, #b7791f);
   background: color-mix(in oklab, var(--warn, #b7791f) 16%, transparent); border-radius: 999px; padding: 1px 7px; }
 .sorter { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
-.sort-running #cardList, .sort-running #saveBtn, .sort-running .toggles { display: none; }
+.sort-running #cardList, .sort-running #saveBtn, .sort-running .toggles, .sort-running .table-head, .sort-running #emptyCard,
+.sort-running #cardView, .sort-running #collectBtn { display: none; }
+/* the card the machine read last */
+.sort-last { display: grid; grid-template-columns: minmax(130px, 200px) 1fr; gap: 20px; align-items: center; }
+.sort-last[hidden] { display: none; }
+.sort-last-art { aspect-ratio: 63 / 88; border-radius: 4.5% / 3.2%; overflow: hidden; background: var(--raised); }
+.sort-last-art.empty { border: 2px dashed var(--line-strong); }
+.sort-last-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sort-last-art img[hidden] { display: none; }
+.sort-last-text { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.sort-last-text h2 { margin: 0; font-size: 1.35rem; line-height: 1.2; overflow-wrap: anywhere; }
+.sort-last-text .price { margin: 4px 0; }
+/* what a run does with its cards: the switch and what it means, as one box */
+.sorter .sort-mode { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.sorter .sort-mode .sort-only { font-weight: 650; font-size: 1em; }
+.sorter .sort-mode .sort-saving { border: 0; padding: 0; font-weight: 550; }
 .sort-running .sort-wait [data-decide="stop"] { margin-left: auto; }
 .sorter .btn.start { font-size: 1.1em; padding: 16px; }
 .sorter .btn.start.running { background: #c8342b; }
@@ -399,7 +416,7 @@ a.bin { text-decoration: none; }
 .toggle[aria-pressed="true"] svg { color: var(--accent); }
 
 /* stats */
-.stats { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: var(--gap); margin-top: var(--gap); }
+.stats { display: grid; grid-area: stats; grid-template-columns: 1fr 1fr 2fr; gap: var(--gap); min-width: 0; }
 .stat { position: relative; padding: calc(var(--pad) * .85) var(--pad); display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow: hidden; }
 .stat .label { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 650; }
 .stat > b { font-size: 1.85rem; font-weight: 650; letter-spacing: -.03em; line-height: 1.15; }
@@ -414,6 +431,9 @@ a.bin { text-decoration: none; }
 
 /* session */
 .session { margin-top: var(--gap); padding: var(--pad); }
+td.row-card { position: relative; padding-left: 52px; height: 62px; }
+.row-art { position: absolute; left: 10px; top: 10px; width: 30px; height: 42px; border-radius: 3px; background: var(--raised); object-fit: cover; }
+.session-head .seg button { padding: 5px 12px; font-size: .85rem; }
 .session-head { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 10px; }
 .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
 .actions .btn { padding: 7px 12px; font-size: .87rem; }
@@ -627,7 +647,7 @@ main:not(.home) > .welcome { margin-bottom: var(--gap); }
 }
 
 @media (max-width: 900px) {
-  .live, :root[data-layout="right"] .live { grid-template-columns: 1fr; grid-template-areas: "cam" "card"; }
+  .live, :root[data-layout="right"] .live { grid-template-columns: 1fr; grid-template-areas: "cam" "card" "stats"; grid-template-rows: none; }
   .stats { grid-template-columns: 1fr 1fr; }
   .bins-stat { grid-column: 1 / -1; }
   .top { padding: 10px 16px; gap: 10px 14px; }
@@ -646,6 +666,8 @@ main:not(.home) > .welcome { margin-bottom: var(--gap); }
 
 @media (max-width: 560px) {
   th:nth-child(2), td:nth-child(2) { display: none; }
+  #sessionRows .pill span { display: none; }   /* the bin's number is enough here */
+  .sort-last { grid-template-columns: 112px 1fr; gap: 14px; }
   .card-view { grid-template-columns: 1fr; justify-items: center; text-align: center; }
   .card-view .card-art { width: min(220px, 70%); }
   .badges { justify-content: center; }

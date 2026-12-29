@@ -216,6 +216,7 @@
 
   const pocketShort = c => { const p = look.pocket && POCKET.short(c); return p ? " · " + p : ""; };
   POCKET.changed = () => { if (state) render(state); if (photoResults.length) renderPhotos(); };
+  let sessionOrder = "new", topCards = null;     // the session list: newest first, or the most valuable
   function render(s) {
     const prevStatus = state?.status;
     state = s;
@@ -258,7 +259,7 @@
     drawOutlines(s);
     $("emptyCard").hidden = !!c; $("cardView").hidden = !c;
     $("whichBtn").hidden = !sel || sel.status !== "unknown";
-    $("emptyText").textContent = !sel ? (!slotsOn ? "Lay cards on the table under the camera" : s.slots.length ? "Put a card in a slot" : "Draw a box around each card spot: Edit slots, under the picture")
+    $("emptyText").textContent = !sel ? (!slotsOn ? "Lay cards on the table under the camera" : s.slots.length ? "Put a card in a slot" : "Draw a box around each card spot: Camera tools, then Edit slots")
       : sel.status === "unknown" ? `Card ${sel.number} isn't recognized` : `Recognizing card ${sel.number}…`;
     if (c) {
       if (shownId !== c.id) { $("cardImg").src = c.image; $("cardImg").alt = c.name; shownId = c.id; }
@@ -322,25 +323,31 @@
     const t = s.totals;
     $("statCount").textContent = t.count.toLocaleString();
     $("statValue").textContent = money(t.value);
-    // the four price bins, and any other bin the sorter dropped cards into
-    const bins = [...new Set([3, 2, 1, 0, ...Object.keys(t.bins).map(Number)])].sort((a, b) => b - a).map(b => [b, t.bins[b] || 0]);
+    // the four price bins, and any other bin that got cards
+    // (once the sorter dropped cards: only the bins that got some, by number)
+    const got = Object.keys(t.bins).map(Number).filter(b => t.bins[b]);
+    const bins = (s.session_sorter ? got.sort((a, b) => a - b) : [...new Set([3, 2, 1, 0, ...got])].sort((a, b) => b - a)).map(b => [b, t.bins[b] || 0]);
     setHTML($("binBar"), bins.map(([b, n]) => `<span class="bin-${b}" style="flex-grow:${n}"></span>`).join(""));
-    setHTML($("binLegend"), bins.map(([b, n]) => `<span><i class="bin-${b}"></i>${esc(BIN_NAMES[b] || `Bin ${b}`)} <b>${n}</b></span>`).join(""));
+    setHTML($("binLegend"), bins.map(([b, n]) => `<span><i class="bin-${b}"></i>${s.session_sorter ? `${b} · ` : ""}${esc((t.labels || {})[b] || BIN_NAMES[b] || `Bin ${b}`)} <b>${n}</b></span>`).join(""));
 
     announce(s);
     const more = (s.session_count || s.session.length) - s.session.length;
-    setHTML($("sessionRows"), (s.session.length ? s.session.map(r => `<tr${tagFor(r) ? ' class="wanted"' : ""}>
-        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}${r.unsaved ? '<span class="proxy-tag" title="Read with Sort only on: not added to your collection">not saved</span>' : ""}${tagFor(r) ? `<span class="wanted-tag small">${esc(tagFor(r))}</span>` : ""}</td>
+    if (s.session_top) topCards = s.session_top;
+    const list = sessionOrder === "value" ? topCards || s.session : s.session;
+    const small = r => r.image ? `<img class="row-art" src="${esc(r.image.replace("version=grid", "version=thumb"))}" alt="" loading="lazy">` : '<i class="row-art"></i>';
+    setHTML($("sessionRows"), (list.length ? list.map(r => `<tr${tagFor(r) ? ' class="wanted"' : ""}>
+        <td class="row-card">${small(r)}${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}${r.unsaved ? '<span class="proxy-tag" title="Read with Sort only on: not added to your collection">not saved</span>' : ""}${tagFor(r) ? `<span class="wanted-tag small">${esc(tagFor(r))}</span>` : ""}</td>
         <td>${esc(r.set)} #${esc(r.number)}</td>
         <td class="num">${money(r.price)}</td>
-        <td><span class="pill bin-${r.bin}">${r.bin} · ${esc(r.bin_label || BIN_NAMES[r.bin])}</span></td>
+        <td><span class="pill bin-${r.bin}">${r.bin}<span> · ${esc(r.bin_label || BIN_NAMES[r.bin])}</span></span></td>
         <td class="num opt-time">${esc(r.time)}</td></tr>`).join("")
       : '<tr class="empty-row"><td colspan="5">No cards yet</td></tr>')
-      + (more > 0 ? `<tr class="empty-row"><td colspan="5">and ${more.toLocaleString()} earlier this session, on the <a href="/history">History</a> page</td></tr>` : ""));
+      + (more > 0 ? `<tr class="empty-row"><td colspan="5">and ${more.toLocaleString()} more this session. <b>Save this list</b> has them all.</td></tr>` : ""));
     $("undoBtn").disabled = !s.can_undo;
+    $("sessionCsv").disabled = !s.session.length;
     $("sessionUnsaved").hidden = !s.session_unsaved;
     $("sessionUnsaved").textContent = s.session_unsaved
-      ? `Sort only was on for ${s.session_unsaved.toLocaleString()} of these cards: they were sorted, not added to a collection.` : "";
+      ? `Sort only was on for ${s.session_unsaved.toLocaleString()} of these cards: they were sorted, not added to a collection. Save this list keeps their values.` : "";
   }
 
   // What you're looking for a card for: a deck still missing it, the Bins page's wanted
@@ -844,7 +851,7 @@
   }
   async function poll() {
     try {
-      render(await api("/api/state"));
+      render(await api("/api/state" + (sessionOrder === "value" ? "?list=value" : "")));
       failures = 0;
       if (!camsLoadedAt) { camsLoadedAt = Date.now(); loadCameras(); }
       else if (state.camera?.index !== camIndex && !$("camPick").classList.contains("busy")) { camsLoadedAt = Date.now(); loadCameras(); }
@@ -1051,12 +1058,21 @@
   const setting = (key) => api("/api/settings", { [key]: !state[key] }).then(render);
 
   $("saveBtn").onclick = saveCurrent;
+  for (const b of $("sessionOrder").children) b.onclick = () => {
+    sessionOrder = b.dataset.order;
+    for (const o of $("sessionOrder").children) o.setAttribute("aria-pressed", o === b);
+    topCards = null;
+    poll();
+  };
+  $("camToolsBtn").onclick = () => $("camToolsBtn").setAttribute("aria-expanded", $("camTools").classList.toggle("open"));
+  $("sessionCsv").onclick = () => { location.href = "/api/session.csv" + (device.token ? `?scanner=${encodeURIComponent(device.token)}` : ""); };
 
   // ---------- Start sorting: the machine on its own (sort_run.py) ----------
   let sortRun = null, sortT = null;
   const cash = v => v == null ? "" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   // What a run does with the cards it reads, always in view beside Start sorting, so a
   // run never sorts without saving (or saves as proxies) by surprise (Nic, 2026-12-17).
+  const whose = () => state?.saving_to && state.me && state.saving_to.username !== state.me ? `${state.saving_to.name}'s` : "your";
   function showSaving() {
     const el = $("sortSaving"); if (!el) return;
     const running = !!sortRun?.running;
@@ -1064,9 +1080,9 @@
     const save = running && typeof sortRun.save === "boolean" ? sortRun.save : (proxy || !$("sortOnly").checked);
     const mode = !save ? "off" : proxy ? "proxy" : "on";
     el.dataset.mode = mode;
-    el.textContent = mode === "off" ? "Saving: OFF. Cards are sorted, not added to your collection."
-      : mode === "proxy" ? "Saving: ON, as proxies (Proxy is on)."
-      : "Saving: ON. Cards are added to your collection.";
+    el.textContent = mode === "off" ? "Saving: OFF. Cards are sorted and listed below with their value, not added to a collection."
+      : mode === "proxy" ? `Saving: ON, as proxies (Proxy is on), into ${whose()} collection.`
+      : `Saving: ON. Cards are added to ${whose()} collection.`;
     // ...and so are the sets picked for the pile: a forgotten pick is no surprise either
     const mine = running && Array.isArray(sortRun.sets);
     const sets = mine ? sortRun.sets : (state?.sets || []), others = mine ? sortRun.sets_bin : state?.sets_bin;
@@ -1074,10 +1090,30 @@
       ? `Sets: only ${setsShort(sets)}. A card of another set goes to ${others ? `bin ${others}` : "the unread bin"}.` : "";
   }
   window.showSaving = showSaving;
+  // The card the machine read last, big enough to see from beside the sorter
+  function showLast(d) {
+    const last = d?.running ? [...(d.cards || [])].reverse().find(k => k.name || ["unknown", "unsure"].includes(k.status)) : null;
+    $("sortLast").hidden = !d?.running;
+    if (!d?.running) return;
+    const read = last?.status === "saved", img = $("sortLastImg");
+    const src = last?.id ? `https://api.scryfall.com/cards/${last.id}?format=image&version=grid` : "";
+    if (img.dataset.src !== src) { img.dataset.src = src; if (src) img.src = src; else img.removeAttribute("src"); }
+    img.hidden = !src; img.alt = last?.name || "";
+    $("sortLastArt").classList.toggle("empty", !src);
+    $("sortLastName").textContent = !last ? "Waiting for the first card" : read ? last.name : last.name ? `Not sure: ${last.name}?` : `Card ${last.n} wasn't read`;
+    $("sortLastSet").textContent = last?.set ? `${String(last.set).toUpperCase()} #${last.number}${last.foil ? " · foil" : ""}` : "";
+    $("sortLastPrice").textContent = read ? (last.price == null ? "No price" : cash(last.price)) : "";
+    const bin = $("sortLastBin");
+    bin.hidden = last?.bin == null;
+    if (last?.bin != null) { bin.className = "bin bin-" + last.bin; bin.textContent = `Bin ${last.bin} · ${last.bin_label || ""}`; }
+    const why = last?.find || (last?.wanted ? "Wanted" : last?.other_set ? "Other set" : "");
+    $("sortLastWhy").hidden = !why; $("sortLastWhy").textContent = why;
+  }
   function showSortRun(d) {
     sortRun = d;
     showSaving();
     showSortAsk(d);
+    showLast(d);
     const btn = $("sortBtn"), running = !!d?.running;
     btn.classList.toggle("running", running);
     // While the machine sorts, the cards it reads show in the line under the button; the
@@ -1092,12 +1128,9 @@
         : 'Feeds every card, reads it, saves it and drops it into the bin your <a href="/bins">Bins</a> rules give it.';
       return;
     }
-    const last = cards[cards.length - 1];
-    const tally = (d.tally || []).map(t => `bin ${t.bin}: ${t.cards}`).join(", ");
-    const now = running ? (last?.name ? `Last: <b>${esc(last.name)}</b> ${cash(last.price)} → bin ${esc(last.bin)}${last.wanted ? " (wanted)" : ""}${last.other_set ? " (other set)" : ""}.${last.find ? ` <span class="wanted-tag small">${esc(last.find)}</span>` : ""}` : "Working…")
-      : `Done: ${esc(d.done || "")}.`;
+    const now = running ? "This run:" : `Done: ${esc(d.done || "")}.`;
     const others = cards.filter(k => k.other_set).length;
-    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${tally ? ` · ${tally}` : ""}${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${others ? ` · ${others} from other sets` : ""}${d.finds?.length ? ` · <a href="/machine#sortFinds"><b>${d.finds.length}</b> good for your decks</a>` : ""}${d.warning ? ` · <b>${esc(d.warning)}</b>` : ""}`;
+    $("sortInfo").innerHTML = `${now} <b>${c.saved || 0}</b> ${d.save === false ? "sorted, not saved again" : "saved"} (${cash(d.value)}), ${c.unsure || 0} unsure, ${c.unknown || 0} unread${d.wanted ? ` · wanted: <b>${d.wanted.found}</b> of ${d.wanted.cards} in bin ${d.wanted.bin}` : ""}${others ? ` · ${others} from other sets` : ""}${d.finds?.length ? ` · <a href="/machine#sortFinds"><b>${d.finds.length}</b> good for your decks</a>` : ""}${d.warning ? ` · <b>${esc(d.warning)}</b>` : ""}`;
     const w = running && d.waiting;
     $("sortWait").hidden = !w;
     if (w) $("sortWaitText").textContent = `Card ${w.n}${w.name ? ` (best guess ${w.name})` : ""}: ${w.message}`;
@@ -1249,6 +1282,8 @@
     } catch (e) { toast("Couldn't reach the sorter."); }
     $("sortBtn").disabled = false;
   };
+  // A run started from another page or the sorter itself shows up here too
+  setInterval(() => { if (sorterShown && !sortRun?.running && !document.hidden) pollSortRun(); }, 10000);
   let sorterShown = false;
   function showSorter(s) {
     if (!s.sorter || sorterShown) return;

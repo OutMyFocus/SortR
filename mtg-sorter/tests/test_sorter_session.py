@@ -1,5 +1,7 @@
 """The sorter's cards in the Scanner page's "This session" list (sorter_session.py)."""
 
+import csv
+import io
 import time
 
 import pytest
@@ -154,4 +156,27 @@ def test_hand_saves_and_the_sorters_cards_go_by_time():
     rows = s._cards({"cards": [read(1, at=at - 3), read(2, at=at + 3)]})
     merge(state, rows, 100)
     assert [e["name"] for e in state["session"]] == ["Card 2", "By hand", "Card 1"]
-    assert state["totals"] == {"count": 3, "value": 5.0, "bins": {1: 1, 5: 2}}
+    assert state["totals"] == {"count": 3, "value": 5.0, "bins": {1: 1, 5: 2},
+                               "labels": {5: "Everything else"}}
+
+
+def test_the_session_can_be_kept_as_a_file_with_sort_only_on(db, pi, monkeypatch):  # noqa: F811
+    t = time.time()
+    pi.now = {"id": "20261229-110000", "running": True, "started_at": t - 60,
+              "cards": [read(n, resort=True, at=t - 30, price=float(n)) for n in range(1, 151)]}
+    remote = RemoteMachine("http://127.0.0.1:9", key="")
+    for name in ("sort_status", "sort_runs", "sort_run_record"):
+        monkeypatch.setattr(remote, name, getattr(pi, name))
+    client = create_app(Scanner(db, None, source=None), remote).test_client()
+    assert client.get("/api/session.csv").status_code == 404
+    for _ in range(100):
+        r = client.get("/api/session.csv")
+        if r.status_code == 200:
+            break
+        time.sleep(0.05)
+    top = client.get("/api/state?list=value").get_json()["session_top"]
+    assert len(top) == 100 and top[0]["name"] == "Card 150" and "_at" not in top[0]
+    rows = list(csv.DictReader(io.StringIO(r.get_data().decode("utf-8-sig"))))
+    assert len(rows) == 150                                  # all of them, not the 100 shown
+    assert rows[0]["Card"] == "Card 150" and rows[0]["Price CAD"] == "150.00"
+    assert rows[0]["In a collection"] == "no" and rows[0]["Bin"] == "Everything else"
