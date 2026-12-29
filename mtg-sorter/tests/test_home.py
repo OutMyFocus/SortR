@@ -44,6 +44,13 @@ def test_home_is_the_dashboard_and_the_scanner_moved(client):
     assert 'src="/static/app.js?v=' in scan
 
 
+def test_no_page_names_its_scripts_with_a_version_of_its_own():
+    """assets.py adds the version (a hash of the file). One typed into a page is left as it is,
+    so after an update browsers went on using the old script for hours (Nic, 2026-12-29)."""
+    for page in WEB.glob("*.html"):
+        assert not re.search(r"/static/[\w./-]+\.(?:js|css)\?v=", page.read_text("utf-8")), page.name
+
+
 def test_a_new_install_is_walked_to_the_card_download(client, scanner):
     """Home and the Scanner load the first-time guide (welcome.js), and it can ask how many
     cards there are to recognize: none on a new install, when it shows its one button."""

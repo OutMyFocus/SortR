@@ -450,6 +450,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 td:nth-child(2), td.num { white-space: nowrap; }
 td:nth-child(2) { color: var(--muted); }
 .pill { padding: 3px 10px; border-radius: 999px; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+#sessionRows .proxy-tag, #sessionRows .foil-tag, #sessionRows .wanted-tag { display: inline-block; }
 .foil-tag { margin-left: 8px; font-size: .7rem; font-weight: 650; color: var(--accent); background: var(--tint); border-radius: 999px; padding: 1px 7px; }
 .empty-row td { color: var(--muted); text-align: center; padding: 30px; }
 .hint { color: var(--muted); font-size: .8rem; margin: 12px 0 0; }
