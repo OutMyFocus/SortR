@@ -1180,11 +1180,37 @@ class Weekly:
         live = getattr(self.scanner, "live", None)
         if live is None:
             return 0
+        return live.fetch_many(self._scryfall_ids())
+
+    def _scryfall_ids(self) -> list[str]:
+        """The Scryfall id of every card in everyone's collection."""
         ids = []
         for _ in accounts.each_user():
             with self.scanner.lock:
                 ids += [(r.get("Scryfall ID") or "").strip() for r in read_rows(accounts.collection_csv())]
-        return live.fetch_many([i for i in ids if len(i) == 36])
+        return [i for i in ids if len(i) == 36]
+
+    def _scryfall_round(self):
+        """Today's Scryfall prices for every collection, when they are due (twice a day).
+        When Scryfall stops answering part way, the rest is fetched at the next round (an
+        hour later, and only the cards still missing), not half a day later: the price
+        watcher needs to know what every printing is (foil only? only in Japanese?)."""
+        if time.time() - self.scryfall_at < SCRYFALL_EVERY:
+            return
+        self.scryfall_at = time.time()
+        try:
+            n = self.refresh_scryfall()
+        except Exception:
+            self.scryfall_at = 0.0
+            raise
+        live = getattr(self.scanner, "live", None)
+        if not n and live is not None and hasattr(live, "cached_count") and not live.cached_count() \
+                and self._scryfall_ids():
+            self.scryfall_at = 0.0      # it answered for no card at all: not done, asked again at the next round
+            return
+        self._note("scryfall_checked", f"{n} cards")
+        self._tell_deals()
+        self._snapshot_now()
 
     def _note(self, key, value):
         with _status_lock:
@@ -1238,12 +1264,7 @@ class Weekly:
             except Exception:
                 pass
             try:
-                if time.time() - self.scryfall_at >= SCRYFALL_EVERY:
-                    self.scryfall_at = time.time()
-                    n = self.refresh_scryfall()
-                    self._note("scryfall_checked", f"{n} cards")
-                    self._tell_deals()
-                    self._snapshot_now()
+                self._scryfall_round()
             except Exception:   # Scryfall stopped answering part way: the next round carries on
                 pass
             if _age(_read(status_file(), {}).get("snapshot_at")) > DAY and not self.job:

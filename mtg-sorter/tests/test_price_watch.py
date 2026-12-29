@@ -634,6 +634,91 @@ def test_what_scryfall_said_about_a_star_number_is_kept_over_a_restart():
     assert w.watch.wants[key].base_finishes == ("nonfoil",) and w.price(key) == (69.99, 1, FTF)
 
 
+KARAZIKAR = "Karazikar, the Eye Tyrant|AFC|49|0"
+
+
+def karazikar_world(live, listed=True, **kw) -> World:
+    """A foil-only card saved with Foil off, with a store price from before. Scryfall (which
+    knows it only comes in foil) has answered about other cards, not yet about this one."""
+    foil = f2f("Karazikar, the Eye Tyrant", "49", "Forgotten Realms Commander", "AFC", 12.74, foil=True)
+    cards = [card("Karazikar, the Eye Tyrant", "AFC", "49", False, "Forgotten Realms Commander", "k1"),
+             card("Sol Ring", "AFC", "215", set_name="Forgotten Realms Commander", card_id="s1")]
+    return World(cards, saved={KARAZIKAR: [11.99, 1, FTF, "2026-12-01"]}, live=live,
+                 f2f=[json.loads(json.dumps(p)) for p in ([foil, SOL] if listed else [SOL])], **kw)
+
+
+def test_a_price_isnt_dropped_while_scryfall_hasnt_said_what_the_printing_is():
+    live = Live({"s1": {"finishes": ["nonfoil", "foil"], "lang": "en"}})
+    w = karazikar_world(live)
+    w.run(price_watch.RETRY * 3, tick=20)            # searches for a non-foil copy find nothing, twice
+    assert w.price(KARAZIKAR) == (11.99, 1, FTF)     # ... which proves nothing yet: the price from before stays
+    assert "not checked for" in w.scanner.vault.line()       # (and the pages don't call it fresh)
+    live.cards["k1"] = {"finishes": ["foil"], "lang": "en"}  # Scryfall says: it only comes in foil
+    w.run(price_watch.SYNC_EVERY + 120)
+    assert w.price(KARAZIKAR) == (12.74, 1, FTF)
+
+
+def test_once_scryfall_has_said_what_it_is_a_card_no_store_lists_loses_its_old_price():
+    live = Live({"s1": {"finishes": ["nonfoil", "foil"], "lang": "en"}})
+    w = karazikar_world(live, listed=False)
+    w.run(price_watch.RETRY * 3, tick=20)
+    assert w.price(KARAZIKAR) == (11.99, 1, FTF)
+    live.cards["k1"] = {"finishes": ["nonfoil", "foil"], "lang": "en"}    # it does come in non-foil: looked for rightly
+    w.run(price_watch.SYNC_EVERY + price_watch.RETRY * 2 + 300, tick=20)
+    assert w.price(KARAZIKAR) is None                # two searches that count, ten minutes apart
+
+
+def test_a_card_scryfall_never_describes_follows_the_usual_rule_after_a_day():
+    w = karazikar_world(Live({"s1": {"finishes": ["nonfoil", "foil"], "lang": "en"}}), listed=False)
+    w.run(price_watch.UNSURE_FOR - 3600, tick=60)
+    assert w.price(KARAZIKAR) == (11.99, 1, FTF)
+    w.run(3600 + price_watch.SEARCH_EVERY + price_watch.RETRY * 2 + 600, tick=60)
+    assert w.price(KARAZIKAR) is None
+
+
+def test_the_day_scryfall_gets_isnt_counted_again_from_the_start_at_a_restart():
+    w = karazikar_world(Live({"s1": {"finishes": ["nonfoil", "foil"], "lang": "en"}}), listed=False)
+    w.run(price_watch.UNSURE_FOR - 3600, tick=60)
+    assert w.price(KARAZIKAR) == (11.99, 1, FTF)
+    w.watch.save()
+    w.watch = w.new_watch()                          # the app restarts (it does at every update)
+    w.run(3600 + price_watch.SEARCH_EVERY + price_watch.RETRY * 2 + 600, tick=60)
+    assert w.price(KARAZIKAR) is None
+
+
+def test_a_restart_doesnt_search_again_for_the_cards_no_store_lists():
+    live = Live({"k1": {"finishes": ["nonfoil", "foil"], "lang": "en"}, "s1": {"finishes": ["nonfoil", "foil"], "lang": "en"}})
+    cards = [card("Karazikar, the Eye Tyrant", "AFC", "49", False, "Forgotten Realms Commander", "k1"),
+             card("Sol Ring", "AFC", "215", set_name="Forgotten Realms Commander", card_id="s1")]
+    w = World(cards, live=live, f2f=[json.loads(json.dumps(SOL))])
+    w.run(600)                                       # Karazikar was searched for: no store lists it
+    assert w.price(KARAZIKAR) is None and w.watch.entries[KARAZIKAR].found
+    searches = w.stores.asked("f2f", "search")
+    w.watch.save()
+    known, live.cards = live.cards, {}               # after a restart Scryfall's answers aren't there yet ...
+    w.watch = w.new_watch()
+    w.run(120)
+    live.cards = known                               # ... and two minutes later they are
+    w.run(600)
+    assert w.stores.asked("f2f", "search") == searches     # nothing new to ask: it is searched again at its time
+
+
+def test_a_star_numbers_price_stays_while_scryfall_hasnt_said_what_the_plain_number_is():
+    wh = "Warhammer 40,000 Commander"
+    surge = item(f"Cryptothrall [155] [{wh}] [Surge Foil]", ("NM", "SIN-MTG-40K-155-ENG-NM-SF", 69.99, True))
+    plain = item(f"Cryptothrall [155] [{wh}] [Non-Foil]", ("NM", "SIN-MTG-40K-155-ENG-NM-NF", 0.99, True))
+    key = "Cryptothrall|40K|155★|1"
+    live = Live({"c1": {"finishes": ["foil"], "lang": "en"}})
+    live.finishes_at = lambda set_code, number: None             # Scryfall doesn't answer about number 155
+    w = World([card("Cryptothrall", "40K", "155★", True, wh, "c1")], saved={key: [64.99, 1, FTF, "2026-12-01"]},
+              live=live, f2f=[surge, plain])
+    w.run(price_watch.RETRY * 3, tick=20)
+    assert w.price(key) == (64.99, 1, FTF)           # which copy is the ★ card's can't be told yet: nothing is dropped
+    live.finishes_at = lambda set_code, number: ("nonfoil",)     # 155 without the star only comes in non-foil
+    w.run(price_watch.RETRY + price_watch.SYNC_EVERY + 300, tick=20)
+    assert w.price(key) == (69.99, 1, FTF)
+
+
 # --- The weekly check, with the watcher at work -------------------------------------------------------
 
 def test_the_weekly_check_leaves_the_printings_to_the_watcher():

@@ -300,6 +300,49 @@ def test_scryfall_prices_are_fetched_again_for_the_whole_collection(db):  # noqa
     assert vault.Weekly(scanner).refresh_scryfall() == 0     # offline: nothing to fetch
 
 
+def test_scryfall_prices_that_stopped_part_way_are_finished_at_the_next_round(db):  # noqa: F811
+    scanner, _ = make(db)
+    weekly, rounds = vault.Weekly(scanner), []
+
+    def refresh():
+        rounds.append(len(rounds) + 1)
+        if len(rounds) == 1:
+            raise RuntimeError("Stopped after 75 of 150 cards: Scryfall didn't answer for the rest")
+        return 75
+    weekly.refresh_scryfall = refresh
+    weekly._tell_deals = weekly._snapshot_now = lambda: None
+    with pytest.raises(RuntimeError):
+        weekly._scryfall_round()
+    weekly._scryfall_round()         # the next round, an hour later: the rest is fetched, not half a day later
+    assert rounds == [1, 2]
+    weekly._scryfall_round()         # all there now: not asked again before its time
+    assert rounds == [1, 2]
+
+
+def test_scryfall_that_answered_for_no_card_is_asked_again_at_the_next_round(db):  # noqa: F811
+    ids = [f"{i}1111111-2222-3333-4444-555555555555" for i in range(2)]
+    asked, answers = [], {}
+    live = Live(fake_fetch(answers, asked))          # Scryfall is away: every request fails
+    live.sleep = lambda seconds: None
+    scanner, _ = make(db, live)
+    with config.COLLECTION_CSV.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, COLUMNS)
+        w.writeheader()
+        for card_id in ids:
+            w.writerow({"Name": "Card", "Quantity": "1", "Scryfall ID": card_id})
+    weekly = vault.Weekly(scanner)
+    weekly._tell_deals = weekly._snapshot_now = lambda: None
+    weekly._scryfall_round()
+    assert asked and not live.cached_count()
+    assert "scryfall_checked_at" not in vault._read(vault.status_file(), {})     # nothing was checked: not noted as done
+    answers["/cards/collection"] = lambda body: {"data": [scryfall_card(i["id"], "Card", usd="9.00")
+                                                          for i in body["identifiers"]]}
+    before = len(asked)
+    weekly._scryfall_round()         # the next round, an hour later: it answers now
+    assert len(asked) == before + 1 and live.cached_count() == 2
+    assert vault._read(vault.status_file(), {}).get("scryfall_checked") == "2 cards"
+
+
 def test_the_card_under_a_number_without_its_star():
     """Scryfall's 155★ is a card of its own: what 155 is tells the stores' products apart."""
     def card(url):

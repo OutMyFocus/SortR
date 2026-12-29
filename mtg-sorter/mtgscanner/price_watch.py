@@ -37,7 +37,9 @@ product's page no longer shows the copy that was chosen, the watcher searches th
 again instead of guessing, and a printing loses its price only after two searches, ten
 minutes apart, both found no store listing it. A store that didn't answer never costs a
 card its price: what was found before stays, and the pages say how long ago every price
-was last read (VaultPrices.line).
+was last read (VaultPrices.line). Nor does a search that was made before Scryfall had
+said what the printing is (one that only comes in foil, or only in Japanese, is another
+product at the store): the price from before stays until Scryfall has, a day at most.
 
 When the watcher can't keep up (a store hasn't answered it for six hours), the weekly
 check and the daily check of valuable cards do their work as they did before it (fresh).
@@ -79,6 +81,7 @@ COPIES_ELSE = 30
 SIZES = {"f2f": 100}             # products asked for in one request
 SIZE_ELSE = 40
 MISSES = 2                       # searches in a row that must find nothing before a price is dropped
+UNSURE_FOR = 26 * 3600           # how long "no store lists it" doesn't count for a card Scryfall hasn't described
 GRACE = 900                      # after a start the watcher has this long to catch up before that counts
 BEHIND = 6 * 3600                # a card not read for this long: the watcher isn't keeping up (fresh)
 RECENT = 40                      # price changes kept for the Settings page
@@ -158,6 +161,7 @@ class Watch:
         self.down_since: dict[str, float] = {}   # store -> since when it hasn't answered
         self.stars: dict[str, tuple] = {}        # printing with a ★ -> what the number without it is (Scryfall)
         self.stars_at = 0.0                      # ... not asked again before this time
+        self.untold: dict[str, float] = {}       # printing -> since when Scryfall hasn't said what it is (sync)
         self.suspects: dict[tuple, str] = {}     # (store, handle) -> a change the hourly read found first
         self.changes: dict[str, list | None] = {}   # prices to save now
         self.days: dict[str, list] = {}          # prices that are the same, seen on a new day
@@ -197,11 +201,14 @@ class Watch:
             self.recent.extend(r for r in data["recent"] if isinstance(r, dict))
         if isinstance(data.get("total"), dict):
             self.total.update({k: int(v) for k, v in data["total"].items() if k in self.total and isinstance(v, int)})
+        if isinstance(data.get("untold"), dict):     # (the day Scryfall gets isn't counted again from every restart)
+            self.untold = {str(k): float(t) for k, t in data["untold"].items() if isinstance(t, (int, float))}
 
     def save(self):
         with self.lock:
             data = {"rules": exact.RULES, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "feeds": self.feeds,
                     "total": self.total, "recent": list(self.recent),
+                    "untold": {k: round(t) for k, t in self.untold.items()},
                     "keys": {k: e.row() for k, e in self.entries.items() if not e.guess}}
         path = state_file()
         try:
@@ -238,8 +245,10 @@ class Watch:
             self.stars.update(told)
             if len(told) < len(unknown):
                 self.stars_at = now + RETRY
+        live = getattr(self.scanner, "live", None)
+        asks = bool(w) and live is not None and hasattr(live, "finishes")    # there is a Scryfall to say what a printing is
         with self.lock:
-            wants, entries = {}, {}
+            wants, entries, untold = {}, {}, {}
             for key in keys:
                 name, set_code, number, foil = key.rsplit("|", 3)
                 e = self.entries.get(key)
@@ -253,10 +262,24 @@ class Watch:
                 want = exact.Want(name, set_code, number, foil_made, sets.get(set_code, ""), base, japanese)
                 if e is None or (e.foil, e.japanese, e.base) != (foil_made, japanese, base):
                     e = Entry(foil=foil_made, japanese=japanese, base=base)     # new here, or it's another product now
+                # Has Scryfall said what this printing is: foil only, only in Japanese, and for a
+                # number with a ★ what the number without it is? Until it has, "no store lists it"
+                # proves nothing (_search). A card whose product was found needs no telling.
+                found = bool(e.store and e.handle and not e.guess)
+                if asks and ((key not in made and not found) or ("★" in number and base is None)):
+                    untold[key] = self.untold.get(key, now)
+                elif key in self.untold and not e.store and e.found and self._row(key):
+                    e.search = True      # it has said so now: is the price kept for it still right? Asked at once
                 wants[key], entries[key] = want, e
             self._usual = {k: v for k, v in self._usual.items() if wants.get(k) == self.wants.get(k)}
-            self.wants, self.entries = wants, entries
+            self.wants, self.entries, self.untold = wants, entries, untold
             self._reindex()
+
+    def _unsure(self, key: str, now: float) -> bool:
+        """True while Scryfall hasn't said what this printing is (sync), for a day at most: a
+        card it never describes is then taken for what the collection says it is."""
+        since = self.untold.get(key)
+        return since is not None and now - since < UNSURE_FOR
 
     def _at_first(self, key: str) -> tuple:
         """The card's usual address at the first store (exact.guesses). Kept: it is asked for at every step."""
@@ -641,6 +664,11 @@ class Watch:
                 # No search shows it, and its product was read at its own address a moment
                 # ago: a store's search doesn't show everything it sells (Face to Face Games
                 # hides what is sold out). The product is the card, so its price stays.
+                e.found, e.search, e.miss, e.fails, e.retry = now, False, 0, 0, 0.0
+            elif self._unsure(key, now) and self._row(key):
+                # Scryfall hasn't said what this printing is yet (it may only come in foil, or
+                # only in Japanese), so it may have been looked for as the wrong product: the
+                # price found before stays until it has (sync then has the stores asked again).
                 e.found, e.search, e.miss, e.fails, e.retry = now, False, 0, 0, 0.0
             elif self._row(key) and e.miss + 1 < MISSES:
                 e.miss += 1                               # no store lists it? Asked once more before its price goes

@@ -563,7 +563,9 @@ again, until it answers, and the other stores' cards don't wait for it. It never
 when a product's page no longer shows the copy that is your card, the stores are searched
 again, and a card loses its store price only after two searches ten minutes apart both
 found no store listing it. A store that doesn't answer never costs a card its price: the
-last price stays, and the pages say how long ago it was read. If the watcher can't keep
+last price stays, and the pages say how long ago it was read. The same goes for a card
+Scryfall hasn't described yet (foil only? only in Japanese? that decides which product is
+looked for): its price from before stays until Scryfall has, a day at most. If the watcher can't keep
 up for six hours, the weekly check and the daily check of valuable cards take over as
 before. A sorter Pi that a server reads its cards from leaves the watching to the server.
 
