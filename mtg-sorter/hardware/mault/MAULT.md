@@ -16,13 +16,15 @@ Two sorting modules give four bins plus the end bin. A third module needs three 
 | Design | [TCG Card Sorting Machine](https://makerworld.com/en/models/3066180) by **@laundrysoap** on MakerWorld |
 | Project | Mault: [mault.xyz](https://mault.xyz), [build guide](https://mault.xyz/build), [source](https://github.com/maultxyz/mault) |
 | Copyright | 3D models © 2026 Kenneth Bass ([licence file](https://github.com/maultxyz/mault/blob/master/3d%20model/LICENSE)) |
-| Licence | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): share and adapt with credit, not commercially, under the same licence |
+| Licence, MakerWorld print files | MakerWorld Exclusive License: no commercial use, and neither the files nor changed versions may be shared outside MakerWorld |
+| Licence, models in Mault's source | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): share and adapt with credit, not commercially, under the same licence |
 
 The servo channels and the starting timings also follow Mault's build guide and firmware.
 
 **What I changed on mine:** the electronics and software (a Raspberry Pi 5 with SortR in place of
 Mault's controller and firmware), and some printed parts, such as tilt flaps in place of the pushers.
-Changed versions of Mault's parts stay under Mault's licence, not this repository's MIT licence.
+Changed versions of Mault's parts stay under the licence of the file they came from, not this
+repository's MIT licence, and they are not shared here.
 SortR is a separate project, not made or endorsed by Mault.
 
 ## What is reused, and where it goes

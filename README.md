@@ -281,9 +281,10 @@ The code in this repository is under the [MIT licence](LICENSE).
 
 **The sorting machine** is the [TCG Card Sorting Machine](https://makerworld.com/en/models/3066180) by **@laundrysoap** on MakerWorld,
 from the open [Mault](https://mault.xyz) project ([build guide](https://mault.xyz/build),
-[source](https://github.com/maultxyz/mault)). Its 3D models are copyright © 2026 Kenneth Bass, under
-[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). They are not in this repository: get them
-from the designer's page. What I changed on mine is listed in
+[source](https://github.com/maultxyz/mault)). Its 3D models are copyright © 2026 Kenneth Bass. The print files on
+MakerWorld are under the MakerWorld Exclusive License; the models in Mault's own source are under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). None of them are in this repository:
+get them from the designer's page. What I changed on mine is listed in
 [MAULT.md](mtg-sorter/hardware/mault/MAULT.md#credit). SortR is a separate project, not made or
 endorsed by Mault. If you like the machine, please thank and support its designer.
 

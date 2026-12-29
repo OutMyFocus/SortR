@@ -332,7 +332,7 @@ MK2_PUSH_SPEED = 45           # pusher servo degrees a second, on average
 MK2_PUSH_STEP = 1             # about this many degrees per step (up to 1.6 mid-move)
 MK2_PUSH_HOLD = 0.3           # the pusher waits at the side this long before coming back
 # --- Mault sorter, driven by this app instead of its own controller board. The machine was designed
-# by @laundrysoap (https://makerworld.com/en/models/3066180, mault.xyz), CC BY-NC-SA 4.0.
+# by @laundrysoap (https://makerworld.com/en/models/3066180, mault.xyz).
 # Two sorting modules in a row, each with a floor paddle (the trapdoor: "door"), the side paddles
 # ("paddle") and a pusher, on the servo board channels the Mault build guide uses (module 1: 0-2,
 # module 2: 3-5, feeder: 15). Starting angles from the build video with Wider servo travel on
