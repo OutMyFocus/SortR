@@ -1,6 +1,7 @@
 # Hardware
 
-**Building the sorter now? Go to the [Mault sorter](mault/MAULT.md)**, the current machine. The
+**Building the sorter now? Go to the [Mault sorter](mault/MAULT.md)**, the current machine, designed by
+@laundrysoap ([MakerWorld](https://makerworld.com/en/models/3066180)). The
 [Mk2](mk2/MK2.md) (the screwless rebuild, print file `bambu/MTG_Sorter_Mk2.3mf`) was retired on
 2026-11-26 and is kept for reference. Everything below is **Mk1** (the enclosure
 machine), out of service since its tilting bed broke on 2026-11-09. It's kept for reference

@@ -266,7 +266,8 @@ def _cards_from_sides(pts, near, min_area, shape):
   dropping into a full bin (#151, #154).
 - A Machine health page that shows everything the sorter reports in one place: temperature,
   power, camera, every servo, feeder and sensor, jams and errors (#139).
-- Switched to the open Mault sorter design, driven by my own Pi, servo board and SortR
+- Switched to the open Mault sorter, designed by @laundrysoap
+  ([MakerWorld](https://makerworld.com/en/models/3066180)), driven by my own Pi, servo board and SortR
   instead of its own controller (#155, #156), with a Calibrate page (#164).
 - A big week for the app: a binder view and multi-select in the Collection (#140), condition,
   language, price paid and tags for every card (#142), a rule builder for the bins (#141),

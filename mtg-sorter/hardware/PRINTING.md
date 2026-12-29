@@ -148,7 +148,8 @@ I'll adjust the numbers before you print another plate.
 Our own bins (`bins.scad`), the same outside size as the Card Catalog drawer the dock was sized
 from: open `bambu/MTG_Sorter_Bins_And_Organizer.3mf`. It also has card dividers, labels and the
 organizer the full bins slide into. Everything about them is in [BINS.md](BINS.md). Card Catalog
-drawers from `bambu/Card_Catalog_v1.2_All-in-one.3mf` still fit the dock if you'd rather print those.
+drawers, by Aspect of Frost, still fit the dock if you'd rather print those: get them from
+[their MakerWorld page](https://makerworld.com/en/models/3016550-card-catalog-v1-0).
 
 ## DC jack holder (servo power)
 

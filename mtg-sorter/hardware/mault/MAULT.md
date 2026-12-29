@@ -1,12 +1,29 @@
 # Mault sorter
 
-The sorter this project runs on now. The printed parts are the open **Mault** design
-([mault.xyz/build](https://mault.xyz/build), models on MakerWorld, CC BY-NC-SA 4.0). They are not
+The sorter this project runs on now. The machine is **not my design**: it's the
+[TCG Card Sorting Machine](https://makerworld.com/en/models/3066180) by **@laundrysoap** on MakerWorld,
+from the open [Mault](https://mault.xyz) project (see [Credit](#credit)). Its parts are not
 copied into this repository: print them from the designer's page. What is different here is the
 electronics: instead of Mault's own controller board and firmware, the Raspberry Pi 5 that runs
 SortR drives the servo board directly, and the parts from the [Sorter Mk2](../mk2/MK2.md) are reused.
 
 Two sorting modules give four bins plus the end bin. A third module needs three more servos.
+
+## Credit
+
+| | |
+|---|---|
+| Design | [TCG Card Sorting Machine](https://makerworld.com/en/models/3066180) by **@laundrysoap** on MakerWorld |
+| Project | Mault: [mault.xyz](https://mault.xyz), [build guide](https://mault.xyz/build), [source](https://github.com/maultxyz/mault) |
+| Copyright | 3D models © 2026 Kenneth Bass ([licence file](https://github.com/maultxyz/mault/blob/master/3d%20model/LICENSE)) |
+| Licence | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): share and adapt with credit, not commercially, under the same licence |
+
+The servo channels and the starting timings also follow Mault's build guide and firmware.
+
+**What I changed on mine:** the electronics and software (a Raspberry Pi 5 with SortR in place of
+Mault's controller and firmware), and some printed parts, such as tilt flaps in place of the pushers.
+Changed versions of Mault's parts stay under Mault's licence, not this repository's MIT licence.
+SortR is a separate project, not made or endorsed by Mault.
 
 ## What is reused, and where it goes
 

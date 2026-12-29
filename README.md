@@ -25,7 +25,8 @@
   <img src="docs/sorter_cycle.webp" alt="The sorter with its yellow, green and purple bins: a card lands under the camera, is read, and tips off to the left" width="270">
   <img src="docs/sorter_card_in.webp" alt="Close-up from above: a card slides out of the feeder and stops under the camera" width="360">
 </p>
-<p align="center"><sub>One card at real speed, from the feeder to its bin, and a close-up of a card sliding in under the camera</sub></p>
+<p align="center"><sub>One card at real speed, from the feeder to its bin, and a close-up of a card sliding in under the camera.<br>
+The machine is the <a href="https://makerworld.com/en/models/3066180">TCG Card Sorting Machine</a> by @laundrysoap (<a href="https://mault.xyz">Mault</a>), run by SortR's own software. <a href="#licence-and-credits">Credits</a></sub></p>
 
 <p align="center"><img src="docs/screenshots/scanner.webp" alt="The Scanner page reading a foil card lying in the sorter: its name, set, number and price" width="820"></p>
 <p align="center"><sub>A shiny foil lying in the sorter, read down to its set and number, with today's store prices</sub></p>
@@ -73,8 +74,10 @@ It takes 10 to 12.5 seconds a card, which is 290 to 345 cards an hour while it r
 <img src="docs/screenshots/sort_in_passes.webp" alt="Sort in passes: eight color piles planned over three runs">
 </details>
 
-It's a 3D-printed machine run by a Raspberry Pi 5, a camera and a handful of small servos. The printed
-parts are the open [Mault](https://mault.xyz/build) design with SortR's own electronics and software:
+It's a 3D-printed machine run by a Raspberry Pi 5, a camera and a handful of small servos. **The machine
+itself is not my design**: it's the open [TCG Card Sorting Machine](https://makerworld.com/en/models/3066180) by
+**@laundrysoap** on MakerWorld, from the [Mault](https://mault.xyz) project. What I made is SortR, the
+software that runs it, the Raspberry Pi electronics, and some changed parts such as the tilt flaps:
 [parts, wiring and setup](mtg-sorter/hardware/mault/MAULT.md).
 
 ## What the app does
@@ -247,7 +250,7 @@ cd sortr-panel && npm ci && npm test
 |---|---|
 | Mk1: feeder, tilting scan bed, trapdoors, own enclosure | Built and run; retired after its tilting bed broke |
 | Mk2: screwless rebuild with slide-in modules | Built and run; kept for reference ([MK2.md](mtg-sorter/hardware/mk2/MK2.md)) |
-| Mault sorter with SortR's own electronics and tilt-flap modules | **Current machine** ([MAULT.md](mtg-sorter/hardware/mault/MAULT.md)) |
+| [Mault sorter](https://makerworld.com/en/models/3066180), designed by @laundrysoap, with SortR's own electronics and tilt-flap modules | **Current machine** ([MAULT.md](mtg-sorter/hardware/mault/MAULT.md)) |
 
 ## Development log
 
@@ -274,10 +277,19 @@ SortR is free and stays free. If it saves you time, you can
 
 ## Licence and credits
 
-The code in this repository is under the [MIT licence](LICENSE). Some print files come from
-other designers and keep their own licences: the Mault sorter's parts (CC BY-NC-SA 4.0, not
-copied here, see [MAULT.md](mtg-sorter/hardware/mault/MAULT.md)) and the Card Catalog drawers
-in `mtg-sorter/hardware/bambu/`.
+The code in this repository is under the [MIT licence](LICENSE).
+
+**The sorting machine** is the [TCG Card Sorting Machine](https://makerworld.com/en/models/3066180) by **@laundrysoap** on MakerWorld,
+from the open [Mault](https://mault.xyz) project ([build guide](https://mault.xyz/build),
+[source](https://github.com/maultxyz/mault)). Its 3D models are copyright © 2026 Kenneth Bass, under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). They are not in this repository: get them
+from the designer's page. What I changed on mine is listed in
+[MAULT.md](mtg-sorter/hardware/mault/MAULT.md#credit). SortR is a separate project, not made or
+endorsed by Mault. If you like the machine, please thank and support its designer.
+
+**The storage drawers** that the first machine's dock was sized for are
+[Card Catalog](https://makerworld.com/en/models/3016550-card-catalog-v1-0) by **Aspect of Frost** on
+MakerWorld. They are not in this repository either: get them from that page.
 
 Card data and images come from [Scryfall](https://scryfall.com). What's in each booster pack
 and its cards' prices (the Boosters page) come from [MTGJSON](https://mtgjson.com). Magic: The

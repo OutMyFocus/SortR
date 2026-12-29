@@ -460,7 +460,8 @@ names are in the README; the print order, slicer settings and the fit-check plat
 print first are in [`PRINTING.md`](PRINTING.md). The same steps with a picture each are in
 [`ASSEMBLY_PICTURES.md`](ASSEMBLY_PICTURES.md).
 
-> **The drawers are Card Catalog v1.2** (MakerWorld 3016550). The dock is sized from
+> **The drawers are Card Catalog v1.2** by Aspect of Frost ([MakerWorld
+> 3016550](https://makerworld.com/en/models/3016550-card-catalog-v1-0)). The dock is sized from
 > Nic's 3MF of it (the `dr_*` block in `enclosure.scad`), so print three drawers and three
 > drawer tops from that 3MF, in whatever colours you like. If you ever switch drawers,
 > change the `dr_*` numbers and run `export_enclosure.sh`.
