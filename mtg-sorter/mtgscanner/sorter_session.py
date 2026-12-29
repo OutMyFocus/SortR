@@ -9,18 +9,24 @@ Here the run itself says what was read: the one going now, or the last one (run_
 new run starts the list over (Nic, 2026-12-29); only the later steps of sorting in passes
 belong to the run before them. A card that wasn't saved is listed too, and says so.
 
+"Clear list" and the first hand scan after a run take the run's cards off the list. Nothing is
+deleted by that: saved cards stay in the collection, and the run under Past runs. How much was
+cleared is kept in a file, so the cards don't come back when the app restarts.
+
 The page asks for its state several times a second, so it never waits for the Pi: it gets
 what is known, and a look at the Pi starts in the background when that is REFRESH old.
 """
 
 import csv
 import io
+import json
 import logging
 import threading
 import time
 from datetime import datetime
 
-from . import run_log
+from . import config, run_log
+from .decks import write_json
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +53,8 @@ class SorterSession:
         self._rows: list[dict] = []
         self._ended = 0.0
         self.since = 0.0             # when the run the list is about started (0: no run known)
+        self._running = False
+        self._cleared = self._read_cleared()   # (that run's start, how many of its cards are off the list)
 
     def rows(self) -> list[dict]:
         """The session's cards, oldest first, as last known. Never waits."""
@@ -55,9 +63,39 @@ class SorterSession:
             if due:
                 self._busy = True
             rows = self._rows if time.time() - self._ended <= KEEP else []
+            if self._cleared[0] == self.since:
+                rows = rows[self._cleared[1]:]   # a run's cards only ever get added at the end
         if due:
             threading.Thread(target=self._look, name="sorter-session", daemon=True).start()
         return rows
+
+    @staticmethod
+    def _file():
+        return config.DATA_DIR / "session_cleared.json"
+
+    def _read_cleared(self) -> tuple[float, int]:
+        try:
+            was = json.loads(self._file().read_text())
+            return float(was["since"]), max(0, int(was["cards"]))
+        except (OSError, ValueError, TypeError, KeyError):
+            return -1.0, 0
+
+    def clear(self):
+        """Take the cards read so far off the list. A run still going goes on listing new ones."""
+        with self._lock:
+            now = (self.since, len(self._rows))
+            if now == self._cleared or not now[1]:
+                return
+            self._cleared = now
+        try:
+            write_json(self._file(), {"since": now[0], "cards": now[1]})
+        except OSError as e:         # cleared all the same, until the app restarts
+            log.warning("Couldn't keep that the session list was cleared: %s", e)
+
+    def finished(self) -> float:
+        """When the run the list is about ended, or 0: it's still going, or there's none."""
+        with self._lock:
+            return 0.0 if self._running else self._ended
 
     def _look(self):
         try:
@@ -91,8 +129,10 @@ class SorterSession:
             rows, since, ended = self._cards(run) + rows, start, max(ended, end)
             if not run.get("saved_before"):   # a later step of passes goes on with the run before it
                 break
+        ended = max([ended, *(r["_at"] for r in rows)])
         with self._lock:
             self._kept, self._rows, self._ended, self.since = kept, rows, ended, since
+            self._running = running
 
     def _cards(self, run: dict) -> list[dict]:
         out = []

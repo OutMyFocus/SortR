@@ -261,6 +261,11 @@ def _side(quad) -> float:
     return float(np.mean([np.linalg.norm(pts[(i + 1) % 4] - pts[i]) for i in range(4)]))
 
 
+def _stamp(when: float) -> str:
+    """A time as add_card writes it ("Scanned at")."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when))
+
+
 class Scanner:
     """Looks at every card in the camera picture, all the time, in a background thread."""
 
@@ -2004,10 +2009,19 @@ class Scanner:
             frame = cv2.resize(frame, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
         return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
 
+    def saved_after(self, when: float) -> bool:
+        with self.lock:
+            return bool(self.session) and self.session[-1]["scanned_at"] >= _stamp(when)
+
+    def clear_session(self):
+        """Take every card off the session's list. They stay in the collection."""
+        with self.lock:
+            self.session = []
+
     def start_over(self, since: float):
         """A sort run started at `since`: the session's list starts over with it. The cards
         saved before it stay in the collection, they only leave the list."""
-        start = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(since))   # as add_card writes it
+        start = _stamp(since)
         with self.lock:
             if self.session and self.session[0]["scanned_at"] < start:
                 self.session = [e for e in self.session if e["scanned_at"] >= start]
@@ -2481,6 +2495,11 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         rows = sorter_session.rows()
         if sorter_session.since:
             sc.start_over(sorter_session.since)
+        ended = sorter_session.finished()
+        if ended and sc.saved_after(ended + 2):   # a hand scan after the run: a new session
+            sorter_session.clear()
+            sc.start_over(ended + 2)
+            rows = sorter_session.rows()
         return rows
 
     def state_for(sc: Scanner, extra: dict | None = None):
@@ -3124,6 +3143,18 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         return Response("\ufeff" + session_csv(mine, rows), mimetype="text/csv", headers={
             "Content-Disposition": f'attachment; filename="session-{time.strftime("%Y-%m-%d-%H%M")}.csv"',
             "Cache-Control": "no-store"})
+
+    @app.post("/api/session/clear")
+    def session_clear():
+        """Empty the list on the page, and only that: no saved card is touched, and a sort run
+        stays under Past runs."""
+        sc = current()
+        if sc is scanner:
+            sorter_session.clear()
+        elif accounts.enabled() and mine(sc) != accounts.current() and not accounts.can("admin"):
+            refuse("That's someone else's scanner")
+        sc.clear_session()
+        return state_for(sc)
 
     def session_cards():
         """This session's cards, oldest first, and when its sort run started (0: none did)."""

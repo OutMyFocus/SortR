@@ -3,11 +3,12 @@
 import csv
 import io
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from app import Scanner, create_app
-from mtgscanner import sorter_session
+from app import Scanner, _stamp as app_stamp, create_app
+from mtgscanner import config, sorter_session
 from mtgscanner.remote_machine import RemoteMachine
 from mtgscanner.sorter_session import SorterSession, merge
 from test_scanner import db  # noqa: F401  (a fixture)
@@ -203,3 +204,77 @@ def test_the_session_can_be_kept_as_a_file_with_sort_only_on(db, pi, monkeypatch
     assert len(rows) == 150                                  # all of them, not the 100 shown
     assert rows[0]["Card"] == "Card 150" and rows[0]["Price CAD"] == "150.00"
     assert rows[0]["In a collection"] == "no" and rows[0]["Bin"] == "Everything else"
+
+
+@pytest.fixture
+def page(db, pi, monkeypatch, tmp_path):  # noqa: F811
+    """A scanner page on a server whose sorter is `pi`, with its session looked at now."""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(sorter_session, "REFRESH", 1e9)     # only looked at when a test says so
+    made = []
+    real = sorter_session.SorterSession
+    monkeypatch.setattr("app.SorterSession", lambda *a: made.append(real(*a)) or made[-1])
+    remote = RemoteMachine("http://127.0.0.1:9", key="")
+    for name in ("sort_status", "sort_runs", "sort_run_record"):
+        monkeypatch.setattr(remote, name, getattr(pi, name))
+    sc = Scanner(db, None, source=None)
+    client = create_app(sc, remote).test_client()
+
+    def look():
+        made[0]._listed = None
+        made[0]._look()
+    look()
+    return SimpleNamespace(sc=sc, client=client, look=look, machine=remote,
+                           names=lambda: [c["name"] for c in client.get("/api/state").get_json()["session"]])
+
+
+def by_hand(name, at):
+    return {"name": name, "id": name, "bin": 1, "price": 1.0, "set": "TST", "scanned_at": app_stamp(at), "track": None}
+
+
+def test_clear_list_empties_only_the_list(page, pi, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "COLLECTION_CSV", tmp_path / "collection.csv")
+    (tmp_path / "collection.csv").write_bytes(b"Name,Quantity\r\nCard 1,1\r\n")
+    t = time.time()
+    pi.keep("20261229-100000", t - 500, t - 100, [read(1), read(2, resort=True)])
+    page.look()
+    assert page.names() == ["Card 2", "Card 1"]
+    s = page.client.post("/api/session/clear", json={}).get_json()
+    assert s["session"] == [] and s["session_count"] == 0 and s["totals"]["value"] == 0
+    page.look()
+    assert page.names() == []
+    assert (tmp_path / "collection.csv").read_bytes() == b"Name,Quantity\r\nCard 1,1\r\n"
+    assert len(pi.kept["20261229-100000"]["cards"]) == 2
+    again = SorterSession(page.machine)                     # the app restarted: they don't come back
+    again._look()
+    assert again.rows() == []
+
+
+def test_clearing_in_the_middle_of_a_run_goes_on_with_its_next_cards(page, pi):
+    t = time.time()
+    pi.now = {"id": "20261229-110000", "running": True, "started_at": t - 60, "cards": [read(1, at=t - 9)]}
+    page.look()
+    page.client.post("/api/session/clear", json={})
+    pi.now["cards"].append(read(2, at=t))
+    page.look()
+    assert page.names() == ["Card 2"]
+
+
+def test_the_first_hand_scan_after_a_finished_run_starts_the_list_over(page, pi):
+    t = time.time()
+    pi.keep("20261229-100000", t - 500, t - 100, [read(1)])
+    page.look()
+    page.sc.session = [by_hand("During", t - 200)]
+    assert sorted(page.names()) == ["Card 1", "During"]
+    page.sc.session.append(by_hand("After", t))
+    assert page.names() == ["After"]
+    page.sc.session.append(by_hand("After too", t + 1))
+    assert page.names() == ["After too", "After"]
+
+
+def test_a_hand_scan_while_a_run_is_going_keeps_the_runs_cards(page, pi):
+    t = time.time()
+    pi.now = {"id": "20261229-110000", "running": True, "started_at": t - 60, "cards": [read(1, at=t - 9)]}
+    page.look()
+    page.sc.session = [by_hand("By hand", t)]
+    assert page.names() == ["By hand", "Card 1"]

@@ -344,7 +344,7 @@
       : '<tr class="empty-row"><td colspan="5">No cards yet</td></tr>')
       + (more > 0 ? `<tr class="empty-row"><td colspan="5">and ${more.toLocaleString()} more this session. <b>Save this list</b> has them all.</td></tr>` : ""));
     $("undoBtn").disabled = !s.can_undo;
-    $("sessionCsv").disabled = $("sessionDeck").disabled = !s.session.length;
+    $("sessionCsv").disabled = $("sessionDeck").disabled = $("sessionClear").disabled = !s.session.length;
     $("sessionUnsaved").hidden = !s.session_unsaved;
     $("sessionUnsaved").textContent = s.session_unsaved
       ? `Sort only was on for ${s.session_unsaved.toLocaleString()} of these cards: they were sorted, not added to a collection. Save this list keeps their values.` : "";
@@ -1344,6 +1344,11 @@
   $("wrongBtn").onclick = markWrong;
   $("printBtn").onclick = otherPrinting;
   $("whichBtn").onclick = () => openPicker({ live: true, track: selected });
+  $("sessionClear").onclick = async () => {
+    topCards = null;
+    render(await api("/api/session/clear", {}));
+    toast("List cleared. Saved cards are still in your collection, and sort runs under Past runs");
+  };
   $("undoBtn").onclick = async () => {
     const s = await api("/api/undo", {}); render(s);
     if (s.undo?.undone) toast(`Removed ${s.undo.name}`);

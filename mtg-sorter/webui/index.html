@@ -588,7 +588,7 @@
 
         <div class="panel session">
           <div class="session-head">
-            <h3 title="Starts over with each new sort run">This session</h3>
+            <h3 title="Starts over with each new sort run, and with your first scan by hand after one">This session</h3>
             <div class="seg" id="sessionOrder" role="group" aria-label="Order of the list">
               <button data-order="new" aria-pressed="true">Newest</button>
               <button data-order="value" aria-pressed="false">Most valuable</button>
@@ -602,6 +602,9 @@
               </button>
               <button class="btn ghost" id="sessionCsv" title="Every card of this session with its price, the most valuable first, saved to your collection or not" disabled>
                 <svg><use href="#i-download" /></svg>Save this list
+              </button>
+              <button class="btn ghost" id="sessionClear" title="Empty this list. Saved cards stay in your collection, and sort runs stay under Past runs on the Machine page" disabled>
+                <svg><use href="#i-close" /></svg>Clear list
               </button>
               <a class="btn ghost" href="/collection"
                 ><svg><use href="#i-stack" /></svg>Whole collection</a
