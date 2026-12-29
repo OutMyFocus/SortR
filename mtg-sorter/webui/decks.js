@@ -460,6 +460,12 @@
       const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
       if (d && d.text) { currentId = decks.some(x => x.id === d.id) ? d.id : null; $("deckName").value = d.name || ""; $("deckText").value = d.text; open = true; }
     } catch (e) {}
+    // The Scanner page's "Make a deck" opens the deck it just made (?open=its id).
+    const asked = decks.find(x => x.id === new URLSearchParams(location.search).get("open"));
+    if (asked && (asked.id === currentId || discardOk())) {
+      currentId = asked.id; $("deckName").value = asked.name; $("deckText").value = asked.text; open = true;
+    }
+    if (asked) history.replaceState(null, "", location.pathname);   // a reload keeps what's open by then
     renderDecks(); countLines();
     if (open) { stale = true; document.dispatchEvent(new CustomEvent("deck-opened")); }
     setTab(open && currentId ? "cards" : "list");

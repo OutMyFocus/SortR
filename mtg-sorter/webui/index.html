@@ -597,6 +597,9 @@
               <button class="btn ghost" id="undoBtn">
                 <svg><use href="#i-undo" /></svg>Undo last
               </button>
+              <button class="btn ghost" id="sessionDeck" title="Make a deck of exactly these cards" disabled>
+                <svg><use href="#i-deck" /></svg>Make a deck
+              </button>
               <button class="btn ghost" id="sessionCsv" title="Every card of this session with its price, the most valuable first, saved to your collection or not" disabled>
                 <svg><use href="#i-download" /></svg>Save this list
               </button>
@@ -931,6 +934,37 @@
           <button class="btn primary" id="runAdd">Add</button>
         </div>
       </div>
+    </div>
+
+    <!-- A DECK OF THIS SESSION'S CARDS -->
+    <div class="modal" id="deckMake" hidden>
+      <form class="modal-box sets-box" role="dialog" aria-modal="true" aria-labelledby="deckMakeTitle">
+        <div class="modal-head">
+          <svg><use href="#i-deck" /></svg>
+          <b class="run-title" id="deckMakeTitle">Make a deck</b>
+          <button type="button" class="icon-btn" id="deckMakeClose" aria-label="Close">
+            <svg><use href="#i-close" /></svg>
+          </button>
+        </div>
+        <div class="sets-body">
+          <p class="sets-why" id="deckMakeWhy"></p>
+          <label class="deck-field">Name
+            <input id="deckMakeName" type="text" maxlength="80" autocomplete="off" />
+          </label>
+          <label class="deck-field" id="deckMakeLeadRow">Commander
+            <select id="deckMakeLead"></select>
+          </label>
+          <label class="deck-field" id="deckMakeWhoRow">Goes into
+            <select id="deckMakeWho"></select>
+          </label>
+          <p class="sets-why" id="deckMakeNote" hidden></p>
+        </div>
+        <div class="sets-foot">
+          <span class="grow"></span>
+          <button type="button" class="btn ghost" id="deckMakeCancel">Cancel</button>
+          <button type="submit" class="btn primary" id="deckMakeGo">Make deck</button>
+        </div>
+      </form>
     </div>
 
     <div class="toast" id="toast" hidden>

@@ -117,7 +117,8 @@ Then open **http://localhost:5000** in your browser. You get:
   **Any set**. Spread the cards out so they
   don't overlap. Cards in a pile or cut off at the edge of the picture can't be read.
 - **This session**: every card you've saved or sorted, with totals per bin, **Undo last**, and
-  **Save this list** (a CSV with every card's value). It starts over with each new sort run.
+  **Save this list** (a CSV with every card's value). **Make a deck** turns exactly those cards
+  into a deck, in the decks of whoever the cards are for. It starts over with each new sort run.
 - **Photos** tab: drag in photos from your computer or phone (one card or a whole table per
   photo) and add the recognized cards to your collection.
 - **Camera picker** (top right of the camera view): switch between webcams by name. The app

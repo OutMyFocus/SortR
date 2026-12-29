@@ -344,7 +344,7 @@
       : '<tr class="empty-row"><td colspan="5">No cards yet</td></tr>')
       + (more > 0 ? `<tr class="empty-row"><td colspan="5">and ${more.toLocaleString()} more this session. <b>Save this list</b> has them all.</td></tr>` : ""));
     $("undoBtn").disabled = !s.can_undo;
-    $("sessionCsv").disabled = !s.session.length;
+    $("sessionCsv").disabled = $("sessionDeck").disabled = !s.session.length;
     $("sessionUnsaved").hidden = !s.session_unsaved;
     $("sessionUnsaved").textContent = s.session_unsaved
       ? `Sort only was on for ${s.session_unsaved.toLocaleString()} of these cards: they were sorted, not added to a collection. Save this list keeps their values.` : "";
@@ -1067,6 +1067,50 @@
   $("camToolsBtn").onclick = () => $("camToolsBtn").setAttribute("aria-expanded", $("camTools").classList.toggle("open"));
   $("sessionCsv").onclick = () => { location.href = "/api/session.csv" + (device.token ? `?scanner=${encodeURIComponent(device.token)}` : ""); };
 
+  // ---------- a deck of exactly this session's cards (session_deck.py) ----------
+  let deckLook = null, deckNamed = false;        // what the server said it would hold; a name was typed
+  const deckDay = () => `Scanned ${new Date().toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
+  const closeDeck = () => { $("deckMake").hidden = true; deckLook = null; };
+  const nameDeck = () => { if (!deckNamed) $("deckMakeName").value = $("deckMakeLead").value.split(" // ")[0] || deckDay(); };
+  $("sessionDeck").onclick = async () => {
+    let d;
+    try { d = await api("/api/session/deck"); } catch (e) { return toast(e.message); }
+    if (!d.count) return toast("There are no cards in this session to make a deck of");
+    deckLook = d; deckNamed = false;
+    const n = (k, word) => `${k.toLocaleString()} ${word}${k === 1 ? "" : "s"}`;
+    $("deckMakeWhy").textContent = `A new deck of the ${n(d.count, "card")} in this session.`
+      + (d.tokens ? ` ${n(d.tokens, "token")} will be listed beside it.` : "")
+      + (sortRun?.running ? " The sorter is still going: cards it reads after this won't be in it." : "");
+    $("deckMakeLeadRow").hidden = !d.leaders.length;
+    $("deckMakeLead").innerHTML = '<option value="">No commander</option>' + d.leaders.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+    $("deckMakeLead").value = d.leader;
+    $("deckMakeWhoRow").hidden = d.people.length < 2;
+    $("deckMakeWho").innerHTML = d.people.map(p => `<option value="${esc(p.username)}">${p.me ? "My decks" : `${esc(p.name)}'s decks`}</option>`).join("");
+    $("deckMakeNote").hidden = !d.unsaved;
+    $("deckMakeNote").textContent = d.unsaved
+      ? `${n(d.unsaved, "card")} ${d.unsaved === 1 ? "was" : "were"} sorted with Sort only on, so not added to a collection now. The deck shows any you don't have in yours as missing.` : "";
+    nameDeck();
+    $("deckMake").hidden = false;
+    $("deckMakeName").focus(); $("deckMakeName").select();
+  };
+  $("deckMakeName").oninput = () => { deckNamed = !!$("deckMakeName").value.trim(); };
+  $("deckMakeLead").onchange = nameDeck;
+  $("deckMakeClose").onclick = $("deckMakeCancel").onclick = closeDeck;
+  $("deckMake").onclick = e => { if (e.target === $("deckMake")) closeDeck(); };
+  $("deckMake").querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    if (!deckLook || $("deckMakeGo").disabled) return;
+    $("deckMakeGo").disabled = true;
+    try {
+      const out = await api("/api/session/deck", { name: $("deckMakeName").value, commander: $("deckMakeLead").value,
+        user: $("deckMakeWho").value, since: deckLook.since });
+      closeDeck();
+      if (out.mine) location.href = "/decks?open=" + encodeURIComponent(out.id);
+      else toast(`${out.name} is in ${out.owner}'s decks`);
+    } catch (err) { toast(err.message); }
+    finally { $("deckMakeGo").disabled = false; }
+  };
+
   // ---------- Start sorting: the machine on its own (sort_run.py) ----------
   let sortRun = null, sortT = null;
   const cash = v => v == null ? "" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
@@ -1310,10 +1354,11 @@
     if (e.key === "Escape" && !$("pick").hidden) return closePicker();
     if (e.key === "Escape" && !$("setsPick").hidden) return closeSets();
     if (e.key === "Escape" && !$("runPick").hidden) return closeRun();
+    if (e.key === "Escape" && !$("deckMake").hidden) return closeDeck();
     if (e.key === "Escape" && drawerOpen()) return setDrawer(false);
     if (e.key === "Escape" && editing) return setEditing(false);
     if (e.key === "Escape" && cropping) return setCropping(false);
-    if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey || drawerOpen() || !$("pick").hidden || !$("setsPick").hidden || !$("runPick").hidden || window.MTGMenu?.isOpen()) return;
+    if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey || drawerOpen() || !$("pick").hidden || !$("setsPick").hidden || !$("runPick").hidden || !$("deckMake").hidden || window.MTGMenu?.isOpen()) return;
     if (e.key === "c" || e.key === "C") return setDrawer(true);
     if (e.key === "m" || e.key === "M") return window.MTGMenu?.toggle();
     if ($("tab-live").hidden) return;

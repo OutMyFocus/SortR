@@ -83,6 +83,7 @@ from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify
 from mtgscanner.sort_run import add_sort_run_routes
 from mtgscanner import run_hook
 from mtgscanner.passes import add_passes_routes
+from mtgscanner.session_deck import add_session_deck_routes
 from mtgscanner.sorter_session import SorterSession, merge as merge_session, most_valuable, to_csv as session_csv
 from mtgscanner.sorting import card_price, choose_bin
 from mtgscanner.system import ON_PI, add_system_routes
@@ -3123,6 +3124,25 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         return Response("\ufeff" + session_csv(mine, rows), mimetype="text/csv", headers={
             "Content-Disposition": f'attachment; filename="session-{time.strftime("%Y-%m-%d-%H%M")}.csv"',
             "Cache-Control": "no-store"})
+
+    def session_cards():
+        """This session's cards, oldest first, and when its sort run started (0: none did)."""
+        sc = current()
+        rows = sorter_cards(sc)
+        with sc.lock:
+            cards = list(sc.session)
+        return cards + rows, sorter_session.since if sc is scanner else 0
+
+    def session_goes_into() -> str | None:
+        """Whose cards this session's are. Only looks: acting() would point the machine's
+        scanner at whoever asked."""
+        sc = current()
+        if sc is scanner:
+            return machine_account.for_machine(accounts.current())
+        if mine(sc) != accounts.current() and not accounts.can("admin"):
+            refuse("That's someone else's scanner")
+        return sc.account
+    add_session_deck_routes(app, session_cards, session_goes_into, live)   # "Make a deck"
 
     @app.get("/api/collection.csv")
     def download():

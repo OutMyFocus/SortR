@@ -716,6 +716,9 @@ main:not(.home) > .welcome { margin-bottom: var(--gap); }
 .set-row .foil-tag { margin-left: 8px; font-style: normal; }
 .sets-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .sets-foot .grow { flex: 1; }
+.deck-field { display: grid; gap: 5px; font-size: .88rem; color: var(--muted); }
+.deck-field[hidden] { display: none; }
+.deck-field input, .deck-field select { width: 100%; font-size: 1rem; }
 .sets-bin { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); }
 .sets-bin[hidden] { display: none; }
 .sets-bin select { padding: 6px 30px 6px 10px; min-width: 0; }
