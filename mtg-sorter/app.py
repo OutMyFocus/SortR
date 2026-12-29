@@ -3371,7 +3371,9 @@ def main():
     scanner.lights.start()  # shows the saved color (nothing happens without light bars)
     threading.Thread(target=scanner.run, daemon=True).start()
     app = create_app(scanner, machine)
-    pi_sync.start()  # the server: copy the cards the sorter's Pi saves into the collection here
+    # The server: copy the cards the sorter's Pi saves into the collection here, and hand the
+    # Pi this site's store prices, so the sorter prices a card as the site does.
+    pi_sync.start(unlisted=app.config["weekly"].watch.unlisted)
     if not demo.ON:
         # A backup a day, kept in data/backups (mtgscanner/backups.py). Not while a sort run goes.
         backups.Daily(busy=lambda: scanner.sorting or getattr(scanner.source, "sorting", False)).start()

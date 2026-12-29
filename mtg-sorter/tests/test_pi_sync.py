@@ -7,10 +7,11 @@ import io
 import pytest
 
 from app import Scanner, create_app
-from mtgscanner import accounts, config, pi_sync
+from mtgscanner import accounts, ca_prices, config, exact, pi_sync, server_prices
 from mtgscanner.collection import add_card
 from mtgscanner.database import Card
 from mtgscanner.remote_machine import KEY_HEADER
+from mtgscanner.sorting import card_price
 from test_pi_docker import TOWER, pi_machine
 from test_scanner import db  # noqa: F401  (a fixture)
 
@@ -35,6 +36,7 @@ class Folders:
     def use(self, folder):
         self.mp.setattr(config, "DATA_DIR", folder)
         self.mp.setattr(config, "COLLECTION_CSV", folder / "collection.csv")
+        self.mp.setattr(config, "VAULT_PRICES", folder / "vault_prices.json")
 
     def on_pi(self, fn):
         self.use(self.pi)
@@ -48,6 +50,7 @@ class Folders:
 def folders(tmp_path, monkeypatch):
     pi_sync._seen.clear()
     pi_sync._learned.clear()
+    server_prices.forget()
     monkeypatch.delenv("MTG_PUBLIC_URL", raising=False)
     monkeypatch.delenv("MTG_MACHINE_URL", raising=False)
     return Folders(tmp_path, monkeypatch)
@@ -72,8 +75,15 @@ class Wire:
 
 
     def post(self, url, data=None, headers=None, timeout=None):
-        self.posts = getattr(self, "posts", 0) + 1
         path = url.split("5000", 1)[1]
+        self.sent = getattr(self, "sent", []) + [path]
+        if path in getattr(self, "refuses", ()):
+            class No:
+                status_code = 400
+                def json(self): return {"error": "No."}
+            return No()
+        if not path.endswith("/server_prices"):
+            self.posts = getattr(self, "posts", 0) + 1       # (the Bins rules)
         res = self.folders.on_pi(lambda: self.pi.post(path, data=data, headers=headers, environ_base=TOWER))
 
         class R:
@@ -379,3 +389,198 @@ def test_a_collection_that_cant_be_written_doesnt_double_the_ones_that_could(fol
     assert real_target and sync.sync_once() == 2
     assert [r["Name"] for r in rows(config.COLLECTION_CSV)] == ["Card 1"]           # not added twice
     assert [r["Name"] for r in rows(other)] == ["Card 2", "Card 3"]
+
+
+# --- The site's store prices go to the sorter (server_prices.py) ------------------------------------
+
+FTF = "Face to Face Games"
+K1, K2 = "Card 1|TST|1|0", "Card 2|TST|2|0"
+PRICES = "/api/machine/server_prices"
+
+
+def site_prices(rows: dict):
+    """The server's own price file, as its price checks keep it."""
+    ca_prices.save({"date": "Dec 29, 2026", "checked": "2026-12-29T03:00:00", "rules": exact.RULES, "prices": {},
+                    "printings": rows, "prev": {}})
+
+
+def sorter_price(folders, i: int = 1):
+    """What the sorter's Pi prices Card i at (it has no price file of its own here)."""
+    return folders.on_pi(lambda: card_price(card(i), False, None))
+
+
+def sends(sync) -> int:
+    return getattr(sync.http, "sent", []).count(PRICES)
+
+
+def later(monkeypatch, seconds: float = pi_sync.PRICES_EVERY + 1):
+    """Move everyone's clock on (changed prices go to the sorter once a minute at most)."""
+    now = pi_sync.time.time() + seconds
+    monkeypatch.setattr(pi_sync.time, "time", lambda: now)
+
+
+def test_the_site_hands_its_store_prices_to_the_sorter(folders, link, monkeypatch):
+    """The sorter put cards in bins by its own prices (for most cards Scryfall's US price in
+    Canadian dollars), not by the store prices the site shows."""
+    sync, _ = link
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    assert sorter_price(folders) == (1.38, "Scryfall US price × 1.38")
+    sync.sync_once()
+    assert sorter_price(folders) == (14.99, "Face to Face Games, this printing")
+    assert folders.on_pi(server_prices.live) and sends(sync) == 1
+    sync.sync_once()
+    sync.sync_once()
+    assert sends(sync) == 1                              # the same prices: not sent again
+    site_prices({K1: [12.49, 0, FTF, "2026-12-29"]})     # the store changed it, the site saw that
+    later(monkeypatch)
+    sync.sync_once()
+    assert sorter_price(folders) == (12.49, "Face to Face Games, this printing, sold out there")
+    assert sends(sync) == 2
+    monkeypatch.setattr(pi_sync, "_sync", sync)
+    assert "sorter prices cards with this site's store prices" in pi_sync.sync_check()["summary"]
+
+
+def test_every_ask_keeps_the_sites_prices_current_on_the_sorter(folders, link, monkeypatch):
+    sync, _ = link
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    sync.sync_once()
+    clock = [pi_sync.time.time()]
+    monkeypatch.setattr(server_prices.time, "time", lambda: clock[0])
+    clock[0] += server_prices.LIVE_SECONDS - 60
+    sync.sync_once()                                     # nothing new to send: the ask itself says "still these"
+    clock[0] += server_prices.LIVE_SECONDS - 60
+    assert folders.on_pi(server_prices.live) and sends(sync) == 1
+    # The server gone quiet (it restarts, the network is down): the sorter goes on with what it was sent.
+    clock[0] += server_prices.LIVE_SECONDS + 60
+    assert not folders.on_pi(server_prices.live)
+    assert sorter_price(folders) == (14.99, "Face to Face Games, this printing")
+
+
+def test_prices_that_keep_changing_go_over_once_a_minute_at_most(folders, link, monkeypatch):
+    """The first hour after the price watcher starts, a price is found every few seconds: the
+    Pi isn't sent the whole set (to write down on its SD card) at every ask."""
+    sync, _ = link
+    clock = [pi_sync.time.time()]
+    monkeypatch.setattr(pi_sync.time, "time", lambda: clock[0])
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    sync.sync_once()
+    assert sends(sync) == 1                              # a sorter that has none gets them at once
+    for price in (13.99, 12.99, 11.99):
+        clock[0] += 15
+        site_prices({K1: [price, 1, FTF, "2026-12-29"]})
+        sync.sync_once()
+    assert sends(sync) == 1 and sorter_price(folders)[0] == 14.99
+    clock[0] += 20                                       # a minute after the last time
+    sync.sync_once()
+    assert sends(sync) == 2 and sorter_price(folders)[0] == 11.99
+
+
+def test_a_sorter_that_lost_the_prices_is_sent_them_again(folders, link):
+    sync, _ = link
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    sync.sync_once()
+    folders.on_pi(lambda: server_prices.prices_file().unlink())
+    server_prices.forget()
+    assert sorter_price(folders)[0] == 1.38
+    sync.sync_once()
+    assert sorter_price(folders)[0] == 14.99 and sends(sync) == 2
+
+
+def test_the_site_tells_the_sorter_which_cards_no_store_lists(folders, link, monkeypatch):
+    sync, _ = link
+    sync.unlisted = lambda: [K2, K1]                     # (the price watcher says; K1 has a price by now)
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    sync.sync_once()
+    assert folders.on_pi(lambda: server_prices.known(K2)) and folders.on_pi(lambda: server_prices.known(K1))
+    st = folders.on_pi(server_prices.status)
+    assert (st["printings"], st["none"], st["live"]) == (1, 1, True)
+    assert folders.on_pi(lambda: server_prices.pick(K2, [5.0, 1, FTF, "2026-12-01"])) is None
+    sync.unlisted = lambda: []                           # a store lists it again: sent as a new set
+    later(monkeypatch)
+    sync.sync_once()
+    assert not folders.on_pi(lambda: server_prices.known(K2)) and sends(sync) == 2
+
+
+def test_an_older_sorter_isnt_sent_prices(folders, link, monkeypatch):
+    """A Pi that hasn't updated yet doesn't say which prices it holds: it has nowhere to keep them."""
+    sync, _ = link
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    real = sync.http.get
+
+    def older(url, **kw):
+        r = real(url, **kw)
+        data = {k: v for k, v in r.json().items() if k != "prices"}
+        r.json = lambda: data
+        return r
+    monkeypatch.setattr(sync.http, "get", older)
+    sync.sync_once()
+    sync.sync_once()
+    assert sends(sync) == 0 and sorter_price(folders)[0] == 1.38
+
+
+def test_a_site_without_store_prices_sends_none(folders, link):
+    sync, _ = link
+    sync.sync_once()                                     # no price file on the server yet
+    assert sends(sync) == 0
+    ca_prices.save({"date": "Dec 1, 2026", "rules": exact.RULES - 1, "prices": {},     # found with older rules:
+                    "printings": {K1: [14.99, 1, FTF, "2026-12-01"]}})                # not trusted here either
+    sync.sync_once()
+    assert sends(sync) == 0 and folders.on_pi(server_prices.held) == ""
+
+
+def test_prices_the_sorter_turns_away_arent_sent_again_at_every_ask(folders, link, monkeypatch):
+    sync, _ = link
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    sync.http.refuses = (PRICES,)
+    clock = [pi_sync.time.time()]
+    monkeypatch.setattr(pi_sync.time, "time", lambda: clock[0])
+    sync.sync_once()
+    sync.sync_once()
+    sync.sync_once()
+    assert sends(sync) == 1
+    clock[0] += pi_sync.RULES_RESEND_SECONDS + 1          # ... but again a few minutes later
+    sync.http.refuses = ()
+    sync.sync_once()
+    assert sends(sync) == 2 and sorter_price(folders)[0] == 14.99
+
+
+def test_a_sorter_that_names_the_same_prices_differently_isnt_sent_them_every_minute(folders, link, monkeypatch):
+    """Two versions of the app that write a set of prices down differently, for the hours an
+    update takes to reach both: the whole set doesn't go over again and again."""
+    sync, _ = link
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    real = sync.http.get
+
+    def other_name(url, **kw):
+        r = real(url, **kw)
+        data = r.json()
+        data = data | ({"prices": "named-otherwise"} if data.get("prices") else {})
+        r.json = lambda: data
+        return r
+    monkeypatch.setattr(sync.http, "get", other_name)
+    sync.sync_once()
+    assert sends(sync) == 1                              # it had none: sent
+    later(monkeypatch)
+    sync.sync_once()
+    later(monkeypatch)
+    sync.sync_once()
+    assert sends(sync) == 1                              # the very set it was sent a moment ago: not again
+    later(monkeypatch, pi_sync.RULES_RESEND_SECONDS)
+    sync.sync_once()
+    assert sends(sync) == 2                              # ... but after a few minutes
+    site_prices({K1: [12.49, 1, FTF, "2026-12-29"]})
+    later(monkeypatch)
+    sync.sync_once()
+    assert sends(sync) == 3 and sorter_price(folders)[0] == 12.49      # a new set goes over as usual
+
+
+def test_the_sorter_says_what_it_holds_of_the_sites_prices(folders, link):
+    sync, pi_client = link
+    site_prices({K1: [14.99, 1, FTF, "2026-12-29"]})
+    sync.sync_once()
+    st = folders.on_pi(lambda: pi_client.get(PRICES, environ_base=TOWER)).get_json()
+    assert st["printings"] == 1 and st["live"] is True and st["id"] == folders.on_pi(server_prices.held)
+    assert sync.state()["prices"] == {"printings": 1, "none": 0, "on_sorter": True}
+    # Only a set of prices is taken.
+    bad = folders.on_pi(lambda: pi_client.post(PRICES, json={"printings": "all of them"}, environ_base=TOWER))
+    assert bad.status_code == 400 and folders.on_pi(server_prices.status)["printings"] == 1

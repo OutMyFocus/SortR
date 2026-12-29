@@ -39,6 +39,11 @@ whatever the price rules say, until the listed number of copies has been pulled 
 run. The rules are fixed when the run starts. Started from the server (MTG_MACHINE_URL),
 the server sends its own Bins page rules with the start, so the list you made there is
 the one the Pi uses; started on the Pi's own page, the Pi's saved rules are used.
+
+Prices (2026-12-29): a card's bin, its saved price and the run's value go by the store
+price the site shows. On the sorter's Pi those are the server's prices, handed over all day
+(server_prices.py); a card nobody has a current price for is asked about at the stores
+before its bin is picked, a few seconds at most (_price_first, price_now.py).
 """
 
 import logging
@@ -51,7 +56,7 @@ import numpy as np
 
 from flask import Response, jsonify, request
 
-from . import accounts, config, deck_fill, deck_finds, embedder, health, machine_account, passes, pi_sync, pile, push, run_add, run_log, sold, sort_rules
+from . import accounts, config, deck_fill, deck_finds, embedder, health, machine_account, passes, pi_sync, pile, price_now, push, run_add, run_log, sold, sort_rules
 from .collection import set_bin
 from .sorting import card_price
 from .machine import SENSORS_OFF, PusherOff, claim, release
@@ -1029,6 +1034,10 @@ class SortRun:
         self._details(card, track)
         if "spent" in card:
             card["spent"]["small_print"] = round(time.monotonic() - looking, 1)
+        asking = time.monotonic()
+        self._price_first(card, track)
+        if "spent" in card and time.monotonic() - asking >= 0.05:
+            card["spent"]["price"] = round(time.monotonic() - asking, 1)
         tray = self._finish(card, track, rules, fallback)
         if self._mault():
             # No bin-full sensors on this machine: its sensor pins are the hopper and the gates.
@@ -1294,6 +1303,34 @@ class SortRun:
             self._extra["printing"] = found.card
         if found.line:
             card["small_print"] = found.line
+
+    def _price_first(self, card: dict, track):
+        """Before a read card is priced and its bin picked: is a current store price at hand
+        for this printing? On the sorter's Pi that is the site's price (server_prices.py);
+        for a card nobody has one for, the stores are asked now, a few seconds at most
+        (price_now.py). Nic, 2026-12-29: "it needs to be 100% accurate at all times", and
+        the sorter still picked bins by its own estimates, not by the store prices the site
+        shows. Not under the scanner's lock: the camera goes on while the stores answer."""
+        if track is None:
+            return
+        with self.scanner.lock:
+            shown = track.card
+            if track.status != "locked" or shown is None:
+                return
+            extra = getattr(self, "_extra", None) or {}     # the same printing and finish _finish goes by
+            if extra.get("printing") is not None and not track.saved:
+                shown = extra["printing"]
+            foil = bool(self.scanner.foil or extra.get("foil"))
+        asker = getattr(self, "_asker", None)
+        if asker is None:
+            asker = self._asker = price_now.PriceNow(self.scanner)
+        try:
+            how = asker.ensure(shown, foil)
+        except Exception:
+            log.exception("Asking for a card's store price failed")
+            return
+        if how:
+            card["price_check"] = how       # the run's record says where its price came from
 
     def _finish(self, card: dict, track, rules, fallback) -> int:
         """Save a recognized card and pick its bin; anything else goes to the fallback bin."""

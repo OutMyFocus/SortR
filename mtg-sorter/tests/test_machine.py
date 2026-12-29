@@ -686,6 +686,81 @@ def test_sort_run_recognizes_saves_and_bins_each_card(watched, quick_sort, db):
     assert len(scanner.session) == 2 and scanner.session[0]["bin"] == 2     # in the collection
 
 
+class NoScryfall:
+    """A scanner that is online, with a Scryfall that says nothing (live.Live's part a run asks)."""
+
+    def prefetch(self, card_id): pass
+    def card_json(self, card_id): return None
+    def prices(self, card_id): return None
+    def priced_at(self, card_id): return None
+    def finishes(self, card_id): return None
+    def language(self, card_id): return None
+    def ready(self, card_id): return True
+
+
+@pytest.fixture
+def stores(monkeypatch, data):
+    """Fake stores for a sort run that asks them (price_now.py): Card 1 is $14.99 at Face to
+    Face Games, where the card database's US price makes it $6.21."""
+    from mtgscanner import ca_prices, price_now, server_prices
+    from test_price_watch import Shopify, f2f
+    monkeypatch.setattr(config, "VAULT_PRICES", data / "vault_prices.json")
+    monkeypatch.setattr(config, "SORT_PRICE_SECONDS", 3.0)
+    monkeypatch.delenv("MTG_MACHINE_URL", raising=False)
+    server_prices.forget()
+    shops = Shopify(time.time, f2f=[f2f("Card 1", "1", "Test Set", "TST", 14.99)])
+    monkeypatch.setattr(price_now, "new_shop", lambda **kw: ca_prices.Shop(
+        get=shops.page, post=shops, pause=0, tries=1, timeout=4, limit=2, cooldown=300, api_only=True))
+    yield shops
+    server_prices.forget()
+
+
+def test_sort_run_asks_the_stores_about_a_card_nobody_has_a_price_for(watched, quick_sort, db, stores):
+    """A card sorted for the first time went into its bin by Scryfall's US price in Canadian
+    dollars ($6.21: bin 2). Face to Face Games sells it at $14.99: bin 3, and saved at that."""
+    client, scanner, machine, cams = watched
+    scanner.live = NoScryfall()
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))
+    assert client.post("/api/machine/sort", json={"max_cards": 2, "speed": 0.8}).status_code == 200
+    d = wait_sort(client)
+    assert [(c["bin"], c["price"]) for c in d["cards"]] == [(3, 14.99), (3, 14.99)], d
+    assert d["cards"][0]["price_check"] == "asked" and d["cards"][1]["price_check"] == "today"
+    assert d["value"] == 29.98
+    assert scanner.session[0]["price"] == 14.99 and "Face to Face Games" in scanner.session[0]["price_source"]
+    assert stores.calls == [("f2f", "one")] and not stores.old       # the second copy wasn't asked about again
+
+
+def test_sort_run_goes_by_the_sites_price_without_asking_the_stores(watched, quick_sort, db, stores):
+    """On the sorter's Pi: the site has this card at $0.75 (bin 1). Sort only, as Nic runs it."""
+    from mtgscanner import exact, server_prices
+    client, scanner, machine, cams = watched
+    scanner.live = NoScryfall()
+    server_prices.take({"rules": exact.RULES, "none": [],
+                        "printings": {"Card 1|TST|1|0": [0.75, 1, "Face to Face Games", "2026-12-29"]}})
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))
+    client.post("/api/machine/sort/only", json={"on": True})
+    assert client.post("/api/machine/sort", json={"max_cards": 1, "speed": 0.8}).status_code == 200
+    d = wait_sort(client)
+    assert [(c["bin"], c["price"], c["price_check"]) for c in d["cards"]] == [(1, 0.75, "site")], d
+    assert d["save"] is False and len(scanner.session) == 0 and stores.calls == []
+
+
+def test_sort_run_carries_on_when_the_stores_dont_answer(watched, quick_sort, db, stores):
+    from mtgscanner import ca_prices
+    client, scanner, machine, cams = watched
+    scanner.live = NoScryfall()
+    stores.down.add(ca_prices.STORES["f2f"][1])
+    cams.append(FakeCamera(scanner.tap, machine, card_after=3, card_stays=False))
+    cams.append(FakeRecognizer(scanner, db.get_card("id1")))
+    assert client.post("/api/machine/sort", json={"max_cards": 2, "speed": 0.8}).status_code == 200
+    d = wait_sort(client)
+    assert d["done"] == "did the 2 cards asked for", d
+    assert [(c["bin"], c["price"], c["price_check"]) for c in d["cards"]] == [(2, 6.21, "late"), (2, 6.21, "late")]
+    assert len(stores.calls) == 1                    # asked once, not again for the next copy
+
+
 def test_sort_run_pulls_wanted_cards_into_their_bin(watched, quick_sort, db):
     """Nic (2026-11-08): put the cards a deck needs into a bin of their own. The rules come
     with the start (as the server sends them); one copy is wanted, so the second Card 1

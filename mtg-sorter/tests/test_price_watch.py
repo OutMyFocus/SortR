@@ -347,6 +347,44 @@ def test_a_card_no_store_lists_is_searched_again_later():
     assert w.price(K_SOL) == (2.99, 1, FTF)
 
 
+def test_the_watcher_says_which_cards_it_found_at_no_store(few):
+    """The sorter's Pi is told (server_prices.py), so it needn't ask the stores about them
+    itself, and doesn't price them with an older row of its own."""
+    w = world()
+    assert w.watch.unlisted() == []                  # nothing searched for yet: nothing is known
+    w.run(200)
+    assert w.watch.unlisted() == []
+    host = ca_prices.STORES["f2f"][1]
+    w.stores.cat[host] = [p for p in w.stores.cat[host] if p["handle"] != URBORG["handle"]]   # delisted
+    while not w.watch.entries[K_URBORG].miss:
+        w.run(30)
+    assert w.watch.unlisted() == []                  # one search found nothing: its price is still shown
+    w.run(price_watch.RETRY + 60)
+    assert w.price(K_URBORG) is None and w.watch.unlisted() == [K_URBORG]
+    w.stores.add("f2f", dict(URBORG))                # listed again
+    w.run(price_watch.FEW_EVERY + 60)
+    assert w.watch.unlisted() == []
+
+
+def test_the_watcher_says_whether_a_cards_price_is_in_its_hands(few):
+    """The sorter asks before it looks a card up at the stores itself (price_now.py)."""
+    w = world()
+    assert not w.watch.settled(K_SOL)                # it hasn't started
+    w.run(200)
+    assert w.watch.settled(K_SOL) and w.watch.settled(K_COBRA)
+    assert not w.watch.settled("Black Lotus|LEA|232|0")      # not a card it looks after
+    host = ca_prices.STORES["f2f"][1]
+    w.stores.cat[host] = [p for p in w.stores.cat[host] if p["handle"] != URBORG["handle"]]   # delisted
+    while not w.watch.entries[K_URBORG].miss:
+        w.run(30)
+    assert not w.watch.settled(K_URBORG)             # it is being asked about again
+    w.run(price_watch.RETRY + 60)
+    assert w.watch.settled(K_URBORG)                 # found at no store: that is settled too
+    w.stores.down.add(host)                          # the watcher can't keep up: nothing is in its hands
+    w.run(price_watch.BEHIND + 1800, tick=60)
+    assert not w.watch.settled(K_SOL)
+
+
 def test_a_sold_out_card_keeps_its_price_when_the_stores_search_hides_it(monkeypatch):
     monkeypatch.setattr(price_watch, "SEARCH_ALL_EVERY", 2 * 3600)
     w = world()
@@ -770,6 +808,34 @@ def test_the_daily_checks_are_only_due_without_the_watcher(monkeypatch):
     assert w.watch.fresh() and w.weekly.due() is None
     w.now += 600                                     # ... or stopped
     assert not w.watch.fresh() and w.weekly.due() == "valuable"
+
+
+def test_a_sorter_that_has_the_sites_prices_leaves_the_stores_to_the_site(monkeypatch):
+    """The Pi's own daily checks asked the stores about the cards the site already reads all
+    day, from the same internet connection. With the site's prices at hand they rest."""
+    from mtgscanner import server_prices
+    monkeypatch.delenv("MTG_MACHINE_URL", raising=False)
+    server_prices.forget()
+    w = world()
+    (config.DATA_DIR / "carddb.json").write_text("{}")
+    monkeypatch.setattr(vault.carddb, "db_file", lambda: config.DATA_DIR / "carddb.json")
+    old = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 2 * 86400))
+    ca_prices.save({"prices": {"Sol Ring": {}}, "checked": old, "rules": exact.RULES,
+                    "printings": {K_SOL: [2.99, 1, FTF, "2026-12-01"]}})
+    w.weekly._new_printings = lambda rows, saved: ["x"]
+    asked = []
+    monkeypatch.setattr(vault.ca_prices, "check", lambda names, keys, **kw: asked.append(keys) or {"prices": {}})
+    assert w.weekly.due() == "valuable"              # on its own (the watcher isn't running on a sorter's Pi)
+    w.weekly._prices()
+    assert asked[-1] is not None                     # ... and its weekly check asks about every printing
+    server_prices.take({"rules": exact.RULES, "printings": {K_SOL: [2.99, 1, FTF, "2026-12-29"]}, "none": []})
+    assert w.weekly.due() is None                    # the site is in touch: its prices are the ones used
+    w.weekly._prices()
+    assert asked[-1] is None                         # the weekly check keeps to the card names
+    real = time.time
+    monkeypatch.setattr(server_prices.time, "time", lambda: real() + server_prices.LIVE_SECONDS + 60)
+    assert w.weekly.due() == "valuable"              # the site gone quiet: the Pi looks after its own again
+    server_prices.forget()
 
 
 def test_many_prices_are_saved_in_one_go():

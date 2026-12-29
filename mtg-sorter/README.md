@@ -569,6 +569,20 @@ looked for): its price from before stays until Scryfall has, a day at most. If t
 up for six hours, the weekly check and the daily check of valuable cards take over as
 before. A sorter Pi that a server reads its cards from leaves the watching to the server.
 
+**The sorter sorts by the same prices.** The server hands its store prices to the sorter's
+Pi with the check-ins it makes every 15 seconds anyway, once a minute at most when they
+changed ([`mtgscanner/server_prices.py`](mtgscanner/server_prices.py)). The Pi prices
+with them, so a card's bin, its saved price and a run's value are what the site shows, not
+an estimate of the Pi's own. The Pi keeps what it was sent: when the server can't be
+reached, sorting goes on with those prices. A card the site has never seen has no store
+price anywhere yet, so the run asks the stores about it right before it picks the bin
+([`mtgscanner/price_now.py`](mtgscanner/price_now.py)): usually one request to Face to
+Face Games. The stores never hold a run up: it waits four seconds at most
+(`SORT_PRICE_SECONDS` in `config.py`), then goes by what it has, and a store that doesn't
+answer two cards in a row is left alone for five minutes, so a run without internet waits
+for two cards, not for every card. While the Pi has the site's prices its own daily store
+checks rest, so your internet connection doesn't ask the stores about the same cards twice.
+
 A printing that only exists in Japanese (the Mystical Archive's Japanese paintings,
 Kamigawa's full-art lands) is priced with Face to Face Games' "Japanese" product, which is
 that card. A Japanese copy of a card that also exists in English is never used.

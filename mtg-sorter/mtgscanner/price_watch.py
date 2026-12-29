@@ -789,6 +789,31 @@ class Watch:
             down = [t for t in self.down_since.values() if now - t >= BEHIND]
         return not down and (not seen or now - min(seen) < BEHIND)
 
+    def unlisted(self) -> list[str]:
+        """The printings no store lists: searched for, found at none, and no price is shown
+        for them. The sorter's Pi is told (pi_sync.py), so it doesn't ask the stores about
+        them again or price them with an older row of its own. Not the ones still being
+        asked about, nor the ones Scryfall hasn't described yet (their search proves nothing)."""
+        now = self.clock()
+        with self.lock:
+            return sorted(k for k, e in self.entries.items()
+                          if not e.store and e.found and not e.search and not e.guess
+                          and not self._unsure(k, now) and not self._row(k))
+
+    def settled(self, key: str) -> bool:
+        """True when this printing's store price is in the watcher's hands just now: it reads
+        the product all day, or it found no store listing it. False for a card it hasn't got
+        to yet or is asking about again, and whenever it isn't keeping up (fresh). The sorter
+        asks before it looks a card up at the stores itself (price_now.py)."""
+        if not self.fresh():
+            return False
+        now = self.clock()
+        with self.lock:
+            e = self.entries.get(key)
+            if e is None or e.guess or e.search or self._unsure(key, now):
+                return False
+            return bool(e.store and e.handle and e.seen) or bool(not e.store and e.found)
+
     def read_all(self):
         """Read every card's product again now, not at its turn in the hour ("Check prices now")."""
         with self.lock:

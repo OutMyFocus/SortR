@@ -3,9 +3,11 @@ without saved rules they're the price bins in config.py."""
 
 import time
 
-from . import config, exchange, region, sort_rules
+from . import config, exchange, region, server_prices, sort_rules
 from .database import Card
 from .vault_prices import VaultPrices
+
+_SITE_ONLY = VaultPrices({})    # no prices of its own: only what the site sent (server_prices.py)
 
 # Which Scryfall price is this copy's: the price of its own finish only. A non-foil copy is
 # never priced as a foil or the other way round. The one exception is a printing that was
@@ -78,6 +80,8 @@ def card_price_dated(card: Card, foil: bool, vault: VaultPrices | None = None, l
     the card database, which is as old as the database's last update)."""
     place = place or region.current()
     market, currency = place["market"], place["currency"]
+    if vault is None and server_prices.held():
+        vault = _SITE_ONLY      # a sorter's Pi with no price file of its own yet: the site's prices
     if market == region.CANADA and vault and (found := vault.price(card, foil)):
         day = vault.price_date(card, foil) if hasattr(vault, "price_date") else ""
         if currency == "CAD":

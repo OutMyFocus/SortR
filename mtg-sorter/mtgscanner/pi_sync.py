@@ -22,6 +22,13 @@ the Pi's pages send the browser on to that address, so http://<the Pi>:5000 open
 site. Only pages move: the API, the camera stream and the Pi's own screen stay as they
 are, and if the server stops asking (it's down), the Pi's own pages come back by
 themselves. Add ?stay=1 to a Pi address to stay on the Pi in that browser.
+
+Prices. The server reads every card's store price all day (price_watch.py); the Pi picks
+the bins. So the server hands the Pi its store prices, and the Pi prices with them
+(server_prices.py): each ask names the prices the server shows right now, the Pi's answer
+names the ones it holds, and when the two differ the server sends its prices over
+(POST /api/machine/server_prices). The Pi keeps them, so a run goes on with them while
+the server can't be reached.
 """
 
 import csv
@@ -37,7 +44,7 @@ from urllib.parse import urlsplit
 import requests
 from flask import jsonify, redirect, request
 
-from . import accounts, config, machine_account
+from . import accounts, ca_prices, config, exact, machine_account, server_prices
 from .collection import COLLECTION_LOCK, COLUMNS, append_rows, read_text
 from .remote_machine import KEY_HEADER, remote_url
 
@@ -46,8 +53,10 @@ log = logging.getLogger(__name__)
 SYNC_SECONDS = 15        # how often the server asks the Pi for new cards
 MAX_ROWS = 2000          # cards in one answer; the next ask carries on from there
 SITE_HEADER = "X-Main-Site"
+PRICES_HEADER = "X-Site-Prices"   # with each ask: the name of the store prices the server shows right now
 FOLLOW_SECONDS = 10 * 60  # the Pi sends pages to the server only if it asked this recently
 RULES_RESEND_SECONDS = 5 * 60   # the server's Bins rules go to the Pi when they change, and this often
+PRICES_EVERY = 60        # store prices that changed go to the Pi this often at most (it writes them down)
 STAY_COOKIE = "mtg_stay_on_pi"
 # What stays on the Pi: the API (the server drives the machine through it), the live
 # stream, files, and the scans the training page shows.
@@ -262,6 +271,12 @@ class PiSync:
         self.http = requests.Session()
         self.error: str | None = None
         self.last_try: float | None = None
+        self.unlisted = None      # () -> the printings the price watcher found at no store (start)
+        self._prices = (None, "", "", 0, 0)   # the server's store prices as last put together (_price_set)
+        self._pi_prices: str | None = None    # the name of the prices the Pi holds (None: it doesn't say)
+        self._prices_refused = 0.0            # when the Pi last turned the prices away
+        self._prices_at = 0.0                 # when it last took them ...
+        self._prices_sent = ""                # ... and the name of the ones it took
         self._stop = threading.Event()
         self._wake = threading.Event()
 
@@ -271,6 +286,10 @@ class PiSync:
         if site:
             headers[SITE_HEADER] = site
         headers[machine_account.HEADER] = machine_account.header_value()
+        try:
+            headers[PRICES_HEADER] = self._price_set()[0]     # "these are the site's prices right now"
+        except Exception:       # a price file that can't be read never stops the cards coming over
+            headers[PRICES_HEADER] = ""
         params = {"after": after} if after else {"start": "1"}
         try:
             r = self.http.get(self.url + "/api/machine/saved", params=params, headers=headers, timeout=(2, 20))
@@ -287,7 +306,52 @@ class PiSync:
             data = None
         if r.status_code != 200 or not isinstance(data, dict):
             raise RuntimeError(f"The sorter's Pi answered with an error ({r.status_code}).")
+        held = data.get("prices")       # (a Pi from before server_prices.py doesn't say)
+        self._pi_prices = held if isinstance(held, str) else None
         return data
+
+    def _price_set(self) -> tuple[str, str, int, int]:
+        """This server's store prices for the Pi: (their name, the text to send, how many
+        printings, how many found at no store). ("", "", 0, 0) while there are none under
+        today's matching rules. Put together again only when the price file or the list of
+        printings no store lists has changed."""
+        try:
+            st = config.VAULT_PRICES.stat()
+            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)      # (every save is a new file put in its place)
+        except OSError:
+            stamp = None
+        none = tuple(sorted(self.unlisted())) if self.unlisted else ()
+        if self._prices[0] == (stamp, none):
+            return self._prices[1:]
+        rows = ca_prices.printings_of(ca_prices.load()) if stamp else {}
+        got = ("", "", 0, 0)
+        if rows:
+            data = server_prices.clean({"rules": exact.RULES, "printings": rows, "none": list(none)})
+            text = server_prices.text_of(data)
+            got = (server_prices.ident_of(text), text, len(data["printings"]), len(data["none"]))
+        self._prices = ((stamp, none), *got)
+        return got
+
+    def _send_prices(self):
+        """Send the Pi this server's store prices, when it doesn't hold them already."""
+        ident, text, _, _ = self._price_set()
+        if not ident or self._pi_prices is None or self._pi_prices == ident:
+            return
+        now = time.time()
+        if now - self._prices_refused < RULES_RESEND_SECONDS:
+            return      # it turned them away a moment ago (another version of the app?): not at every ask
+        if self._pi_prices and now - self._prices_at < PRICES_EVERY:
+            return      # it has some: prices that change every few seconds aren't sent whole at every ask
+        if self._pi_prices and ident == self._prices_sent and now - self._prices_at < RULES_RESEND_SECONDS:
+            return      # it took these very prices a moment ago and names them otherwise (another version?)
+        headers = {KEY_HEADER: self.key} if self.key else {}
+        r = self.http.post(self.url + "/api/machine/server_prices", data=text.encode("utf-8"),
+                           headers=headers | {"Content-Type": "application/json"}, timeout=(2, 30))
+        if r.status_code == 200:
+            self._pi_prices, self._prices_refused, self._prices_at, self._prices_sent = ident, 0.0, now, ident
+        else:
+            self._prices_refused = now
+            raise RuntimeError(f"it answered {r.status_code}")
 
     def _rules_now(self) -> dict:
         """This server's Bins rules for the machine, with the decks, wishlist and copies of the
@@ -373,6 +437,10 @@ class PiSync:
             self._send_rules()
         except Exception as e:   # an older Pi, or rules that can't be read: cards still come over
             log.warning("Couldn't send the Bins rules to the sorter's Pi: %s", e)
+        try:
+            self._send_prices()
+        except Exception as e:   # the Pi sorts on with the prices it has
+            log.warning("Couldn't send the store prices to the sorter's Pi: %s", e)
         s["checked"] = _now()
         if added:
             log.info("Copied %d card(s) the sorter's Pi saved into the collection here", added)
@@ -425,8 +493,11 @@ class PiSync:
 
     def state(self) -> dict:
         s = _read_json(state_file())
+        ident, _, printings, none = self._prices[1:]
         return {"pi": self.url, "ok": self.error is None, "error": self.error, "copied": int(s.get("copied") or 0),
-                "checked": s.get("checked"), "last_card": s.get("last_card"), "site": public_url()}
+                "checked": s.get("checked"), "last_card": s.get("last_card"), "site": public_url(),
+                # the store prices handed to the sorter: how many, and whether it holds the latest
+                "prices": {"printings": printings, "none": none, "on_sorter": bool(ident) and self._pi_prices == ident}}
 
 
 _sync: PiSync | None = None
@@ -442,8 +513,9 @@ def sync_check() -> dict | None:
         last = f" The last one came at {s['last_card'][11:16]}." if s.get("last_card") else ""
         site = (f" Opening the Pi's address sends you to {s['site']}." if s.get("site")
                 else " Set MTG_PUBLIC_URL so the Pi's address sends you here.")
+        prices = " The sorter prices cards with this site's store prices." if s["prices"]["on_sorter"] else ""
         return check("pisync", "Cards from the sorter", "ok",
-                     f"Cards the sorter saves are copied here ({s['copied']} so far).{last}{site}")
+                     f"Cards the sorter saves are copied here ({s['copied']} so far).{last}{prices}{site}")
     state = "off" if s["error"].startswith("Can't reach") else "warn"   # the Pi being off is normal
     return check("pisync", "Cards from the sorter", state, "Not copying the sorter's cards right now: " + s["error"],
                  "Cards wait on the Pi and come over once it answers again.")
@@ -455,11 +527,14 @@ def poke():
         _sync.poke()
 
 
-def start() -> PiSync | None:
-    """On the server (MTG_MACHINE_URL set): start copying the Pi's cards. Once, from main()."""
+def start(unlisted=None) -> PiSync | None:
+    """On the server (MTG_MACHINE_URL set): start copying the Pi's cards. Once, from main().
+    `unlisted`: () -> the printings the price watcher found at no store, for the prices the
+    Pi is sent (server_prices.py)."""
     global _sync
     if remote_url() and _sync is None:
         _sync = PiSync(remote_url())
+        _sync.unlisted = unlisted
         _sync.start()
     return _sync
 
@@ -486,11 +561,15 @@ def install(app):
         heard_from_server(request.headers.get(SITE_HEADER))
         if machine_account.HEADER in request.headers:   # an older server doesn't say
             machine_account.heard(request.headers.get(machine_account.HEADER))
+        # The store prices the server shows right now: when they are the ones kept here, they
+        # are current. The answer says which ones are kept, so the server sends newer ones.
+        server_prices.heard(request.headers.get(PRICES_HEADER))
+        prices = {"prices": server_prices.held()}
         if request.args.get("start") == "1":   # the server's first ask: where the collection ends
             now = _now()
             ending = [r["key"] for r in saved_since(now)["rows"] if r["Scanned at"] == now]
-            return jsonify({"now": now, "rows": [], "keys": ending, "more": False})
-        return jsonify(saved_since(request.args.get("after") or None))
+            return jsonify({"now": now, "rows": [], "keys": ending, "more": False} | prices)
+        return jsonify(saved_since(request.args.get("after") or None) | prices)
 
     @app.post("/api/machine/server_rules")
     def take_server_rules():
@@ -506,6 +585,24 @@ def install(app):
         except OSError as e:
             return jsonify({"error": f"Couldn't keep the rules: {e}"}), 500
         return jsonify({"ok": True})
+
+    @app.post("/api/machine/server_prices")
+    def take_server_prices():
+        if remote_url():   # only a Pi prices with a server's prices
+            return jsonify({"error": "Only the sorter's Pi answers this."}), 404
+        try:
+            ident = server_prices.take(request.get_json(force=True, silent=True))
+        except (ValueError, TypeError) as e:
+            return jsonify({"error": str(e)}), 400
+        except OSError as e:
+            return jsonify({"error": f"Couldn't keep the prices: {e}"}), 500
+        return jsonify({"ok": True, "id": ident})
+
+    @app.get("/api/machine/server_prices")
+    def server_prices_held():
+        if remote_url():
+            return jsonify({"error": "Only the sorter's Pi answers this."}), 404
+        return jsonify(server_prices.status())
 
     @app.get("/api/pi_sync")
     def pi_sync_state():

@@ -464,6 +464,10 @@ SORT_QUICK_LOOKS = 1
 # A sort run reads each card's small print and looks at its shine before saving it: foil or
 # not, and the exact printing (card_details.py).
 SORT_CARD_DETAILS = True
+# A card nobody has a current store price for (the site hasn't seen it, and no price was
+# found for it today) is asked about at the stores before its bin is chosen (price_now.py).
+# The run waits this many seconds for them at most, then goes by what it has. 0: never asks.
+SORT_PRICE_SECONDS = 4.0
 SORT_CHECK_CARD_GONE = False  # let the scanner look whether the card has left the module (left_share) and act on it. Off, it isn't measured either: the look cost every card a second
 CARD_GONE_SHARE = 0.2      # ...this much of where cards lie still looking different from the bare module = it's still there
 CARD_GONE_SETTLE = 0.6     # ...seconds before that look, for the flaps and doors to be back

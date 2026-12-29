@@ -26,8 +26,8 @@ from pathlib import Path
 
 from flask import Response, jsonify, request, send_from_directory
 
-from . import (accounts, ca_prices, carddb, config, decks, exact, exchange, looks, play, price_watch, region, system,
-               trash, wishlist)
+from . import (accounts, ca_prices, carddb, config, decks, exact, exchange, looks, play, price_watch, region,
+               server_prices, system, trash, wishlist)
 from .collection import COLLECTION_LOCK, append_rows, ensure_columns
 from .library import MAX_TAGS, clean_tag, condition_code, language_code, read_rows, write_rows
 from .live import API, card_from_scryfall
@@ -1002,7 +1002,8 @@ class Weekly:
         names, keys = ca_prices.wanted(rows, deck_names, wants, binder)
         # With the price watcher at work the printings are its job (it reads each one every
         # hour): this check then only asks about the names, and leaves the printings alone.
-        watched = self.watch.fresh() and bool(ca_prices.printings_of(ca_prices.load()))
+        # The same on a sorter's Pi that is sent the site's prices (server_prices.py).
+        watched = self._watched() and bool(ca_prices.printings_of(ca_prices.load()))
         self.printing_check = not watched
 
         def progress(done, total, what):
@@ -1066,6 +1067,13 @@ class Weekly:
         if done:
             reload_prices(self.scanner)
         return done
+
+    def _watched(self) -> bool:
+        """True while somebody reads every printing's store price all day: the price watcher
+        here, or, on a sorter's Pi, the site whose prices the Pi is sent and prices with
+        (server_prices.py). The Pi's own daily checks then rest: they asked the stores about
+        the same cards from the same internet connection, for prices the Pi doesn't use."""
+        return self.watch.fresh() or server_prices.live()
 
     def _all_rows(self) -> list[dict]:
         """Everyone's cards."""
@@ -1238,7 +1246,7 @@ class Weekly:
             return None
         # Between the weekly checks the price watcher reads every printing all day, and a new
         # card within minutes. Where it isn't running: the valuable cards, once a day.
-        watched = self.watch.fresh()
+        watched = self._watched()
         if (not watched and age > DAY and _age(st.get("valuable_checked_at")) > DAY
                 and not _recent(st.get("valuable_error_at"))):
             return "valuable"

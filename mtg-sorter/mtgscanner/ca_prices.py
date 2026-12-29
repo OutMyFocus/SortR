@@ -235,6 +235,12 @@ class Shop:
             if answered:
                 self.answered += 1
 
+    def resting(self, host: str) -> bool:
+        """True while this store is being left alone: it failed `limit` requests in a row, or
+        said "too many requests" (_ask). The sorter doesn't keep a card waiting for it then."""
+        with self._lock:
+            return self._down.get(urlsplit(host).netloc or host, 0) > time.time()
+
     def search(self, host: str, q: str, fields: str | None = None) -> list[dict] | None:
         """A store's best matches for these words (None if it didn't answer). `fields`
         searches something other than the titles: "variants.sku" finds a product by its SKU.

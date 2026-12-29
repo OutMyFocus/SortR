@@ -744,6 +744,7 @@ NOT_BACKED_UP = {
     "price_watch.json": "which store product each card's price is read from: the price watcher finds them again",
     "servo_last.json": "where the servos stood when the app stopped",
     "server_rules.json": "the server's Bins rules: the server sends them to the Pi every few minutes",
+    "server_prices.json": "the server's store prices: the server sends them to the Pi again within the minute",
     "main_site.json": "the server's address: the Pi hears it again every few seconds",
     "update_status.json": "what the updater did last",
     "users.json.bak": "the copy of users.json the app keeps beside it",

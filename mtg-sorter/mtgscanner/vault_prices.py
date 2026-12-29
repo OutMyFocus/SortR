@@ -21,7 +21,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import exact
+from . import exact, server_prices
 from .database import Card
 
 log = logging.getLogger(__name__)
@@ -94,8 +94,11 @@ class VaultPrices:
         return self.day()
 
     def printing(self, card: Card, foil: bool) -> list | None:
-        """The weekly check's row for this exact printing: [price, in stock, store, ...]."""
-        row = self.by_printing.get(printing_key(card.name, card.set_code, card.collector_number, foil))
+        """The price check's row for this exact printing: [price, in stock, store, ...]. On
+        a sorter's Pi it is the site's row, so the sorter prices a card as the site does
+        (server_prices.py)."""
+        key = printing_key(card.name, card.set_code, card.collector_number, foil)
+        row = server_prices.pick(key, self.by_printing.get(key))
         return row if isinstance(row, list) and _slot(row, 0) is not None and _slot(row, 0) > 0 else None
 
     def price(self, card: Card, foil: bool) -> tuple[float, str] | None:

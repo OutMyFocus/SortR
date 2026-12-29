@@ -40,3 +40,11 @@ def fingerprint_only_by_default(monkeypatch):
     from mtgscanner import text_reader
     monkeypatch.setattr(config, "EMBEDDER", False)
     monkeypatch.setattr(text_reader, "_engine", [None])
+
+
+@pytest.fixture(autouse=True)
+def no_store_asks_by_default(monkeypatch):
+    """A sort run asks the stores about a card nobody has a current price for
+    (config.SORT_PRICE_SECONDS, price_now.py). No test reaches a real store: the run tests
+    start without it, and the ones with fake stores switch it on."""
+    monkeypatch.setattr(config, "SORT_PRICE_SECONDS", 0)
