@@ -97,7 +97,9 @@ def read_rows(path: Path) -> list[dict]:
         if not path.exists():
             return []
         text = read_text(path)   # copes with a file Excel saved (a BOM, or not UTF-8)
-    return [r for r in csv.DictReader(io.StringIO(text)) if (r.get("Name") or "").strip()]
+    # A row cut short (power lost mid-save, say) leaves its last columns as None: blank, like the rest
+    return [{k: "" if v is None else v for k, v in r.items()}
+            for r in csv.DictReader(io.StringIO(text)) if (r.get("Name") or "").strip()]
 
 
 def write_rows(path: Path, rows: list[dict]):

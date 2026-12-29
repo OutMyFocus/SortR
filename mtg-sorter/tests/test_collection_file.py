@@ -88,3 +88,16 @@ def test_the_collection_page_reads_a_semicolon_file(path, db):  # noqa: F811
     data = client.get("/api/collection").get_json()
     assert [(c["name"], c["qty"]) for c in data["cards"]] == [("Card 1", 2)]
     assert read_text(path).startswith("Name,Quantity,")
+
+
+def test_a_row_cut_short_does_not_stop_the_collection_page(path):
+    """A row that ends early (power lost while a card was being saved, say) has no set code. The
+    Collection page and its export answered 500 for every card because of that one row."""
+    append_rows(path, [row("Card A", "a")])
+    with path.open("a", newline="", encoding="utf-8") as f:
+        f.write("Card B,1\r\n")
+    assert names(path) == ["Card A", "Card B"]
+    client = create_app(Scanner(None, None, source=None)).test_client()
+    got = client.get("/api/collection")
+    assert got.status_code == 200 and {c["name"] for c in got.get_json()["cards"]} == {"Card A", "Card B"}
+    assert client.get("/api/collection/export").status_code == 200
