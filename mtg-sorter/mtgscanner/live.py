@@ -173,6 +173,13 @@ class Live:
         js = self._cached(card_id)
         return js.get("finishes") if js else None
 
+    def language(self, card_id: str) -> str | None:
+        """The language this printing is in ("en", "ja"), when it was fetched. Scryfall
+        gives a printing in English whenever it exists in English, so "ja" means the card
+        was only ever printed in Japanese."""
+        js = self._cached(card_id)
+        return js.get("lang") if js else None
+
     def card(self, card_id: str) -> Card | None:
         js = self.card_json(card_id)
         return card_from_scryfall(js) if js else None

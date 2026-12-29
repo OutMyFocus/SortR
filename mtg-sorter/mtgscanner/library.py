@@ -31,6 +31,7 @@ from .collection import COLLECTION_LOCK, COLUMNS, add_card, extra_columns, read_
 from .database import Card
 from . import sort_rules
 from .sorting import bin_for, card_price, card_price_dated
+from .vault_prices import vault_line
 
 HISTORY_FILE_NAME = "price_history.json"
 CARD_PRICES_FILE_NAME = "card_prices.json"
@@ -902,7 +903,7 @@ def add_collection_routes(app, scanner, web_dir):
             "history": note_value(summary),
             "live": bool(live),
             "refresh": dict(refresh),
-            "prices": region.prices_line(f"Canadian store prices, {scanner.vault.date}" if scanner.vault else
+            "prices": region.prices_line(vault_line(scanner.vault) if scanner.vault else
                                          f"Scryfall {'live ' if live else ''}prices, US$1 = CA${config.USD_TO_CAD:.4f}"),
             "exports": [{"id": k, "label": v[0], "hint": v[1], "prices": k in PRICED} for k, v in EXPORTS.items()],
             "bins": [{"bin": int(n), "label": label} for n, label in sort_rules.names().items()],

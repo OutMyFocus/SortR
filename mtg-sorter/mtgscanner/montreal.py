@@ -3,7 +3,7 @@
 Two places use this:
 
 * The scanner. When a card is recognized the page asks /api/montreal for it, and this
-  module checks the Montreal stores right then (a few seconds, saved for 12 hours), so
+  module checks the Montreal stores right then (a few seconds, kept for 15 minutes), so
   you see what that exact printing (set, collector number, foil) costs in Montreal today.
   A store that doesn't list that printing shows nothing: never another printing's price.
   What the stores just said is also saved as that printing's price (keep), so a card
@@ -42,14 +42,15 @@ LINKS = [                                 # Montreal stores you check yourself, 
     ("L'Expédition", "https://www.expeditionjeux.com/products/search?q={q}"),
     ("Le Valet d'Coeur", "https://www.levalet.com/"),
 ]
-CACHE_HOURS = 12
+CACHE_HOURS = 0.25                        # (the collection's own prices are read again all day: price_watch.py)
 RETRY_SECONDS = 120                       # a store that didn't answer is asked again after this
 DEADLINE = 15                             # seconds the scanner waits for the stores
 FAILED = object()                         # store_lookup: the store didn't answer (not "doesn't list it")
 
 
 def store_lookup(shop: Shop, store: str, name: str, set_code: str = "", set_name: str = "",
-                 number: str = "", foil: bool = False, base_finishes: tuple | None = None) -> dict | None:
+                 number: str = "", foil: bool = False, base_finishes: tuple | None = None,
+                 japanese: bool = False) -> dict | None:
     """The Near Mint price of this exact printing (set, collector number, foil) at one
     store. None if the store doesn't list that printing: another printing of the card is
     never shown in its place (exact.py decides what counts as this printing). FAILED if
@@ -57,7 +58,7 @@ def store_lookup(shop: Shop, store: str, name: str, set_code: str = "", set_name
     if not number or not (set_code or set_name):
         return None   # without a printing there's nothing exact to look for
     label, host = STORES[store]
-    got = exact.find(shop, store, host, exact.Want(name, set_code, number, foil, set_name, base_finishes))
+    got = exact.find(shop, store, host, exact.Want(name, set_code, number, foil, set_name, base_finishes, japanese))
     if got is exact.FAILED:
         return FAILED
     if not got:
@@ -111,18 +112,18 @@ class Montreal:
 
     def lookup(self, name: str, set_code: str = "", set_name: str = "", number: str = "",
                foil: bool = False, missed: list | None = None,
-               base_finishes: tuple | None = None) -> tuple[list[dict], bool]:
+               base_finishes: tuple | None = None, japanese: bool = False) -> tuple[list[dict], bool]:
         """([store prices in Montreal order], whether they were fetched just now or cached).
         The stores that didn't answer in time are added to `missed`, when given."""
-        key = (name, set_code.upper(), norm(set_name), exact.number_key(number), foil, base_finishes)
+        key = (name, set_code.upper(), norm(set_name), exact.number_key(number), foil, base_finishes, japanese)
         with self.lock:
             hit = self.cache.get(key)
         if hit and time.time() - hit[0] < CACHE_HOURS * 3600:
             if missed is not None:
                 missed.extend(hit[2])
             return list(hit[1]), False
-        jobs = {self.pool.submit(store_lookup, self.shop, s, name, set_code, set_name, number, foil, base_finishes): s
-                for s in MONTREAL}
+        jobs = {self.pool.submit(store_lookup, self.shop, s, name, set_code, set_name, number, foil, base_finishes,
+                                 japanese): s for s in MONTREAL}
         done, late = wait(jobs, timeout=self.deadline)
         for job in late:
             job.cancel()   # one still running finishes on its own; nobody waits for it
@@ -138,7 +139,7 @@ class Montreal:
                 found.append(got)
         found.sort(key=lambda s: MONTREAL.index(s["key"]))
         failed.sort(key=MONTREAL.index)
-        # A full answer is kept for 12 hours. One with a store missing is kept only a
+        # A full answer is kept for 15 minutes. One with a store missing is kept only a
         # couple of minutes, so that store is asked again once it's back.
         stamp = time.time() - (CACHE_HOURS * 3600 - RETRY_SECONDS if failed else 0)
         with self.lock:
@@ -225,8 +226,10 @@ def add_montreal_routes(app, scanner, montreal: Montreal | None = None):
         missed = []
         # A printing that only comes in foil is a foil, whatever the page has ticked.
         made = live.finishes(card.id) if card is not None and hasattr(live, "finishes") else None
+        # A card that only exists in Japanese: the store's Japanese product is that card.
+        japanese = card is not None and hasattr(live, "language") and live.language(card.id) == "ja"
         stores, fresh = montreal.lookup(name, set_code, set_name, number, ca_prices.made_foil(foil, made),
-                                        missed=missed, base_finishes=base)
+                                        missed=missed, base_finishes=base, japanese=japanese)
         if fresh and card is not None:
             keep(scanner, printing_key(card.name, card.set_code, card.collector_number, foil), stores, missed)
         if not stores and missed:   # the stores didn't answer: fall back to this week's prices

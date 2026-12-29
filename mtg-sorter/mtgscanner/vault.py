@@ -26,7 +26,8 @@ from pathlib import Path
 
 from flask import Response, jsonify, request, send_from_directory
 
-from . import accounts, ca_prices, carddb, config, decks, exact, exchange, looks, play, region, system, trash, wishlist
+from . import (accounts, ca_prices, carddb, config, decks, exact, exchange, looks, play, price_watch, region, system,
+               trash, wishlist)
 from .collection import COLLECTION_LOCK, append_rows, ensure_columns
 from .library import MAX_TAGS, clean_tag, condition_code, language_code, read_rows, write_rows
 from .live import API, card_from_scryfall
@@ -850,11 +851,15 @@ def import_vault(scanner, data: dict) -> dict:
 
 class Weekly:
     """Runs the price check and the card database update in the background: once a week
-    on its own, or now when asked. Between the weekly checks, the most valuable printings
-    get their store price looked up again every day. One job at a time."""
+    on its own, or now when asked. Between the weekly checks the price watcher
+    (price_watch.py) keeps every owned printing's store price right, around the clock;
+    where it isn't running, the most valuable printings get their store price looked up
+    again every day. One job at a time."""
 
     def __init__(self, scanner, offline: bool = False):
         self.scanner, self.offline = scanner, offline
+        self.watch = price_watch.Watch(scanner, self, offline=offline)   # (app.py starts it)
+        self.printing_check = False   # a price check that asks about every printing is running
         self.scryfall_at = 0.0   # when the collection's Scryfall prices were last fetched
         self.lock = threading.Lock()
         self.job = None          # "prices" or "carddb" while one runs
@@ -874,6 +879,7 @@ class Weekly:
             "carddb": carddb.info(),
             "last": st,
             "auto": self.auto(st, prices),
+            "watch": self.watch.status(),
         }
 
     def auto(self, st: dict | None = None, prices: dict | None = None) -> list[dict]:
@@ -894,11 +900,30 @@ class Weekly:
         def row(key, label, every, last, limit, note=""):
             state = "off" if self.offline else "ok" if last and _age(last) < limit else "late"
             return {"key": key, "label": label, "every": every, "last": last, "state": state, "note": note}
-        rows = [
-            row("stores", "Store prices of every card you own", "every week", checked, WEEK + 2 * DAY,
-                st.get("prices_unanswered") or ""),
-            row("valuable", f"Store prices of your valuable cards (${VALUABLE_FROM:.0f} and up) and of cards added since",
-                "every day", daily, 2 * DAY),
+        if self.watch.fresh():
+            # The watcher keeps the printings: what each store changed every two minutes,
+            # every card again within the hour.
+            w = self.watch.status()
+            last = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(w["newest"])) if w["newest"] else ""
+            note = f"{w['priced']:,} cards watched"
+            if w["waiting"]:
+                note += f", {w['waiting']:,} being looked up"
+            note += f", {w['changes_today']:,} price or stock change{'' if w['changes_today'] == 1 else 's'} today"
+            if w["slow"]:
+                note += ". Asking less often just now, as it asked for that: " + ", ".join(w["slow"])
+            # ("last" is the newest read; it is late when the card read longest ago has waited three hours.)
+            behind = not w["oldest"] or w["now"] - w["oldest"] >= 3 * price_watch.PASS_EVERY
+            first = [{"key": "watch", "label": "Store prices of every card you own",
+                      "every": "all day: a store's change within minutes, every card again within the hour",
+                      "last": last, "state": "late" if behind else "ok", "note": note},
+                     row("stores", "Store prices by card name, for decklists and your wishlist", "every week", checked,
+                         WEEK + 2 * DAY, st.get("prices_unanswered") or "")]
+        else:
+            first = [row("stores", "Store prices of every card you own", "every week", checked, WEEK + 2 * DAY,
+                         st.get("prices_unanswered") or ""),
+                     row("valuable", f"Store prices of your valuable cards (${VALUABLE_FROM:.0f} and up) and of cards "
+                         "added since", "every day", daily, 2 * DAY)]
+        rows = first + [
             row("scryfall", "Scryfall prices, for cards no store lists", "twice a day", st.get("scryfall_checked_at", ""), 2 * DAY),
             row("rate", "US to Canadian dollar rate", "every day", rate_at, 3 * DAY),
             row("snapshot", "Your collection's value and each card's price trend", "every day, and after every price check",
@@ -975,13 +1000,21 @@ class Weekly:
             wants += [i["name"] for i in wishlist.load_items()]
             binder += [c["name"] for c in play.load_binder()]
         names, keys = ca_prices.wanted(rows, deck_names, wants, binder)
+        # With the price watcher at work the printings are its job (it reads each one every
+        # hour): this check then only asks about the names, and leaves the printings alone.
+        watched = self.watch.fresh() and bool(ca_prices.printings_of(ca_prices.load()))
+        self.printing_check = not watched
 
         def progress(done, total, what):
             self.progress = [done, total]
             self.message = f"Checking Canadian prices: {done} of {total}"
             system.hold_updates()   # a new version waits until the check is through
-        data = ca_prices.check(names, keys, progress=progress, sets=ca_prices.set_names(rows),
-                               stars=self._stars(keys), finishes=self._finishes(rows))
+        try:
+            data = ca_prices.check(names, None if watched else keys, progress=progress, sets=ca_prices.set_names(rows),
+                                   stars={} if watched else self._stars(keys), finishes=self._finishes(rows),
+                                   japanese=self._japanese(rows), owned=set(keys))
+        finally:
+            self.printing_check = False
         reload_prices(self.scanner)
         failed, silent = data.get("failed") or 0, data.get("unanswered") or 0
         self._note("prices_checked", f"{len(data['prices'])} cards"
@@ -1009,6 +1042,7 @@ class Weekly:
         if not keys and not new:
             return 0
         sets, stars, made = ca_prices.set_names(rows), self._stars(keys + new), self._finishes(rows)
+        only_japanese = self._japanese(rows)
         shop = shop or ca_prices.Shop()
         done, asked, fresh = 0, {}, set(new)
         todo = keys + new
@@ -1018,7 +1052,7 @@ class Weekly:
             system.hold_updates()
             try:
                 found = ca_prices.printing_price(shop, key, sets.get(key.split("|")[1], ""), stars.get(key),
-                                                 made.get(key))
+                                                 made.get(key), key in only_japanese)
             except Exception:   # one odd product never stops the rest
                 continue
             if found is ca_prices.FAILED:   # no answer: a new card is asked again in an hour
@@ -1053,6 +1087,20 @@ class Weekly:
                 foil = (r.get("Foil") or "").lower() in ("foil", "etched", "yes", "true", "1")
                 out[printing_key(r.get("Name", "").strip(), r.get("Set code") or "", r.get("Collector number", ""),
                                  foil)] = made
+        return out
+
+    def _japanese(self, rows: list[dict]) -> set:
+        """The printings that only exist in Japanese (Scryfall says which, for the cards it
+        has answered about): the Mystical Archive's Japanese paintings, Kamigawa's full-art
+        lands. A store sells those as "Japanese", and that product is the card (exact.py)."""
+        live, out = getattr(self.scanner, "live", None), set()
+        if live is None or not hasattr(live, "language"):
+            return out
+        for r in rows:
+            if live.language((r.get("Scryfall ID") or "").strip()) == "ja":
+                foil = (r.get("Foil") or "").lower() in ("foil", "etched", "yes", "true", "1")
+                out.add(printing_key(r.get("Name", "").strip(), r.get("Set code") or "", r.get("Collector number", ""),
+                                     foil))
         return out
 
     def _new_printings(self, rows: list[dict], saved: dict) -> list[str]:
@@ -1119,7 +1167,7 @@ class Weekly:
         product can then be told apart from one selling the other card (exact.py)."""
         live, out = getattr(self.scanner, "live", None), {}
         for key in keys:
-            _, set_code, number, _ = key.split("|")
+            _, set_code, number, _ = key.rsplit("|", 3)
             if "★" in number and live is not None:
                 out[key] = live.finishes_at(set_code, number.replace("★", ""))
         return out
@@ -1162,12 +1210,14 @@ class Weekly:
             if not _recent(st.get("prices_error_at")):
                 return "prices"
             return None
-        # Between the weekly checks: the valuable cards, once a day.
-        if (age > DAY and _age(st.get("valuable_checked_at")) > DAY
+        # Between the weekly checks the price watcher reads every printing all day, and a new
+        # card within minutes. Where it isn't running: the valuable cards, once a day.
+        watched = self.watch.fresh()
+        if (not watched and age > DAY and _age(st.get("valuable_checked_at")) > DAY
                 and not _recent(st.get("valuable_error_at"))):
             return "valuable"
         saved = ca_prices.printings_of(prices)
-        if saved and self._new_printings(self._all_rows(), saved):
+        if not watched and saved and self._new_printings(self._all_rows(), saved):
             return "new"      # cards scanned or added in the last hour
         # Once a week: which printings have special art, for nicer copies of deck cards
         # (deck_finds.py). Only where there are decks to find them for.
@@ -1310,6 +1360,8 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
             return jsonify({"error": "The app was started with --offline, so it can't reach the stores"}), 400
         if not weekly.start(job):
             return jsonify({"error": "Already working on it"}), 409
+        if job == "prices":
+            weekly.watch.read_all()     # ... and the watcher reads every card's store page again, now
         return jsonify(weekly.status())
 
     @app.get("/api/vault/prices")

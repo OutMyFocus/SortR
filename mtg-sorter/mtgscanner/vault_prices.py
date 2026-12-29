@@ -60,6 +60,21 @@ class VaultPrices:
         self.date, self.by_name, self.by_printing = newer.date, newer.by_name, newer.by_printing
         self.checked = getattr(newer, "checked", "")
 
+    def line(self) -> str:
+        """The pages' line about these prices: how fresh they are when the price watcher
+        (price_watch.py) keeps them, else the day of the last whole check."""
+        watch = getattr(self, "watch", None)
+        age = watch.age() if watch is not None else None
+        if age is None:
+            return f"Canadian store prices, {self.date}"
+        if 3300 <= age < 3720:      # (the watcher reads every card once an hour: the usual answer)
+            return "Canadian store prices, every card checked in the last hour"
+        if age < 5400:
+            return f"Canadian store prices, every card checked in the last {max(2, round(age / 60) + 1)} minutes"
+        if age < 2 * 86400:
+            return f"Canadian store prices, some not checked for {round(age / 3600)} hours"
+        return f"Canadian store prices, some not checked for {round(age / 86400)} days"
+
     def day(self) -> str:
         """The day of the whole check as 2026-12-14 ("" when the file doesn't say)."""
         if _DAY.match(str(self.checked or "")):
@@ -114,6 +129,11 @@ class VaultPrices:
             return None
         _, price, store = min(others)
         return price, store
+
+
+def vault_line(vault) -> str:
+    """The pages' line about the store prices (VaultPrices.line)."""
+    return vault.line() if hasattr(vault, "line") else f"Canadian store prices, {getattr(vault, 'date', '')}"
 
 
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")

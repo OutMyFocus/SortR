@@ -566,3 +566,89 @@ def test_a_foil_only_printing_is_looked_up_as_the_foil():
     assert ca_prices.printing_price(shop, key, "Secret Lair Drop", None, ["foil"]) == [84.99, 1, "Face to Face Games"]
     assert ca_prices.made_foil(True, ["nonfoil"]) is False and ca_prices.made_foil(False, ["etched"]) is True
     assert ca_prices.made_foil(True, ["nonfoil", "foil"]) is True and ca_prices.made_foil(False, None) is False
+
+
+# --- Cards that only exist in Japanese ------------------------------------------------------------
+
+SWAMP_JP = item("Swamp - Japanese [298] [Full Art] [Kamigawa: Neon Dynasty] [Foil]",
+                ("NM", "SIN-MTG-NEO-298-JPN-NM-F", 9.99, True), ("PL", "SIN-MTG-NEO-298-JPN-PL-F", 5.99, True))
+SWAMP_EN = item("Swamp [288] [Kamigawa: Neon Dynasty] [Non-Foil]",
+                ("NM", "SIN-MTG-NEO-288-ENG-NM-NF", 0.99, True))
+ZOMBIFY_JP = item("Zombify - Japanese [101] [Borderless] [Secrets of Strixhaven: Mystical Archive] [Non-Foil]",
+                  ("NM", "SIN-MTG-SOA-101-JPN-NM-NF", 0.49, False))
+ZOMBIFY_EN = item("Zombify [36] [Showcase] [Secrets of Strixhaven: Mystical Archive] [Non-Foil]",
+                  ("NM", "SIN-MTG-SOA-36-ENG-NM-NF", 0.59, True))
+
+
+def test_a_card_only_printed_in_japanese_is_the_stores_japanese_product():
+    api = Api(Stores(f2f=[SWAMP_JP, SWAMP_EN, ZOMBIFY_JP, ZOMBIFY_EN]))
+    neo, soa = "Kamigawa: Neon Dynasty", "Secrets of Strixhaven: Mystical Archive"
+    assert price(exact.find(api.shop(), "f2f", F2F, Want("Swamp", "NEO", "298", True, neo, japanese=True))) == (9.99, True)
+    assert price(exact.find(api.shop(), "f2f", F2F, Want("Zombify", "SOA", "101", False, soa, japanese=True))) == (0.49, False)
+    # A card that exists in English is never priced with a Japanese copy ...
+    assert exact.find(api.shop(), "f2f", F2F, Want("Swamp", "NEO", "298", True, neo)) is None
+    assert exact.find(api.shop(), "f2f", F2F, Want("Zombify", "SOA", "101", False, soa)) is None
+    # ... and a Japanese-only card never with an English product, or the other finish.
+    assert exact.find(api.shop(), "f2f", F2F, Want("Swamp", "NEO", "288", False, neo, japanese=True)) is None
+    assert exact.find(api.shop(), "f2f", F2F, Want("Swamp", "NEO", "298", False, neo, japanese=True)) is None
+    assert exact.find(api.shop(), "f2f", F2F, Want("Zombify", "SOA", "36", False, soa, japanese=True)) is None
+
+
+def test_only_face_to_face_games_japanese_listings_are_read():
+    hob = item("Swamp - Japanese (NEO-298) Foil", ("NM", "MTG-NEO-298-F-1", 7.0, True))
+    for store, products in (("hob", [hob]), ("cb", [hob]), ("udc", [hob])):
+        got = find(Stores(**{store: products}), store, "Swamp", "NEO", "298", True, "Kamigawa: Neon Dynasty", japanese=True)
+        assert got is None
+
+
+# --- Many products in one question, and what a store changed ----------------------------------------
+
+class ManyApi(Api):
+    """The Storefront API's answer to many products at once, and to "what changed last"."""
+
+    def __init__(self, stores, *answers, changed=()):
+        super().__init__(stores, *answers)
+        self.changed = list(changed)
+
+    def __call__(self, url: str, body: dict):
+        v = body["variables"]
+        if "h0" not in v and "c" not in v or self.answers:
+            return super().__call__(url, body)
+        self.calls.append(v)
+        if "c" in v:
+            at = int(v["c"] or 0)
+            return {"data": {"products": {"pageInfo": {"hasNextPage": len(self.changed) > at + 2, "endCursor": str(at + 2)},
+                                          "nodes": [{"handle": h, "updatedAt": t} for h, t in self.changed[at:at + 2]]}}}
+        products = {p["handle"]: p for p in self.stores.catalogues[url.removesuffix(ca_prices.API_PATH)]}
+        return {"data": {f"p{i}": products.get(v[f"h{i}"]) and self.node(products[v[f"h{i}"]], more=v[f"h{i}"] == "big")
+                         for i in range(len(v))}}
+
+
+def test_many_products_are_read_in_one_request():
+    big = item("Big [1] [Set] [Non-Foil]", ("NM", "SIN-MTG-SET-1-ENG-NM-NF", 1.0, True), handle="big")
+    api = ManyApi(Stores(f2f=[KRENKO, big]))
+    got = api.shop().products(F2F, [KRENKO["handle"], "no-such-product", "big", KRENKO["handle"]])
+    assert len(api.calls) == 1 and list(got) == [KRENKO["handle"], "no-such-product", "big"]
+    assert got[KRENKO["handle"]]["variants"][0] == {"title": "NM", "sku": "SIN-MTG-SLD-2407-ENG-NM-F", "price": 84.99,
+                                                    "available": True}
+    assert got["no-such-product"] == {} and got["big"]["more"] and "more" not in got[KRENKO["handle"]]
+    assert api.shop().products(F2F, []) == {} and len(api.calls) == 1
+    # A store that doesn't answer, and one that finds the question too big: told apart.
+    assert ManyApi(Stores(f2f=[]), ConnectionError("down")).shop().products(F2F, ["a"]) is None
+    too_big = requests.HTTPError("429", response=SimpleNamespace(
+        status_code=429, headers={}, text='{"errors":[{"message":"Complexity exceeded","extensions":{"code":"MAX_COMPLEXITY_EXCEEDED"}}]}'))
+    shop = ManyApi(Stores(f2f=[KRENKO]), too_big).shop()
+    assert shop.products(F2F, ["a", "b"]) is ca_prices.TOO_BIG
+    assert price(exact.find(shop, "f2f", F2F, WANT)) == (84.99, True)      # (the store isn't taken for busy, or for gone)
+    assert not shop.failed_at
+
+
+def test_what_a_store_changed_last():
+    api = ManyApi(Stores(f2f=[]), changed=[("c", "2026-12-29T17:30:10Z"), ("b", "2026-12-29T17:29:00Z"),
+                                           ("a", "2026-12-29T17:00:00Z")])
+    nodes, more = api.shop().changed(F2F)
+    assert nodes == [("c", "2026-12-29T17:30:10Z"), ("b", "2026-12-29T17:29:00Z")] and more == "2"
+    assert api.shop().changed(F2F, more) == ([("a", "2026-12-29T17:00:00Z")], None)
+    assert ManyApi(Stores(f2f=[]), ConnectionError("down")).shop().changed(F2F) is None
+    shop = ManyApi(Stores(f2f=[]), refusal(429, 30)).shop()
+    assert shop.changed(F2F) is None and shop.failed_at      # busy: the watcher is told, and slows down

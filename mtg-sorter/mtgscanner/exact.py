@@ -25,6 +25,11 @@ Rainbow Foil...). Asked for a foil, the plain "Foil" product of that number is u
 the store only has one special foil under that number, that one is the printing's foil.
 Two different special foils and no plain one can't be told apart, so neither is used.
 
+Cards that only exist in Japanese (the Mystical Archive's Japanese paintings, Kamigawa's
+full-art lands). Face to Face Games writes "- Japanese" after the name and JPN in the
+SKU: for such a printing, and only for one, that product is the card. A Japanese copy of
+a card that also exists in English is never used.
+
 Numbers with a star. Scryfall gives some cards their own number with a ★ (Tenth Edition
 foils, Secret Lair rainbow foils, Warhammer surge foils); the stores mostly leave the
 star out. Such a card is only matched when the store's products leave no doubt: see
@@ -66,6 +71,9 @@ class Want:
     # no such card, None when that isn't known: then a product numbered without the star
     # is not trusted.
     base_finishes: tuple | None = None
+    # The printing only exists in Japanese (Scryfall says so), so the store's Japanese
+    # product is this card, not a translation of it.
+    japanese: bool = False
 
 
 @dataclass(frozen=True)
@@ -200,6 +208,7 @@ def choose(offers: list[Offer], want: Want) -> Offer | None:
 
 # --- Face to Face Games -----------------------------------------------------------------
 
+_F2F_JAPANESE = " - Japanese"
 _F2F_NUMBER = re.compile(r"(?=[^\]]*\d)[A-Za-z0-9★†-]{1,10}")   # no spaces, at least one digit
 
 
@@ -235,7 +244,13 @@ def f2f_sku(sku) -> tuple[str, str, str, str] | None:
 def _f2f(want: Want, product: dict, variants: list[dict] | None) -> list[Offer] | bool:
     title = product.get("title", "")
     name, numbers, set_name, label = f2f_title(title)
-    if not name_ok(name, want.name) or not_the_card(title, want.name):
+    plain, language = title, "ENG"
+    if want.japanese:      # Swamp - Japanese [298] [Full Art] [Kamigawa: Neon Dynasty] [Foil]
+        if not name.endswith(_F2F_JAPANESE):
+            return []
+        name, language = name[:-len(_F2F_JAPANESE)], "JPN"
+        plain = name + title[len(name) + len(_F2F_JAPANESE):]
+    if not name_ok(name, want.name) or not_the_card(plain, want.name):
         return []
     match = max((number_match(n, want.number) for n in numbers), default=0)
     if numbers and not match:
@@ -250,8 +265,10 @@ def _f2f(want: Want, product: dict, variants: list[dict] | None) -> list[Offer] 
         return []
     out = []
     for v, sku in zip(variants, skus):
-        if not near_mint(v.get("title", "")) or v["price"] <= 0 or (sku and sku[2] != "ENG"):
+        if not near_mint(v.get("title", "")) or v["price"] <= 0 or (sku and sku[2] != language):
             continue
+        if want.japanese and not sku:
+            continue   # only the SKU says for sure which language the copy is
         finish = label
         if sku and label is not None and (sku[3] == "NF") != (label == ""):
             continue   # the title and the SKU disagree about the finish
@@ -270,6 +287,8 @@ HOB_CODES = {"PLST": "LIST"}   # Hobbiesville's own code for The List
 
 def _hob(want: Want, product: dict, variants: list[dict] | None) -> list[Offer] | bool:
     title = product.get("title", "")
+    if want.japanese:
+        return []      # (only Face to Face Games' way of listing these is known)
     if not name_ok(title.split(" (")[0], want.name) or not_the_card(title, want.name):
         return []
     code = HOB_CODES.get(want.set_code.upper(), want.set_code.upper())
@@ -290,6 +309,8 @@ def _hob(want: Want, product: dict, variants: list[dict] | None) -> list[Offer] 
 
 def _udc(want: Want, product: dict, variants: list[dict] | None) -> list[Offer] | bool:
     title = product.get("title", "")
+    if want.japanese:
+        return []
     name = re.split(r" \(| \[", title)[0]
     m = re.search(r"\[([A-Z0-9-]{2,8}) - ([^\]]+)\]\s*$", title)
     if not m or not name_ok(name, want.name, flavor_last=True) or not_the_card(title, want.name):
@@ -340,6 +361,8 @@ def cb_sku(sku) -> tuple[str, str, list[str], str, str] | None:
 
 def _cb(want: Want, product: dict, variants: list[dict] | None) -> list[Offer] | bool:
     title = product.get("title", "")
+    if want.japanese:
+        return []
     if not name_ok(re.split(r" \(| \[", title)[0], want.name, flavor_last=True) or not_the_card(title, want.name):
         return []
     code, handle = want.set_code.upper(), product.get("handle", "")
@@ -444,7 +467,7 @@ def searches(store: str, want: Want) -> list[tuple[str, str | None]]:
         return [(f"{front} {number}", None), (front, None)] if store == "f2f" else [(front, None)]
     if store == "f2f":
         return [(f"{front} {number}", None),
-                (f"SIN-MTG-{code}-{number}-ENG-NM-{'F' if want.foil else 'NF'}", "variants.sku"),
+                (f"SIN-MTG-{code}-{number}-{'JPN' if want.japanese else 'ENG'}-NM-{'F' if want.foil else 'NF'}", "variants.sku"),
                 (f"SIN-MTG-{code}-{number}", "variants.sku"), (front, None)]
     if store == "hob":     # its SKUs: MTG-EMA-119-F-118715-1, MTG-SLD-017-..., MTG-LIST-DDT-52-...
         code = HOB_CODES.get(code, code)
@@ -455,6 +478,17 @@ def searches(store: str, want: Want) -> list[tuple[str, str | None]]:
     if store == "cb":
         return [(f"MTG-{code}-{number}", "variants.sku"), (f"{front} {want.set_name or code}", None), (front, None)]
     return [(front, None)]
+
+
+def on_page(store: str, want: Want, handle: str, page: dict) -> Offer | None:
+    """The copy of this printing on one product's page (as Shop.page gives it), when that
+    product alone settles it: None when the page isn't this printing in this finish, or
+    leaves a doubt that only a look at the store's other products can clear (choose)."""
+    reader = READERS.get(store)
+    if not reader or not page or not page.get("variants"):
+        return None
+    product = {"title": page.get("title", ""), "handle": handle, "vendor": page.get("vendor")}
+    return choose(reader(want, product, page["variants"]) or [], want)
 
 
 def find(shop, store: str, host: str, want: Want):

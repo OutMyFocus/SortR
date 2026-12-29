@@ -106,7 +106,7 @@ def test_valuable_cards_are_priced_again_every_day(db, monkeypatch):  # noqa: F8
 
     asked = []
 
-    def price(shop, key, set_name="", base=None, finishes=None):
+    def price(shop, key, set_name="", base=None, finishes=None, japanese=False):
         asked.append(key)
         return [255.0, 1, "Face to Face Games"]
     monkeypatch.setattr(ca_prices, "printing_price", price)
@@ -157,7 +157,7 @@ def test_cards_added_since_the_weekly_check_get_a_store_price_the_next_day(db, m
     answers = {"Arcane Signet|M3C|283|0": [1.25, 1, "Face to Face Games"], "Odd Promo|PLST|9|0": None}
     asked = []
 
-    def price(shop, key, set_name="", base=None, finishes=None):
+    def price(shop, key, set_name="", base=None, finishes=None, japanese=False):
         asked.append(key)
         return answers[key]
     monkeypatch.setattr(ca_prices, "printing_price", price)

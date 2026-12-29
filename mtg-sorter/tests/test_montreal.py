@@ -214,7 +214,7 @@ def test_a_store_that_failed_is_asked_again_soon():
     found, fresh = m.lookup("Sol Ring", "C21", "Commander 2021", "263")
     assert fresh and [s["key"] for s in found] == ["f2f", "udc"]   # Face to Face is back
     stamp, _, failed = next(iter(m.cache.values()))
-    assert failed == () and time.time() - stamp < 5    # a full answer is kept the usual 12 hours
+    assert failed == () and time.time() - stamp < 5    # a full answer is kept the usual 15 minutes
 
 
 def test_a_slow_store_doesnt_hold_up_the_scanner():

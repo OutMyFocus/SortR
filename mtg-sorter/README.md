@@ -311,8 +311,9 @@ Then open **http://localhost:5000** in your browser. You get:
   **PIN lock**. With a PIN set, other phones and laptops have to type it before they can see or
   change anything, and they stay unlocked for 30 days. The Pi itself is never locked out.
   Forgot the PIN? On the Pi, delete `data/pin.json`.
-  **Prices and card data** shows when the weekly Canadian price check and card database update
-  last ran, with buttons to run them now. **Bring in Commander Vault** imports everything from
+  **Prices and card data** shows the price watcher (how fresh every store price is, and the
+  latest price changes), when the weekly Canadian price check and card database update
+  last ran, and buttons to run them now. **Bring in Commander Vault** imports everything from
   a Commander Vault export file (see below).
 - **Bins**: choose what goes into each of the sorter's bins with a rule builder, without
   editing any code. A rule is any mix of conditions (all or any of them, each one can be
@@ -521,10 +522,8 @@ Once a week the app checks the Near Mint price of every card in your collection,
 wishlist and trade binder at Face to Face Games (the main price), then 401 Games, The Mythic
 Store, Hobbiesville, Card Brawlers and L'Univers de la Carte, and saves them in `data/vault_prices.json`. Every printing
 you own also gets its own price (up to 8,000 printings, the most valuable first), and that
-is the price your card is valued at. Between the weekly checks, the printings worth $1 or more
-are looked up again every day, and cards you add (scanned, imported or typed in) get their
-store price within about an hour. The stores are asked through Shopify's public Storefront API,
-which answers with every copy a store has in one request:
+is the price your card is valued at. The stores are asked through Shopify's public Storefront
+API, which answers with every copy a store has in one request:
 
 1. **Face to Face Games' price for that exact printing**, in stock or sold out.
 2. If Face to Face Games doesn't list that printing: the next Montreal store that does
@@ -543,6 +542,34 @@ and other-language copies are left out. When the app can't be sure a product is 
 printing, the card gets no store price rather than a wrong one. Two limits: a printing sold
 as both foil and etched foil under one collector number is priced as the foil, and prices
 are for Near Mint copies whatever your copy's condition.
+
+**The price watcher.** Store prices move every day (a sale starts, a card sells out), so the
+cards you own are not left for the weekly check: the server watches them all day
+(`mtgscanner/price_watch.py`). Every two minutes it reads what Face to Face Games changed
+last and reads any of your cards on that list again right away, so a new price or a card
+selling out reaches your collection within a few minutes. As a safety net it also reads
+every card's store page again at least once an hour, 100 cards in one request, and it
+counts whatever the store's list of changes missed. Cards you add (scanned, imported or
+typed in) get their store price within a few minutes. A card at a store that holds only a
+few of your cards is simply read every five minutes. **Settings, Prices and card data**
+shows how fresh every price is and the latest changes, and the Collection page says
+"every card checked in the last N minutes".
+
+It is a polite guest: one request at a time with a pause after each, about 3,000 small
+requests a day to Face to Face Games for a collection of 5,000 printings (one every half
+minute), and only through the stores' Storefront API, never their web pages. A store that
+says "too many requests" or stops answering is asked half as often, and half as often
+again, until it answers, and the other stores' cards don't wait for it. It never guesses:
+when a product's page no longer shows the copy that is your card, the stores are searched
+again, and a card loses its store price only after two searches ten minutes apart both
+found no store listing it. A store that doesn't answer never costs a card its price: the
+last price stays, and the pages say how long ago it was read. If the watcher can't keep
+up for six hours, the weekly check and the daily check of valuable cards take over as
+before. A sorter Pi that a server reads its cards from leaves the watching to the server.
+
+A printing that only exists in Japanese (the Mystical Archive's Japanese paintings,
+Kamigawa's full-art lands) is priced with Face to Face Games' "Japanese" product, which is
+that card. A Japanese copy of a card that also exists in English is never used.
 
 The per-name prices are only used where there is no printing, like the Commander card list
 and decklists. Store prices are kept honest between checks: a printing the stores stopped
@@ -564,7 +591,7 @@ Face to Face Games first, then Card Brawlers and L'Univers de la Carte. Only tha
 printing counts (the collector number and the set must both match, and the finish): a
 store that only has other printings of the card shows nothing rather than a wrong price.
 Each price links to the store's page for that printing, and a sold-out copy says so.
-Answers are kept for 12 hours. What the stores say is also saved as that printing's price
+Answers are kept for 15 minutes. What the stores say is also saved as that printing's price
 right away, so a card you scan today is valued at Montreal's price today instead of waiting
 for the weekly check.
 The Collection has a **Montreal** column (Face to Face Games' price for that printing, or

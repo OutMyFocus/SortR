@@ -48,7 +48,7 @@ from mtgscanner.database import Card, Matcher, fingerprint_distance, open_matche
 from mtgscanner.vision import (_order_corners, skew, squared, bare_look, card_in_mask, changed_mask, changed_share, fill_outlines,
                                fingerprint, warp_card)
 from mtgscanner.exchange import load_rate
-from mtgscanner import accounts, applog, assets, backups, demo, exchange, logins, machine_account, offers, pi_sync, pile, prefs, region, security, push, sort_rules, speed, system, wishlist
+from mtgscanner import accounts, applog, assets, backups, demo, exchange, logins, machine_account, offers, pi_sync, pile, prefs, price_watch, region, security, push, sort_rules, speed, system, wishlist
 from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.places import add_places_routes
@@ -88,7 +88,7 @@ from mtgscanner.sorting import card_price, choose_bin
 from mtgscanner.system import ON_PI, add_system_routes
 from mtgscanner.tracking import GONE_AFTER, Track, free_number, is_piece, pair_up
 from mtgscanner.training import forget_all, ready_to_learn, train
-from mtgscanner.vault_prices import VaultPrices
+from mtgscanner.vault_prices import VaultPrices, vault_line
 
 WEB = Path(__file__).resolve().parent / "webui"
 log = logging.getLogger("app")
@@ -2471,7 +2471,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         s["learned"] = scanner.matcher.learned_count
         rate = f"US$1 = CA${config.USD_TO_CAD:.4f}"
         s["prices"] = region.prices_line(
-            f"Canadian store prices, {scanner.vault.date}"
+            vault_line(scanner.vault)
             if scanner.vault
             else f"Scryfall {'live ' if live else ''}prices in CAD ({rate})"
         )
@@ -3363,6 +3363,10 @@ def main():
         threading.Thread(target=home_at_startup, args=(machine,), daemon=True).start()
     # The weekly Canadian price check and card database update (see mtgscanner/vault.py).
     threading.Thread(target=app.config["weekly"].loop, daemon=True).start()
+    # The price watcher: every owned card's store price, read again all day (mtgscanner/price_watch.py).
+    # Not on a sorter Pi that a server reads its cards from: the server watches the prices.
+    if not args.offline and not demo.ON and not price_watch.follows_a_server():
+        threading.Thread(target=app.config["weekly"].watch.loop, daemon=True).start()
     try:
         app.run(host=args.host, port=args.port, threaded=True)
     finally:
