@@ -101,3 +101,20 @@ def test_a_row_cut_short_does_not_stop_the_collection_page(path):
     got = client.get("/api/collection")
     assert got.status_code == 200 and {c["name"] for c in got.get_json()["cards"]} == {"Card A", "Card B"}
     assert client.get("/api/collection/export").status_code == 200
+
+
+def test_rows_of_empty_bytes_are_not_cards(path, db):  # noqa: F811
+    """The sorter lost power before its last saves reached the SD card: the file had grown, but
+    held only zero bytes there. They were listed as cards without a name or a set."""
+    append_rows(path, [row("Card A", "a")])
+    with path.open("ab") as f:
+        f.write(b"\0" * 173)
+    add_card(path, db.get_card("id1"), False, "1", (1.0, "test"))
+    assert names(path) == ["Card A", "Card 1"]
+
+
+def test_a_saved_card_is_on_the_disk_before_the_next_one(path, db, monkeypatch):  # noqa: F811
+    synced = []
+    monkeypatch.setattr("mtgscanner.collection.os.fsync", lambda fd: synced.append(fd))
+    add_card(path, db.get_card("id1"), False, "1", (1.0, "test"))
+    assert len(synced) == 1

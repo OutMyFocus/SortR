@@ -41,8 +41,9 @@ COLLECTION_LOCK = threading.RLock()
 def read_text(path: Path) -> str:
     """The file's text, as the kind of CSV this app writes. Copes with a file saved by a
     spreadsheet app: a BOM at the start ("CSV UTF-8"), the old Windows encoding instead of
-    UTF-8, and the other kinds of CSV that tidy() knows."""
-    data = path.read_bytes()
+    UTF-8, and the other kinds of CSV that tidy() knows. Zero bytes are dropped: they're where
+    a save was cut off by a power cut, and were read as cards without a name."""
+    data = path.read_bytes().replace(b"\0", b"")
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -274,4 +275,6 @@ def add_card(path: Path, card: Card, foil: bool, bin_label: str, price: tuple[fl
                 scanned_at,
                 origin,
             ] + [{"Proxy": "yes" if proxy else "", "Check": check}.get(c, "") for c in COLUMNS[len(SCANNED_COLUMNS):]])
+            f.flush()
+            os.fsync(f.fileno())   # on the disk now: the sorter is often switched off at the wall
     return scanned_at
