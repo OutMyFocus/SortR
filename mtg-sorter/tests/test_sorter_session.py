@@ -1,0 +1,157 @@
+"""The sorter's cards in the Scanner page's "This session" list (sorter_session.py)."""
+
+import time
+
+import pytest
+
+from app import Scanner, create_app
+from mtgscanner import sorter_session
+from mtgscanner.remote_machine import RemoteMachine
+from mtgscanner.sorter_session import SorterSession, merge
+from test_scanner import db  # noqa: F401  (a fixture)
+
+
+def read(n, **more):
+    return {"n": n, "status": "saved", "name": f"Card {n}", "id": f"id{n}", "set": "tst", "number": str(n),
+            "price": 2.0, "bin": 5, "bin_label": "Everything else"} | more
+
+
+class Pi:
+    """The runs a sorter's Pi answers with."""
+
+    def __init__(self):
+        self.now = {"running": False, "cards": [], "id": None}
+        self.kept, self.asked = {}, []
+
+    def keep(self, run_id, start, end, cards, **more):
+        self.kept[run_id] = {"id": run_id, "started_at": start, "written_at": end, "cards": cards} | more
+
+    def sort_status(self):
+        if self.now is None:
+            raise RuntimeError("Can't reach the sorter's Pi")
+        return self.now
+
+    def sort_runs(self):
+        return [{"id": k, "started_at": r["started_at"], "seconds": r["written_at"] - r["started_at"],
+                 "cards": len(r["cards"]), "added": sum(1 for c in r["cards"] if c.get("added"))}
+                for k, r in sorted(self.kept.items(), reverse=True)]
+
+    def sort_run_record(self, run_id):
+        self.asked.append(run_id)
+        return self.kept.get(run_id)
+
+
+@pytest.fixture
+def pi():
+    return Pi()
+
+
+def names(session):
+    return [r["name"] for r in session.rows()]
+
+
+def test_the_run_going_and_the_ones_just_before_it_are_one_session(pi):
+    t = time.time()
+    pi.keep("20261229-080000", t - 4 * 3600, t - 3 * 3600, [read(1)])              # hours before: another session
+    pi.keep("20261229-100000", t - 3000, t - 1500, [read(2), read(3, status="unknown", name=None)])
+    pi.now = {"id": "20261229-110000", "running": True, "started_at": t - 600, "cards": [read(4, at=t)]}
+    s = SorterSession(pi)
+    s.refresh()
+    assert [r["name"] for r in s._rows] == ["Card 2", "Card 4"]    # an unread card isn't one of them
+    pi.now["cards"].append(read(5, at=t))
+    s.refresh()
+    assert [r["name"] for r in s._rows] == ["Card 2", "Card 4", "Card 5"]
+    assert pi.asked == ["20261229-100000"]                         # a kept run is read once
+
+
+def test_the_last_run_stays_after_the_pi_restarted_or_went_off(pi):
+    t = time.time()
+    pi.keep("20261229-100000", t - 3000, t - 2000, [read(1)])
+    s = SorterSession(pi)
+    s._look()
+    assert names(s) == ["Card 1"]
+    pi.now = None
+    s._look()
+    assert names(s) == ["Card 1"]
+
+
+def test_a_session_from_yesterday_is_not_this_session(pi):
+    t = time.time() - sorter_session.KEEP - 60
+    pi.keep("20261228-100000", t - 100, t, [read(1)])
+    s = SorterSession(pi)
+    s._look()
+    assert names(s) == []
+
+
+def test_cards_not_saved_say_so_until_they_are_added(pi):
+    t = time.time()
+    pi.keep("20261229-100000", t - 500, t - 100, [read(1, resort=True), read(2)])
+    s = SorterSession(pi)
+    s.refresh()
+    assert [r["unsaved"] for r in s._rows] == [True, False]
+    pi.kept["20261229-100000"]["cards"] = [read(1, resort=True, added="2026-12-29T11:00:00"), read(2)]
+    s._listed = None
+    s.refresh()
+    assert [r["unsaved"] for r in s._rows] == [False, False]
+
+
+def test_a_later_step_of_passes_does_not_count_its_cards_again(pi):
+    t = time.time()
+    pi.keep("20261229-100000", t - 500, t - 300, [read(1)])
+    pi.keep("20261229-101000", t - 200, t - 100, [read(1, resort=True)], saved_before=True)
+    s = SorterSession(pi)
+    s.refresh()
+    assert len(s._rows) == 1
+
+
+def test_the_page_never_waits_for_the_pi(pi):
+    slow = pi.sort_status
+    pi.sort_status = lambda: (time.sleep(1), slow())[1]
+    s = SorterSession(pi)
+    start = time.monotonic()
+    assert s.rows() == [] and s.rows() == []
+    assert time.monotonic() - start < 0.5
+
+
+def test_on_the_sorter_only_cards_the_scanner_did_not_save_are_added(pi):
+    class Run:
+        def status(self):
+            return {"id": "20261229-110000", "running": True, "started_at": time.time() - 60,
+                    "cards": [read(1), read(2, resort=True)]}
+    s = SorterSession(None, Run())
+    s._runs = lambda: []
+    s.refresh()
+    assert [r["name"] for r in s._rows] == ["Card 2"]
+
+
+def test_the_scanner_page_lists_and_counts_the_sorters_cards(db, pi, monkeypatch):  # noqa: F811
+    t = time.time()
+    pi.now = {"id": "20261229-110000", "running": True, "started_at": t - 60,
+              "cards": [read(n, resort=True, at=t - 30 + n) for n in range(1, 121)]}
+    remote = RemoteMachine("http://127.0.0.1:9", key="")
+    for name in ("sort_status", "sort_runs", "sort_run_record"):
+        monkeypatch.setattr(remote, name, getattr(pi, name))
+    client = create_app(Scanner(db, None, source=None), remote).test_client()
+    client.get("/api/state")                 # starts the look at the Pi
+    for _ in range(100):
+        s = client.get("/api/state").get_json()
+        if s["session"]:
+            break
+        time.sleep(0.05)
+    assert s["session_count"] == 120 and len(s["session"]) == 100
+    assert s["session"][0]["name"] == "Card 120" and s["session"][0]["bin_label"] == "Everything else"
+    assert s["totals"]["count"] == 120 and s["totals"]["value"] == 240.0 and s["totals"]["bins"] == {"5": 120}
+    assert s["session_unsaved"] == 120
+    assert s["can_undo"] is False            # Undo is for this scanner's own saves
+    assert "_at" not in s["session"][0]
+
+
+def test_hand_saves_and_the_sorters_cards_go_by_time():
+    state = {"session": [{"name": "By hand", "scanned_at": "2026-12-29T12:00:05"}], "session_count": 1,
+             "totals": {"count": 1, "value": 1.0, "bins": {1: 1}}}
+    at = sorter_session._when(state["session"][0])
+    s = SorterSession(Pi())
+    rows = s._cards({"cards": [read(1, at=at - 3), read(2, at=at + 3)]})
+    merge(state, rows, 100)
+    assert [e["name"] for e in state["session"]] == ["Card 2", "By hand", "Card 1"]
+    assert state["totals"] == {"count": 3, "value": 5.0, "bins": {1: 1, 5: 2}}

@@ -83,6 +83,7 @@ from mtgscanner.recognize import (Match, find_card_in_slot, find_cards, identify
 from mtgscanner.sort_run import add_sort_run_routes
 from mtgscanner import run_hook
 from mtgscanner.passes import add_passes_routes
+from mtgscanner.sorter_session import SorterSession, merge as merge_session
 from mtgscanner.sorting import card_price, choose_bin
 from mtgscanner.system import ON_PI, add_system_routes
 from mtgscanner.tracking import GONE_AFTER, Track, free_number, is_piece, pair_up
@@ -2261,6 +2262,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     watcher = add_feed_watch_routes(app, scanner, machine)  # Feed one card, watching the camera
     add_tuning_routes(app, watcher, machine)               # the tuning run round the bins
     run = add_sort_run_routes(app, watcher, scanner, machine)   # Start sorting: the machine on its own
+    sorter_session = SorterSession(machine, run)            # its cards, for the Scanner page's session list
     add_passes_routes(app, machine, WEB)                    # /machine/passes: more piles than bins
     add_health_routes(app, scanner, machine, WEB, run)      # the /machine/health page: everything it reports
     add_kindle_routes(app, machine, run)                    # /kindle: the sorter's panel for a Kindle's browser
@@ -2496,6 +2498,9 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             s["session"] = [c | {"wanted": name_key(c["name"]) in wanted,
                                  "needed": c.get("needed") if "needed" in c else needed_for(c["name"])}
                             for c in s["session"]]
+        s["can_undo"] = bool(s["session"])   # Undo takes back this scanner's own saves, not the sorter's
+        if sc is scanner:
+            merge_session(s, sorter_session.rows(), SESSION_SHOWN)
         s["locked"] = security.enabled()
         if accounts.enabled():   # whose cards this scanner saves into
             whose = accounts.public(sc.account or accounts.owner())

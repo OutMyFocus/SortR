@@ -322,21 +322,25 @@
     const t = s.totals;
     $("statCount").textContent = t.count.toLocaleString();
     $("statValue").textContent = money(t.value);
-    const bins = [3, 2, 1, 0].map(b => [b, t.bins[b] || 0]);
+    // the four price bins, and any other bin the sorter dropped cards into
+    const bins = [...new Set([3, 2, 1, 0, ...Object.keys(t.bins).map(Number)])].sort((a, b) => b - a).map(b => [b, t.bins[b] || 0]);
     setHTML($("binBar"), bins.map(([b, n]) => `<span class="bin-${b}" style="flex-grow:${n}"></span>`).join(""));
-    setHTML($("binLegend"), bins.map(([b, n]) => `<span><i class="bin-${b}"></i>${esc(BIN_NAMES[b])} <b>${n}</b></span>`).join(""));
+    setHTML($("binLegend"), bins.map(([b, n]) => `<span><i class="bin-${b}"></i>${esc(BIN_NAMES[b] || `Bin ${b}`)} <b>${n}</b></span>`).join(""));
 
     announce(s);
     const more = (s.session_count || s.session.length) - s.session.length;
     setHTML($("sessionRows"), (s.session.length ? s.session.map(r => `<tr${tagFor(r) ? ' class="wanted"' : ""}>
-        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}${tagFor(r) ? `<span class="wanted-tag small">${esc(tagFor(r))}</span>` : ""}</td>
+        <td>${esc(r.name)}${r.foil ? '<span class="foil-tag">foil</span>' : ""}${r.proxy ? '<span class="proxy-tag">proxy</span>' : ""}${r.unsaved ? '<span class="proxy-tag" title="Read with Sort only on: not added to your collection">not saved</span>' : ""}${tagFor(r) ? `<span class="wanted-tag small">${esc(tagFor(r))}</span>` : ""}</td>
         <td>${esc(r.set)} #${esc(r.number)}</td>
         <td class="num">${money(r.price)}</td>
         <td><span class="pill bin-${r.bin}">${r.bin} · ${esc(r.bin_label || BIN_NAMES[r.bin])}</span></td>
         <td class="num opt-time">${esc(r.time)}</td></tr>`).join("")
-      : '<tr class="empty-row"><td colspan="5">No cards saved yet</td></tr>')
+      : '<tr class="empty-row"><td colspan="5">No cards yet</td></tr>')
       + (more > 0 ? `<tr class="empty-row"><td colspan="5">and ${more.toLocaleString()} earlier this session, on the <a href="/history">History</a> page</td></tr>` : ""));
-    $("undoBtn").disabled = !s.session.length;
+    $("undoBtn").disabled = !s.can_undo;
+    $("sessionUnsaved").hidden = !s.session_unsaved;
+    $("sessionUnsaved").textContent = s.session_unsaved
+      ? `Sort only was on for ${s.session_unsaved.toLocaleString()} of these cards: they were sorted, not added to a collection.` : "";
   }
 
   // What you're looking for a card for: a deck still missing it, the Bins page's wanted

@@ -1367,6 +1367,7 @@ class SortRun:
                     real, bin_no = self._others_tray(fallback), None
                 # (its id and finish too: a run that doesn't save can be added later, run_add.py)
                 card.update({"status": "saved", "name": shown.name, "set": shown.set_code, "id": shown.id,
+                             "at": round(time.time()),      # when: the Scanner page's session list shows it
                              "number": shown.collector_number, "price": saved.get("price"),
                              "bin": real,
                              "bin_label": label if real == bin_no else rules["names"].get(str(real), f"Bin {real}")})
