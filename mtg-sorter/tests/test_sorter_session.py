@@ -52,18 +52,41 @@ def names(session):
     return [r["name"] for r in session.rows()]
 
 
-def test_the_run_going_and_the_ones_just_before_it_are_one_session(pi):
+def test_each_new_run_starts_the_list_over(pi):
     t = time.time()
-    pi.keep("20261229-080000", t - 4 * 3600, t - 3 * 3600, [read(1)])              # hours before: another session
-    pi.keep("20261229-100000", t - 3000, t - 1500, [read(2), read(3, status="unknown", name=None)])
-    pi.now = {"id": "20261229-110000", "running": True, "started_at": t - 600, "cards": [read(4, at=t)]}
+    pi.keep("20261229-100000", t - 3000, t - 700, [read(1), read(2, status="unknown", name=None)])
     s = SorterSession(pi)
     s.refresh()
-    assert [r["name"] for r in s._rows] == ["Card 2", "Card 4"]    # an unread card isn't one of them
-    pi.now["cards"].append(read(5, at=t))
+    assert [r["name"] for r in s._rows] == ["Card 1"] and s.since == t - 3000   # an unread card isn't one of them
+    pi.now = {"id": "20261229-110000", "running": True, "started_at": t - 600, "cards": []}
     s.refresh()
-    assert [r["name"] for r in s._rows] == ["Card 2", "Card 4", "Card 5"]
+    assert s._rows == [] and s.since == t - 600                    # from the start, before its first card
+    pi.now["cards"].append(read(3, at=t))
+    s.refresh()
+    assert [r["name"] for r in s._rows] == ["Card 3"]
     assert pi.asked == ["20261229-100000"]                         # a kept run is read once
+
+
+def test_the_later_steps_of_passes_go_on_with_the_same_list(pi):
+    t = time.time()
+    pi.keep("20261229-090000", t - 5000, t - 4000, [read(1)])
+    pi.keep("20261229-100000", t - 3000, t - 2000, [read(2)])
+    pi.now = {"id": "20261229-110000", "running": True, "started_at": t - 60, "saved_before": True,
+              "cards": [read(2, resort=True)]}
+    s = SorterSession(pi)
+    s.refresh()
+    assert [r["name"] for r in s._rows] == ["Card 2"] and s.since == t - 3000
+
+
+def test_a_new_run_takes_the_scanners_own_earlier_saves_off_the_list_only(db, tmp_path):  # noqa: F811
+    sc = Scanner(db, None, source=None)
+    t = time.time()
+    stamp = lambda at: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(at))
+    sc.session = [{"name": n, "bin": 1, "price": 1.0, "scanned_at": stamp(at)}
+                  for n, at in (("Before", t - 100), ("First", t), ("Second", t + 5))]
+    sc.start_over(t)
+    assert [e["name"] for e in sc.session] == ["First", "Second"]
+    assert sc.state()["session_count"] == 2
 
 
 def test_the_last_run_stays_after_the_pi_restarted_or_went_off(pi):

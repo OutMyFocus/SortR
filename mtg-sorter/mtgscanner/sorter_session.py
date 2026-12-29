@@ -5,9 +5,9 @@ happens on the sorter's Pi, so on the server the list stayed empty however many 
 sorted: the saved ones went straight into the collection (pi_sync.py), and the ones of a
 sort-only run went nowhere at all (Nic, 2026-12-29: "nothing gets registered ever").
 
-Here the runs themselves say what was read: the run going now (or the last one), and the kept
-runs before it (run_log.py) with less than half an hour between one and the next, as Scan
-history counts a session. A card that wasn't saved is listed too, and says so.
+Here the run itself says what was read: the one going now, or the last one (run_log.py). Each
+new run starts the list over (Nic, 2026-12-29); only the later steps of sorting in passes
+belong to the run before them. A card that wasn't saved is listed too, and says so.
 
 The page asks for its state several times a second, so it never waits for the Pi: it gets
 what is known, and a look at the Pi starts in the background when that is REFRESH old.
@@ -21,7 +21,6 @@ import time
 from datetime import datetime
 
 from . import run_log
-from .history import GAP
 
 log = logging.getLogger(__name__)
 
@@ -44,9 +43,10 @@ class SorterSession:
         self._looked = self._listed = None
         self._seen = None            # (run id, running) at the last list of runs
         self._list: list[dict] = []
-        self._kept: dict = {}        # (run id, cards, added) -> that kept run's rows
+        self._kept: dict = {}        # (run id, cards, added) -> that kept run
         self._rows: list[dict] = []
         self._ended = 0.0
+        self.since = 0.0             # when the run the list is about started (0: no run known)
 
     def rows(self) -> list[dict]:
         """The session's cards, oldest first, as last known. Never waits."""
@@ -75,32 +75,24 @@ class SorterSession:
                 or time.monotonic() - self._listed >= RUNS_REFRESH):
             self._list = [r for r in self._runs() if r.get("started_at")]
             self._listed, self._seen = time.monotonic(), (run_id, running)
-        spans = {r["id"]: (r["started_at"], r["started_at"] + (r.get("seconds") or 0), r) for r in self._list}
+        runs = {r["id"]: (r["started_at"], r["started_at"] + (r.get("seconds") or 0), r) for r in self._list}
         if run_id and now.get("started_at"):
             start = now["started_at"]
-            spans[run_id] = (start, time.time() if running else spans.get(run_id, (0, start))[1], None)
-        chain, first = [], None      # newest first, back to the first long pause
-        for rid, (start, end, listed) in sorted(spans.items(), key=lambda x: x[1][0], reverse=True):
-            if first is not None and first - end > GAP.total_seconds():
+            runs[run_id] = (start, time.time() if running else runs.get(run_id, (0, start))[1], None)
+        rows, kept, since, ended = [], {}, 0.0, 0.0
+        for rid, (start, end, listed) in sorted(runs.items(), key=lambda x: x[1][0], reverse=True):
+            run = now
+            if listed is not None:
+                key = (rid, listed.get("cards"), listed.get("added"))
+                run = self._kept.get(key) or self._record(rid)
+                if run is None:      # not reachable just now: what is known stays until the next look
+                    return
+                kept[key] = run
+            rows, since, ended = self._cards(run) + rows, start, max(ended, end)
+            if not run.get("saved_before"):   # a later step of passes goes on with the run before it
                 break
-            chain.append((rid, listed))
-            first = start
-        ended = max((end for _, end, _ in spans.values()), default=0.0)
-        rows, kept = [], {}
-        for rid, listed in reversed(chain):
-            if listed is None:
-                rows += self._cards(now)
-                continue
-            key = (rid, listed.get("cards"), listed.get("added"))
-            if key not in self._kept:
-                record = self._record(rid)
-                if record is None:   # not reachable just now: tried again at the next look
-                    continue
-                self._kept[key] = self._cards(record)
-            kept[key] = self._kept[key]
-            rows += kept[key]
         with self._lock:
-            self._kept, self._rows, self._ended = kept, rows, ended
+            self._kept, self._rows, self._ended, self.since = kept, rows, ended, since
 
     def _cards(self, run: dict) -> list[dict]:
         out = []

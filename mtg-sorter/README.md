@@ -116,8 +116,8 @@ Then open **http://localhost:5000** in your browser. You get:
   those cards go to the unread bin, or to a bin you choose. The pick stays until you press
   **Any set**. Spread the cards out so they
   don't overlap. Cards in a pile or cut off at the edge of the picture can't be read.
-- **This session**: every card you've saved, with totals per bin, **Undo last**, and
-  **Download CSV** for ManaBox or Moxfield.
+- **This session**: every card you've saved or sorted, with totals per bin, **Undo last**, and
+  **Save this list** (a CSV with every card's value). It starts over with each new sort run.
 - **Photos** tab: drag in photos from your computer or phone (one card or a whole table per
   photo) and add the recognized cards to your collection.
 - **Camera picker** (top right of the camera view): switch between webcams by name. The app

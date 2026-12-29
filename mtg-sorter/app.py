@@ -2003,6 +2003,14 @@ class Scanner:
             frame = cv2.resize(frame, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
         return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
 
+    def start_over(self, since: float):
+        """A sort run started at `since`: the session's list starts over with it. The cards
+        saved before it stay in the collection, they only leave the list."""
+        start = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(since))   # as add_card writes it
+        with self.lock:
+            if self.session and self.session[0]["scanned_at"] < start:
+                self.session = [e for e in self.session if e["scanned_at"] >= start]
+
     def state(self):
         with self.lock:
             totals = {
@@ -2465,7 +2473,17 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     def state():
         return state_for(current())
 
+    def sorter_cards(sc: Scanner) -> list[dict]:
+        """The sorter's cards for this scanner's session list, which each new run starts over."""
+        if sc is not scanner:
+            return []
+        rows = sorter_session.rows()
+        if sorter_session.since:
+            sc.start_over(sorter_session.since)
+        return rows
+
     def state_for(sc: Scanner, extra: dict | None = None):
+        sorted_cards = sorter_cards(sc)
         s = sc.state() | (extra or {})
         s["db_count"] = scanner.matcher.card_count
         s["learned"] = scanner.matcher.learned_count
@@ -2500,11 +2518,11 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                             for c in s["session"]]
         s["can_undo"] = bool(s["session"])   # Undo takes back this scanner's own saves, not the sorter's
         if sc is scanner:
-            merge_session(s, sorter_session.rows(), SESSION_SHOWN)
+            merge_session(s, sorted_cards, SESSION_SHOWN)
         if request.args.get("list") == "value":   # the list's "Most valuable" order: of all of them
             with sc.lock:
                 mine = list(sc.session)
-            s["session_top"] = most_valuable(mine, sorter_session.rows() if sc is scanner else [], SESSION_SHOWN)
+            s["session_top"] = most_valuable(mine, sorted_cards, SESSION_SHOWN)
         s["locked"] = security.enabled()
         if accounts.enabled():   # whose cards this scanner saves into
             whose = accounts.public(sc.account or accounts.owner())
@@ -3096,9 +3114,9 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     def session_download():
         """This session's cards with their values, sorted without saving or not."""
         sc = current()
+        rows = sorter_cards(sc)
         with sc.lock:
             mine = list(sc.session)
-        rows = sorter_session.rows() if sc is scanner else []
         if not mine and not rows:
             return Response("No cards in this session yet.", status=404)
         # (the mark at the start has Excel read the accents right)
