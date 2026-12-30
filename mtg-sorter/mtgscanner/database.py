@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, name_search
+from . import carddb, config, name_search
 
 log = logging.getLogger(__name__)
 
@@ -449,6 +449,8 @@ class Matcher:
             with self._lock:
                 names = [r[0] for r in self.conn.execute("SELECT name FROM cards UNION SELECT name FROM extra_cards")]
                 sets = {r[0] for r in self.conn.execute("SELECT upper(set_code) FROM cards UNION SELECT upper(set_code) FROM extra_cards")}
+            played = {n.lower(): i for i, (n, _) in enumerate(carddb.by_popularity())}
+            names.sort(key=lambda n: (played.get(n.lower(), len(played)), n))
             kept = self.__dict__["_found_by"] = now, name_search.Names(names), sets
         return kept[1]
 

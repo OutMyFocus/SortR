@@ -15,7 +15,7 @@ NUMBER = re.compile(r"([a-z0-9]{2,6})\s*[ #-]\s*#?([0-9]+[a-z★]?)", re.I)     
 
 def key(name: str) -> str:
     plain = "".join(c for c in unicodedata.normalize("NFD", str(name or "").lower()) if not unicodedata.combining(c))
-    return _BETWEEN.sub(" ", plain.translate(_LETTERS)).strip()
+    return _BETWEEN.sub(" ", re.sub("_+", " blank ", plain).translate(_LETTERS)).strip()     # ("_____ Goblin")
 
 
 def edits(a: str, b: str, most: int) -> int:
@@ -37,7 +37,7 @@ def edits(a: str, b: str, most: int) -> int:
 
 
 class Names:
-    """A list of card names, ready to search."""
+    """A list of card names, ready to search. Of names that fit as well, the earlier one goes first."""
 
     def __init__(self, names):
         self.rows = []                    # (name, its key, each face's key, its words)
@@ -80,7 +80,7 @@ class Names:
             return []
         asked, run = q.split(), q.replace(" ", "")
         fits = [(self._fit(whole, faces, words, q, asked, run), name) for name, whole, faces, words in self.rows]
-        return [name for fit, name in sorted((f for f in fits if f[0]), key=lambda f: (-f[0], f[1]))]
+        return [name for _, name in sorted((f for f in fits if f[0]), key=lambda f: -f[0])]
 
     def close(self, text: str) -> list[str]:
         """The names with every word of the text in them, a typo or two forgiven, closest first."""
@@ -91,7 +91,7 @@ class Names:
             for v, rows in self.words.items():
                 if v.startswith(w):
                     d = 0
-                elif len(w) == len(v) == 3 and sorted(w) == sorted(v):      # "teh"
+                elif len(w) == 3 and (sorted(w) == sorted(v) or len(v) == 4 and v[0] == w[0] and edits(w, v, 1) == 1):     # "teh", "rng"
                     d = 0
                 elif not most or len(v) < len(w) - most:
                     continue
@@ -104,5 +104,5 @@ class Names:
                         if found is None or i in found:
                             here[i] = min(d, here.get(i, 9))
             found = here if found is None else {i: d + found[i] for i, d in here.items()}
-        best = sorted((d, abs(len(self.rows[i][3]) - len(asked)), self.rows[i][0]) for i, d in (found or {}).items())
-        return [name for _, _, name in best]
+        best = sorted((d, abs(len(self.rows[i][3]) - len(asked)), i) for i, d in (found or {}).items())
+        return [self.rows[i][0] for _, _, i in best]

@@ -8,7 +8,7 @@
 (() => {
   const { $, esc, toast, copy } = MTG;
   const V = VAULT, { S, norm, cad } = V;
-  let deck = null, sug = [], sugIdx = -1, t, constructed = false;
+  let deck = null, sug = [], sugIdx = -1, t, constructed = false, singles = false;
 
   const text = () => $("deckText").value;
   const isLand = n => { const c = V.lookup(n); return c ? /Land/.test(c.t.split(" // ")[0]) : V.BASICS.has(norm(n)); };
@@ -33,10 +33,10 @@
     // The Decks page shows the builder's tabs (checks, upgrades, practice) only when they fit.
     const active = looksCommander || constructed;
     window.DECKS?.builder?.(active, looksCommander);
+    $("bSetCmd").hidden = constructed; singles = looksCommander;
     if (!active) return;
     const ci = V.cmdCI(deck), ch = constructed ? V.constructedChecks(deck) : V.deckChecks(deck), st = V.deckStats(deck);
     $("bTitle").textContent = constructed ? "Deck checks" : "Commander checks";
-    $("bSetCmd").hidden = constructed;
     $("bCmd").innerHTML = constructed ? (ch.legal.length ? `<span class="badge good">${esc(ch.legal[0])}</span>` : "") : deck.commander ? `${ci ? V.pips([...ci].join("")) : ""} ${esc(V.cmds(deck).join(" and "))}` : "";
     $("bChecks").innerHTML = ch.checks.map(([c, msg]) => `<div class="check-row ${c}"><span class="ic">${c === "ok" ? "✓" : c === "bad" ? "✕" : "!"}</span><span>${esc(msg)}</span></div>`).join("")
       + `<div class="check-row ok"><span class="ic">✓</span><span>${deck.proxied ? "Complete. Cards you don't own are covered by proxies." : `You own ${st.own} of ${st.count}.`}</span></div>`;
@@ -127,8 +127,8 @@
   function add(name) {
     const c = V.lookup(name), nm = c ? c.n : name.trim(); if (!nm) return;
     const ex = deck.list.find(x => norm(x[0]) === norm(nm));
-    if (ex && !V.BASICS.has(norm(nm)) && !(c && /any number of cards named/i.test(c.o)) && !(constructed && ex[1] < 4))
-      return toast(constructed ? `${nm} already has 4 copies` : `${nm} is already in the deck`);
+    if (ex && !V.BASICS.has(norm(nm)) && !(c && /any number of cards named/i.test(c.o)) && !(!singles && ex[1] < 4))
+      return toast(!singles ? `${nm} already has 4 copies` : `${nm} is already in the deck`);
     write([{ add: ex ? ex[0] : nm }], `Added ${nm}`);
   }
   $("bGroups").onclick = e => {
@@ -138,7 +138,7 @@
   };
   // The new commander replaces the old one (and a partner): they go into the deck.
   $("bSetCmd").onclick = () => {
-    read(); const n = $("bAdd").value.trim(), c = n ? V.lookup(n) : null;
+    read(); const n = $("bAdd").value.trim(), c = n ? V.lookup(n) || V.suggest(n, 1, "commanders")[0] : null;
     if (!c) { toast("Type the commander's name in the Add a card box first"); return $("bAdd").focus(); }
     $("bAdd").value = ""; $("bSug").hidden = true; write([{ commander: c.n }], `${c.n} is now the commander`);
   };
@@ -171,19 +171,17 @@
 
   // ---------- suggestions while typing ----------
   function suggest() {
-    const q = norm($("bAdd").value), ul = $("bSug");
+    const q = $("bAdd").value.trim(), ul = $("bSug");
     if (!q || !S.cards) { ul.hidden = true; return; }
-    const ci = deck ? V.cmdCI(deck) : null, starts = [], has = [];
-    for (const c of S.cards) { if (c._k.startsWith(q)) starts.push(c); else if (c._k.includes(q)) has.push(c); if (starts.length > 40) break; }
-    const rank = (a, b) => (a.e || 1e6) - (b.e || 1e6);
-    sug = [...starts.sort(rank), ...has.sort(rank)].slice(0, 12); sugIdx = sug.length ? 0 : -1;
-    ul.innerHTML = sug.map((c, i) => `<li role="option" data-i="${i}" aria-selected="${i === sugIdx}"><span>${esc(c.n)}${!ci || [...c.ci].every(x => ci.has(x)) ? "" : ' <span class="badge bad">Off color</span>'}${V.ownedQty(c.n) ? ' <span class="badge good">Own</span>' : ""}</span><span class="sub">${V.money(V.priceInfo(c.n))}</span></li>`).join("");
+    const ci = deck ? V.cmdCI(deck) : null;
+    sug = V.suggest(q, 12); sugIdx = sug.length ? 0 : -1;
+    ul.innerHTML = sug.map((c, i) => V.suggestRow(c, i, i === sugIdx, `${!ci || [...c.ci].every(x => ci.has(x)) ? "" : '<span class="badge bad">Off color</span>'}${V.ownedQty(c.n) ? '<span class="badge good">Own</span>' : ""}`, V.money(V.priceInfo(c.n)))).join("");
     ul.hidden = !sug.length;
   }
   function pick(i) { const c = sug[i]; if (!c) return; read(); add(c.n); $("bAdd").value = ""; $("bSug").hidden = true; $("bAdd").focus(); }
   $("bAdd").oninput = suggest;
   $("bAdd").onkeydown = e => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { if (!sug.length) return; e.preventDefault(); sugIdx = (sugIdx + (e.key === "ArrowDown" ? 1 : -1) + sug.length) % sug.length; for (const li of $("bSug").children) li.setAttribute("aria-selected", +li.dataset.i === sugIdx); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { if (!sug.length) return; e.preventDefault(); sugIdx = (sugIdx + (e.key === "ArrowDown" ? 1 : -1) + sug.length) % sug.length; for (const li of $("bSug").children) { const on = +li.dataset.i === sugIdx; li.setAttribute("aria-selected", on); if (on) li.scrollIntoView({ block: "nearest" }); } }
     else if (e.key === "Enter") { e.preventDefault(); if (sugIdx >= 0) pick(sugIdx); else if ($("bAdd").value.trim()) { read(); add($("bAdd").value); $("bAdd").value = ""; } }
     else if (e.key === "Escape") $("bSug").hidden = true;
   };

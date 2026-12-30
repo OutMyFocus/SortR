@@ -21,6 +21,7 @@ from .collection import COLLECTION_LOCK
 from .decks import write_json
 from .history import sessions
 from .library import qty, read_rows, row_foil, row_id, row_proxy, write_rows
+from .name_search import Names
 
 FILE_NAME = "places.json"
 KINDS = ("box", "binder", "deck", "other")
@@ -190,16 +191,17 @@ def counts(rows: list[dict]) -> tuple[dict[str, int], int]:
 
 
 def find(rows: list[dict], text: str, limit: int = 40) -> list[dict]:
-    """Cards whose name has `text` in it, with where each copy is:
+    """Cards whose name fits `text` (typos forgiven, like every other search), with where each copy is:
     [{name, set, number, foil, proxy, id, qty, where: [{place, qty}]}], "" = no place yet."""
-    words = str(text or "").lower().split()
-    if not words:
+    names = Names(sorted({(r.get("Name") or "").strip() for r in rows}, key=str.lower))
+    order = names.find(text or "") or names.close(text or "")
+    place = {name: i for i, name in enumerate(order)}
+    if not place:
         return []
     out: dict[tuple, dict] = {}
     for r in rows:
         name = (r.get("Name") or "").strip()
-        low = name.lower()
-        if not all(w in low for w in words):
+        if name not in place:
             continue
         key = (row_id(r), row_foil(r), row_proxy(r))
         c = out.setdefault(key, {"name": name, "set": (r.get("Set code") or "").upper(),
@@ -208,7 +210,7 @@ def find(rows: list[dict], text: str, limit: int = 40) -> list[dict]:
         c["qty"] += qty(r)
         w = c["_where"].setdefault(location(r).lower(), [location(r), 0, (r.get("Bin") or "").strip()])
         w[1] += qty(r)
-    found = sorted(out.values(), key=lambda c: (not c["name"].lower().startswith(words[0]), c["name"].lower(), c["set"]))
+    found = sorted(out.values(), key=lambda c: (place[c["name"]], c["set"]))
     for c in found:
         c["where"] = [{"place": w[0], "qty": w[1], "bin": "" if w[0] else w[2]}
                       for w in sorted(c.pop("_where").values(), key=lambda w: (not w[0], w[0].lower()))]

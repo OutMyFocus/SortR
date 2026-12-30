@@ -24,6 +24,7 @@
 </head>
 <body>
   <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></symbol>
     <symbol id="i-logo" viewBox="0 0 24 24">
       <rect x="3.6" y="4.2" width="9" height="13" rx="1.9" transform="rotate(-14 8.1 10.7)" fill="currentColor" opacity=".38" />
       <rect x="6.2" y="4.6" width="9" height="13" rx="1.9" transform="rotate(-4 10.7 11.1)" fill="currentColor" opacity=".62" />
@@ -78,6 +79,13 @@
         <button data-tab="cards" aria-pressed="true">Cards</button><button data-tab="tokens" aria-pressed="false">Tokens <span class="tab-n" id="tokCount"></span></button><button data-tab="checks" aria-pressed="false">Checks</button><button data-tab="upgrades" aria-pressed="false">Upgrades</button><button data-tab="test" aria-pressed="false">Practice</button><button data-tab="list" aria-pressed="false">Text</button>
       </div>
 
+      <div class="panel browse deck-add" id="deckAdd" data-needs="edit">
+        <div class="toolbar">
+          <div class="add-card"><label class="search"><svg><use href="#i-search" /></svg><input id="bAdd" type="search" placeholder="Add a card to this deck: type its name" autocomplete="off" spellcheck="false" aria-label="Add a card"></label><ul class="suggest" id="bSug" role="listbox" hidden></ul></div>
+          <button class="btn ghost" id="bSetCmd" title="Type the commander's name in the box first">Set commander</button>
+        </div>
+      </div>
+
       <div class="deck-pane" data-pane="cards" hidden>
         <div class="panel browse">
           <div class="toolbar">
@@ -92,10 +100,6 @@
               <button class="btn ghost" id="bShop" title="The cards to buy, each with its price and the total">Copy with prices</button>
               <button class="btn ghost" id="wishMissing" title="Add each missing card to the Wishlist page">Missing to wishlist</button>
             </div>
-          </div>
-          <div class="toolbar deck-add" id="deckAdd" hidden>
-            <div class="add-card"><input class="field" id="bAdd" placeholder="Add a card: type a name, press Enter" autocomplete="off" spellcheck="false" aria-label="Add a card"><ul class="suggest" id="bSug" role="listbox" hidden></ul></div>
-            <button class="btn ghost" id="bSetCmd" title="Type the commander's name in the box first">Set commander</button>
           </div>
           <p class="sub" id="bNote"></p>
           <div class="deck-pics" id="rPics" hidden></div>

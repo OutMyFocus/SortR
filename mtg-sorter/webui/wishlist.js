@@ -1,7 +1,7 @@
 // The Wishlist page: cards you want, with the price you'd pay.
 (() => {
   const { $, esc, money, toast, api, copy } = MTG;
-  let data = null, show = "all", nameT;
+  let data = null, show = "all", nameT, asked = 0;
 
   async function load() { try { data = await api("/api/wishlist"); render(); } catch (e) { toast(e.message); } }
 
@@ -36,16 +36,33 @@
     } catch (e) { toast(e.message); }
   }
   $("wAdd").onclick = addCard;
-  $("wName").onkeydown = e => { if (e.key === "Enter") addCard(); };
+  // Cards to pick while typing, with their pictures (find.js: typos forgiven, most played first).
+  let sug = [], sugAt = -1, names = null;
+  function drawSug() {
+    $("wSug").innerHTML = sug.map((c, i) => `<li role="option" data-i="${i}" aria-selected="${i === sugAt}"><img src="/api/cards/picture?size=thumb&name=${encodeURIComponent(c[0])}" alt="" onerror="this.style.visibility='hidden'"><span class="sg"><b data-raw>${esc(c[0])}</b><small>${esc(c[1])}</small></span></li>`).join("");
+    $("wSug").hidden = !sug.length; $("wName").setAttribute("aria-expanded", !!sug.length);
+    $("wSug").querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }
+  const hideSug = () => { clearTimeout(nameT); asked++; sug = []; sugAt = -1; drawSug(); };
+  function pickSug(i) { $("wName").value = sug[i][0]; hideSug(); $("wName").focus(); }
+  $("wName").onkeydown = e => {
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && sug.length) { e.preventDefault(); sugAt = (sugAt + (e.key === "ArrowDown" ? 1 : -1) + sug.length) % sug.length; drawSug(); }
+    else if (e.key === "Escape") hideSug();
+    else if (e.key === "Enter") { e.preventDefault(); if (sugAt >= 0) pickSug(sugAt); else { hideSug(); addCard(); } }
+  };
+  $("wSug").onmousedown = e => { const li = e.target.closest("li[data-i]"); if (li) { e.preventDefault(); pickSug(+li.dataset.i); } };
+  $("wSug").onclick = e => e.preventDefault();      // (it's inside the box's label)
+  $("wName").onblur = () => setTimeout(hideSug, 150);
   $("wTarget").onkeydown = e => { if (e.key === "Enter") addCard(); };
-  // Suggest names from the card database while typing.
   $("wName").oninput = () => {
     clearTimeout(nameT);
     nameT = setTimeout(async () => {
-      const q = $("wName").value.trim(); if (q.length < 2) return;
-      const cards = await api("/api/search?q=" + encodeURIComponent(q)).catch(() => []);
-      $("wNames").innerHTML = [...new Set(cards.map(c => c.name))].map(n => `<option value="${esc(n)}">`).join("");
-    }, 200);
+      const q = $("wName").value.trim(), mine = ++asked; if (q.length < 2) { sug = []; return drawSug(); }
+      names ||= api("/api/cards/names").then(js => window.SortRFind.index(js.cards || [], c => c[0]));
+      const ix = await names.catch(() => names = null);
+      if (mine !== asked) return;
+      sug = ix ? window.SortRFind.search(ix, q, 10).map(h => h.it) : []; sugAt = -1; drawSug();
+    }, 120);
   };
   $("wish").onchange = async e => {
     if (!e.target.matches("[data-target]")) return;

@@ -24,7 +24,7 @@ from datetime import datetime
 from urllib.parse import quote
 from pathlib import Path
 
-from flask import Response, jsonify, request, send_from_directory
+from flask import Response, jsonify, redirect, request, send_from_directory
 
 from . import (accounts, ca_prices, carddb, config, decks, exact, exchange, looks, play, price_watch, region,
                server_prices, system, trash, wishlist)
@@ -1359,6 +1359,16 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
         sets = sorted(([code, name or code] for code, name, _ in scanner.matcher.sets()), key=lambda s: s[1])
         return jsonify({"cards": carddb.by_popularity(), "sets": sets})
 
+    @app.get("/api/cards/picture")
+    def card_picture():
+        """A card's picture by its name (?size=thumb, grid or display), for the search's list."""
+        name, size = str(request.args.get("name", ""))[:200], str(request.args.get("size", "grid"))
+        size = size if size in carddb.SIZES else "grid"
+        at = carddb.picture(name, size)
+        answer = redirect(at or f"{API}/cards/named?exact={quote(name.split(' // ')[0])}&format=image&version={size}")
+        answer.headers["Cache-Control"] = f"private, max-age={86400 if at else 600}"
+        return answer
+
     @app.get("/api/cards/number")
     def cards_by_number():
         """Printings with this collector number (and set), from Scryfall: Card lookup's "FRA 419"."""
@@ -1373,7 +1383,7 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
                                  "game:paper", "lang:en") if x)
         page = live._get(f"{API}/cards/search?q={quote(q)}&unique=prints&order=set")
         cards = [{"name": js["name"], "set": js["set"].upper(), "number": js["collector_number"],
-                  "set_name": js.get("set_name", "")} for js in (page or {}).get("data", [])]
+                  "id": js.get("id", ""), "set_name": js.get("set_name", "")} for js in (page or {}).get("data", [])]
         return jsonify({"cards": cards})
 
     # Official rulings change a few times a year at most: each card's are kept for a day.

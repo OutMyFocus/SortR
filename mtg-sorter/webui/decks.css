@@ -236,7 +236,7 @@
 .ideas-search .field { padding: 9px 12px; }
 .ideas-colors { display: flex; gap: 4px; }
 .ideas-colors .chip { padding: 4px 6px; line-height: 0; }
-.ideas-colors .chip .pip { width: 1.45em; height: 1.45em; line-height: 1.45rem; font-size: .72rem; }
+.ideas-colors .chip .pip { width: 1.45em; height: 1.45em; line-height: calc(1.45em - 2px); font-size: .72rem; }
 .ideas-colors .chip[aria-pressed="false"] .pip { opacity: .45; filter: saturate(.4); }
 .ideas-styles { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad); }
 .ideas-styles::-webkit-scrollbar { display: none; }
@@ -434,7 +434,7 @@ body.modal-open { overflow: hidden; }
 .deck-pane[hidden], .deck-add[hidden], .seg[hidden], .groups[hidden] { display: none; }
 .deck-pane > * { min-width: 0; }
 .deck-pane .hint { margin: 0; }
-.deck-add { margin-top: 12px; }
+.deck-add { position: relative; z-index: 4; }
 .deck-pane .browse > .sub { margin: 10px 0 0; }
 .deck-pane .browse > .sub:empty { display: none; }
 .deck-pane .browse > .deck-pics, .deck-pane .browse > .table-wrap { margin-top: 14px; }

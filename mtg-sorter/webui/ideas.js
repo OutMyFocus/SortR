@@ -99,24 +99,17 @@
   // ---------- start from any commander ----------
   let sug = [], sugIdx = -1;
   function suggest() {
-    const q = V.norm($("iCmd").value), ul = $("iSug");
+    const q = $("iCmd").value.trim(), ul = $("iSug");
     if (!q || !V.S.cards) { ul.hidden = true; return; }
-    const starts = [], has = [];
-    for (const c of V.S.cards) {
-      if (!V.isCommander(c) || c.b) continue;
-      if (c._k.startsWith(q)) starts.push(c); else if (c._k.includes(q)) has.push(c);
-      if (starts.length > 30) break;
-    }
-    const rank = (a, b) => (a.e || 1e6) - (b.e || 1e6);
-    sug = [...starts.sort(rank), ...has.sort(rank)].slice(0, 10); sugIdx = sug.length ? 0 : -1;
-    ul.innerHTML = sug.map((c, i) => `<li role="option" data-i="${i}" aria-selected="${i === sugIdx}"><span>${esc(c.n)}${V.ownedQty(c.n) ? ' <span class="badge good">Own</span>' : ""}</span><span>${V.pips(c.ci)}</span></li>`).join("");
+    sug = V.suggest(q, 10, "commanders"); sugIdx = sug.length ? 0 : -1;
+    ul.innerHTML = sug.map((c, i) => V.suggestRow(c, i, i === sugIdx, V.ownedQty(c.n) ? '<span class="badge good">Own</span>' : "", V.pips(c.ci))).join("");
     ul.hidden = !sug.length;
   }
   function pickSug(i) { const c = sug[i]; if (!c) return; $("iCmd").value = ""; $("iSug").hidden = true; open(c.n); }
   $("iCmd").oninput = suggest;
   $("iCmd").onfocus = () => { if (!V.S.cards) $("iCmd").placeholder = "Loading the card list…"; };
   $("iCmd").onkeydown = e => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { if (!sug.length) return; e.preventDefault(); sugIdx = (sugIdx + (e.key === "ArrowDown" ? 1 : -1) + sug.length) % sug.length; for (const li of $("iSug").children) li.setAttribute("aria-selected", +li.dataset.i === sugIdx); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { if (!sug.length) return; e.preventDefault(); sugIdx = (sugIdx + (e.key === "ArrowDown" ? 1 : -1) + sug.length) % sug.length; for (const li of $("iSug").children) { const on = +li.dataset.i === sugIdx; li.setAttribute("aria-selected", on); if (on) li.scrollIntoView({ block: "nearest" }); } }
     else if (e.key === "Enter") { e.preventDefault(); if (sugIdx >= 0) pickSug(sugIdx); else if ($("iCmd").value.trim()) open($("iCmd").value.trim()); }
     else if (e.key === "Escape") $("iSug").hidden = true;
   };

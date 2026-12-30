@@ -90,11 +90,12 @@
   // show: "" all, "binder" the trade binder, "wish" on the other side's wishlist, "decks" missing
   // from their decks, "want" either. wants is what the one getting these cards is after.
   function pickList(el, cards, cart, q, show, binder, wants) {
-    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const wished = c => wants.wishlist.has(nameKey(c.name)), forDecks = c => wants.decks[nameKey(c.name)] || null;
     const keep = c => !show || (show === "binder" ? binder.has(binderId(c)) : show === "wish" ? wished(c)
       : show === "decks" ? !!forDecks(c) : wished(c) || !!forDecks(c));
-    let list = cards.filter(c => keep(c) && words.every(w => `${c.name} ${c.set} ${c.set_name} ${c.number}`.toLowerCase().includes(w)));
+    const F = window.SortRFind, kept = cards.filter(keep);
+    let list = kept.filter(c => F.has(F.key(`${c.name} ${c.set} ${c.set_name} ${c.number}`), q));
+    if (!list.length && q.trim()) list = F.search(F.index(kept, c => c.name), q).map(h => h.it);      // a typo
     const score = c => (wished(c) || forDecks(c) ? 2 : 0) + (binder.has(binderId(c)) ? 1 : 0);
     list.sort((a, b) => (score(b) - score(a)) || ((b.price || 0) - (a.price || 0)));
     const more = list.length - SHOW;

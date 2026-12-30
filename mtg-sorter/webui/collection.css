@@ -86,6 +86,17 @@
 .search { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: calc(var(--radius) * .6); background: var(--raised); }
 .search svg { color: var(--muted); }
 .search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 9px 0; }
+/* names to pick from while typing one */
+.suggest { position: absolute; z-index: 15; left: 0; right: 0; top: 100%; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--panel-solid);
+  border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); max-height: min(420px, 55vh); overflow: auto; }
+.suggest li { padding: 5px 10px 5px 6px; border-radius: 7px; cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: .92rem; }
+.suggest li img, .suggest li > i { flex: none; width: 34px; aspect-ratio: 63 / 88; border-radius: 3px; background: var(--raised); }
+.suggest .sg { flex: 1; min-width: 0; display: grid; }
+.suggest .sg > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggest .sg b { font-weight: 600; } .suggest .sg small { color: var(--muted); font-size: .78rem; }
+.suggest .badge { flex: none; }
+.suggest li[aria-selected="true"], .suggest li:hover { background: var(--tint); }
+.wish-add .search { position: relative; }
 .toolbar select, .price-range input, .add-opts input[type=number] { border: 1px solid var(--line); background: var(--raised); color: var(--text); border-radius: calc(var(--radius) * .6);
   padding: 8px 10px; font: inherit; font-size: .88rem; }
 .toolbar select option { background: var(--panel-solid); color: var(--text); }
@@ -422,3 +433,7 @@ html.viewing .copy-details { pointer-events: none; }
 .more-pop .btn[hidden] { display: none; }
 .toolbar .actions .more-pop .btn { justify-content: flex-start; width: 100%; border-color: transparent; background: none; padding: 10px 12px; }
 .toolbar .actions .more-pop .btn:hover { background: var(--hover); }
+
+/* a search box lights up as one piece, not a second frame inside it */
+.search input:focus { outline: none; box-shadow: none; }
+.search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 35%, transparent); }

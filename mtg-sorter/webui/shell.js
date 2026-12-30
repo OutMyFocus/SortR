@@ -359,8 +359,8 @@
     let prints = { key: "", cards: [] }, printsT, viewT;
     const money = v => v == null ? "" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v).toFixed(2);
     const small = url => url ? url.replace("version=grid", "version=thumb") : "";
-    const named = (n, version) => `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(n.split(" // ")[0]).replace(/'/g, "%27")}&format=image&version=${version}`;
-    const printed = (h, version) => `https://api.scryfall.com/cards/${encodeURIComponent(h.set.toLowerCase())}/${encodeURIComponent(h.number)}?format=image&version=${version}`;
+    const named = (n, size) => `/api/cards/picture?size=${size}&name=${encodeURIComponent(n)}`;
+    const printed = (h, size) => h.id ? `https://cards.scryfall.io/${size}/front/${h.id[0]}/${h.id[1]}/${h.id}.webp` : named(h.name, size);
     // Asked for the first time the search opens on a page; each part shows as soon as it's here.
     function load() {
       if (loading) return;
@@ -393,11 +393,12 @@
       if (t.split(/[\s,'-]+/).some(w => w.startsWith(q))) return 2;
       return t.includes(q) ? 1 : 0;
     }
-    // One result for a card: yours opens in Collection, any other in Card lookup.
+    // One result for a card: it opens its page in Card lookup, which has your copies on it too.
+    const page = n => blocked.has("cards") ? "/collection?q=" + encodeURIComponent(n) : "/cards?card=" + encodeURIComponent(n);
     function ownRow(c, kind) {
-      return { kind, card: c.name, label: c.name, desc: `${[...c.sets].slice(0, 6).join(", ")}${c.sets.size > 6 ? "…" : ""}${c.qty > 1 ? ` · ×${c.qty}` : ""}`, end: money(c.price), image: small(c.image), big: c.image, href: "/collection?q=" + encodeURIComponent(c.name) };
+      return { kind, card: c.name, label: c.name, desc: `${[...c.sets].slice(0, 6).join(", ")}${c.sets.size > 6 ? "…" : ""}${c.qty > 1 ? ` · ×${c.qty}` : ""}`, end: money(c.price), image: small(c.image), big: c.image, href: page(c.name) };
     }
-    const cardRow = (name, type, kind) => ({ kind, card: name, label: name, desc: type, image: named(name, "small"), big: named(name, "normal"), href: "/cards?card=" + encodeURIComponent(name) });
+    const cardRow = (name, type, kind) => ({ kind, card: name, label: name, desc: type, image: named(name, "thumb"), big: named(name, "grid"), href: page(name) });
     function findCards(raw) {
       const yours = own ? F.search(own, raw, 40) : [], all = every ? F.search(every, raw, 40) : [];
       let sure = yours.filter(h => !h.close);
@@ -427,7 +428,7 @@
         out.push({ ...ownRow(mine(c.name), "Your cards"), desc: `${c.set} #${c.number}`, end: money(c.price), image: small(c.image), big: c.image });
       }
       if (prints.key === key) for (const h of prints.cards.slice(0, 8)) {
-        if (!had.has(h.set + h.number)) out.push({ ...cardRow(h.name, "", "Printings"), desc: `${h.set} #${h.number} · ${h.set_name}`, image: printed(h, "small"), big: printed(h, "normal") });
+        if (!had.has(h.set + h.number)) out.push({ ...cardRow(h.name, "", "Printings"), desc: `${h.set} #${h.number} · ${h.set_name}`, image: printed(h, "thumb"), big: printed(h, "grid") });
       } else {
         clearTimeout(printsT);
         printsT = setTimeout(() => fetch(`/api/cards/number?set=${encodeURIComponent(nq.set)}&cn=${encodeURIComponent(nq.cn)}`).then(r => r.ok ? r.json() : null).catch(() => null).then(js => {

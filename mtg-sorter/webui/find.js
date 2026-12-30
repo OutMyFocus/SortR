@@ -5,7 +5,7 @@
 // The scanner's own picker does the same on the server (mtgscanner/name_search.py).
 (() => {
   const key = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/æ/g, "ae").replace(/œ/g, "oe").replace(/ø/g, "o")
-    .replace(/['’‘`´".]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    .replace(/['’‘`´".]/g, "").replace(/_+/g, " blank ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   // list: anything, the most wanted first (a tie goes to the earlier one). name(x): its name.
   function index(list, name = x => x) {
     const items = list.map((it, i) => {
@@ -50,9 +50,9 @@
     if (!ix.vocab) { ix.vocab = new Map(); for (const x of ix.items) for (const w of new Set(x.words)) { if (!ix.vocab.has(w)) ix.vocab.set(w, []); ix.vocab.get(w).push(x); } }
     let found = null;
     words.forEach((w, n) => {
-      const most = slips(w), last = n === words.length - 1, here = new Map(), mixed = w.length === 3 && sorted(w);      // ("teh")
+      const most = slips(w), last = n === words.length - 1, here = new Map(), mixed = w.length === 3 && sorted(w);      // ("teh", "rng")
       for (const [v, xs] of ix.vocab) {
-        let d = v.startsWith(w) ? 0 : most ? edits(w, v, most) : mixed && v.length === 3 && sorted(v) === mixed ? 1 : 9;
+        let d = v.startsWith(w) ? 0 : most ? edits(w, v, most) : mixed && (v.length === 3 ? sorted(v) === mixed : v.length === 4 && v[0] === w[0] && edits(w, v, 1) === 1) ? 1 : 9;
         if (last && d > most && most && v.length > w.length) d = edits(w, v.slice(0, w.length), most) + .5;      // still typing this word
         if (d > (mixed ? 1 : most + .5)) continue;
         for (const x of xs) if ((!found || found.has(x)) && !(here.get(x) <= d)) here.set(x, d);

@@ -54,6 +54,23 @@ window.VAULT = (() => {
     })().catch(e => { cardLoad = null; onStatus("The card database didn't load. Reload the page to try again."); console.error(e); return null; });
     return cardLoad;
   }
+  // A card's picture (thumb 146, grid 488 or display 672 pixels wide), or the picture of its back.
+  // From Scryfall's picture server, which has no limit; by name while the list has no picture ids yet.
+  function pic(c, size = "grid", side = "front") {
+    return c.i ? `https://cards.scryfall.io/${size}/${side}/${c.i[0]}/${c.i[1]}/${c.i}.webp`
+      : `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(c.n.split(" // ")[0]).replace(/'/g, "%27")}&format=image&version=${size}${side === "back" ? "&face=back" : ""}`;
+  }
+  // The cards to suggest while a name is typed (find.js: typos forgiven, any word order, most played first).
+  const indexes = {};
+  function suggest(text, limit, kind = "all") {
+    if (!S.cards) return [];
+    if (indexes[kind]?.of !== S.cards) {
+      const list = S.cards.filter(c => kind !== "commanders" || isCommander(c) && !c.b).sort((a, b) => (a.e || 1e6) - (b.e || 1e6));
+      indexes[kind] = { of: S.cards, ix: window.SortRFind.index(list, c => c.n) };
+    }
+    return window.SortRFind.search(indexes[kind].ix, text, limit).map(h => h.it);
+  }
+  const suggestRow = (c, i, on, badges, end) => `<li role="option" data-i="${i}" aria-selected="${on}"><img src="${esc(pic(c, "thumb"))}" alt="" onerror="this.style.visibility='hidden'"><span class="sg"><b data-raw>${esc(c.n)}</b><small>${esc(c.t)}</small></span>${badges}<span class="sub">${end}</span></li>`;
   function lookup(name) { if (!S.byName) return null; const k = norm(name); return S.byName.get(k) || S.byName.get(front(k)) || null; }
 
   // ---------- Canadian prices ----------
@@ -410,5 +427,5 @@ window.VAULT = (() => {
     }) };
   }
 
-  return { S, norm, BASICS, STORES, cad, loadCards, lookup, loadPrices, caRec, priceInfo, priceOf, money, trend, storeTable, loadOwned, ownedQty, realQty, copiesOf, parseDeck, deckToText, editDeckText, cmds, cmdCI, loadDecks, deckIndex, TYPES, typeOf, isCommander, pips, mana, ROLES, ROLEF, deckChecks, constructedChecks, deckStats, costSymbols, manaColors, manaByColor };
+  return { S, norm, BASICS, STORES, cad, loadCards, lookup, pic, suggest, suggestRow, loadPrices, caRec, priceInfo, priceOf, money, trend, storeTable, loadOwned, ownedQty, realQty, copiesOf, parseDeck, deckToText, editDeckText, cmds, cmdCI, loadDecks, deckIndex, TYPES, typeOf, isCommander, pips, mana, ROLES, ROLEF, deckChecks, constructedChecks, deckStats, costSymbols, manaColors, manaByColor };
 })();

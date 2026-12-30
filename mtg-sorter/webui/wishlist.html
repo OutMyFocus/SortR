@@ -51,8 +51,7 @@
     <section class="panel wish-add">
       <div class="panel-head"><h3>Add a card</h3><span class="sub">The scanner page tells you when a wishlist card is scanned</span></div>
       <div class="toolbar">
-        <label class="search"><svg><use href="#i-search" /></svg><input id="wName" placeholder="Card name" autocomplete="off" spellcheck="false" list="wNames"></label>
-        <datalist id="wNames"></datalist>
+        <label class="search"><svg><use href="#i-search" /></svg><input id="wName" placeholder="Card name" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="wSug" aria-autocomplete="list"><ul class="suggest" id="wSug" role="listbox" hidden></ul></label>
         <label class="price-range">I'd pay up to <span class="cur-sym">$</span><input id="wTarget" type="number" min="0" step="0.5" placeholder="any"></label>
         <label class="switch"><input type="checkbox" id="wFoil"><span></span>Foil</label>
         <button class="btn primary" id="wAdd"><svg><use href="#i-plus" /></svg>Add</button>

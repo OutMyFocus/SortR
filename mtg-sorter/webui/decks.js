@@ -186,7 +186,7 @@
     for (const b of $("deckTabs").children) { b.hidden = !can.includes(b.dataset.tab); b.setAttribute("aria-pressed", b.dataset.tab === tab); }
     for (const pane of document.querySelectorAll(".deck-pane")) pane.hidden = pane.dataset.pane !== tab;
     $("viewSeg").querySelector('[data-v="type"]').hidden = !builderOn;
-    $("bShop").hidden = !builderOn;
+    $("bShop").hidden = !builderOn; $("deckAdd").hidden = tab !== "cards" && tab !== "list";
     showView();
   }
   function setTab(t) {
@@ -233,12 +233,12 @@
   };
 
   // Which of the three ways to see the cards is up: pictures, the list, or by type (the
-  // builder's groups, where cards are added and removed).
+  // builder's groups, where cards are removed).
   function showView() {
     const v = view === "type" && !builderOn ? "pics" : view;
     for (const b of $("viewSeg").children) b.setAttribute("aria-pressed", b.dataset.v === v);
     $("rPics").hidden = v !== "pics"; $("rTable").hidden = v !== "list"; $("bGroups").hidden = v !== "type";
-    $("showSeg").hidden = v === "type"; $("deckAdd").hidden = v !== "type";   // cards are added and removed by type
+    $("showSeg").hidden = v === "type";
     $("missActs").hidden = !(result && result.missing);
     return v;
   }

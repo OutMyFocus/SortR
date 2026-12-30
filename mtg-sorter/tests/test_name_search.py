@@ -24,13 +24,13 @@ TYPED = {
     "urzas saga": "Urza's Saga", "urza’s saga": "Urza's Saga", "lim dul": "Lim-Dûl's Vault", "aether vial": "Æther Vial",
     "lightning bolt": "Lightning Bolt", "lightningbolt": "Lightning Bolt", "lightnig bolt": "Lightning Bolt",
     "swrods to plow": "Swords to Plowshares", "teh one ring": "The One Ring", "kernko": "Krenko, Mob Boss",
-    "jace mind": "Jace, the Mind Sculptor", "fire ice": "Fire // Ice", "mob boss krenko": "Krenko, Mob Boss",
+    "sol rng": "Sol Ring", "jace mind": "Jace, the Mind Sculptor", "fire ice": "Fire // Ice", "mob boss krenko": "Krenko, Mob Boss",
 }
 NOTHING = ("zxqzxq", "", "  ", "'", "sol ring zzz")
 
 
 def test_the_letters_that_differ():
-    assert key("Lim-Dûl's  Vault") == "lim duls vault" and key("Fire // Ice") == "fire ice" and key("Æther") == "aether"
+    assert key("Lim-Dûl's  Vault") == "lim duls vault" and key("Fire // Ice") == "fire ice" and key("Æther") == "aether" and key("_____ Goblin") == "blank goblin"
     assert edits("bolt", "bolt", 1) == 0 and edits("botl", "bolt", 1) == 1 and edits("blt", "bolt", 1) == 1
     assert edits("krenko", "goblin", 2) > 2 and edits("a", "abcd", 2) > 2
 
@@ -85,11 +85,15 @@ def test_the_names_the_top_search_looks_through(db, tmp_path):  # noqa: F811
     src = tmp_path / "oracle.jsonl.gz"
     with gzip.open(src, "wt", encoding="utf-8") as f:
         for i in range(1100):
-            f.write(json.dumps(oracle(f"Card {i:04}", edhrec_rank=2000 - i)) + "\n")
+            f.write(json.dumps(oracle(f"Card {i:04}", edhrec_rank=2000 - i, id=f"{i:08x}-pic")) + "\n")
         f.write(json.dumps(oracle("Joke", legalities={}, games=["paper"], edhrec_rank=1)) + "\n")
     carddb.build(src, config.DATA_DIR / "carddb.json")
     cards = client.get("/api/cards/names").get_json()["cards"]
     assert cards[0] == ["Card 1099", "Creature — Elf"] and cards[-1][0] == "Joke" and len(cards) == 1101
+    # and each one's picture, straight from the picture server (by name for a card without one)
+    seen = client.get("/api/cards/picture?name=card 1099&size=thumb")
+    assert seen.status_code == 302 and seen.location == "https://cards.scryfall.io/thumb/front/0/0/0000044b-pic.webp"
+    assert "/named?exact=Joke&format=image&version=grid" in client.get("/api/cards/picture?name=Joke&size=huge").location
 
 
 def test_every_page_with_the_search_has_what_finds_the_cards():

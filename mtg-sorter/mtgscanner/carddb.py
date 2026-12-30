@@ -21,7 +21,7 @@ import requests
 from . import config
 
 BULK_API = "https://api.scryfall.com/bulk-data/oracle-cards"
-VERSION = 2                # 2: with the cards that aren't for Commander
+VERSION = 3                # 2: with the cards that aren't for Commander; 3: with each card's picture
 SKIP_LAYOUTS = {"token", "double_faced_token", "emblem", "art_series", "scheme", "planar", "vanguard"}
 
 
@@ -91,6 +91,10 @@ def _row(c: dict) -> dict:
         pt = f"{faces[0]['power']}/{faces[0]['toughness']}"
     row = {"n": c["name"], "m": cost or "", "v": c.get("cmc", 0), "t": c.get("type_line", ""), "o": text,
            "ci": "".join(c.get("color_identity", [])), "r": (c.get("rarity") or "")[:1]}
+    if c.get("id"):
+        row["i"] = c["id"]                             # its picture, on Scryfall's picture server
+        if faces and "image_uris" in faces[0]:
+            row["f"] = 1                               # and one of its back
     if pt:
         row["pt"] = pt
     if c.get("game_changer"):
@@ -190,7 +194,17 @@ def names() -> set[str]:
     return {c["n"].lower() for c in data.get("cards", [])}
 
 
-_named: tuple = (None, [])
+_named: tuple = (None, [], {})
+PICTURE = "https://cards.scryfall.io/{size}/front/{a}/{b}/{id}.webp"
+SIZES = ("thumb", "grid", "display")       # 146, 488 and 672 pixels wide
+
+
+def picture(name: str, size: str = "grid") -> str | None:
+    """Where a card's picture is, by its name (or its front's). Scryfall's picture server has no
+    limit on how many are asked for, unlike its search by name. None when the name isn't here."""
+    by_popularity()
+    at = _named[2].get(str(name).strip().lower())
+    return at and PICTURE.format(size=size if size in SIZES else "grid", a=at[0], b=at[1], id=at)
 
 
 def by_popularity() -> list[list[str]]:
@@ -203,7 +217,14 @@ def by_popularity() -> list[list[str]]:
         if _named[0] != stamp:
             data = json.loads(db_file().read_text(encoding="utf-8"))
             cards = sorted(data.get("cards", []), key=lambda c: c.get("e") or 10 ** 6) + data.get("others", [])
-            _named = stamp, [[c["n"], c.get("t", "")] for c in cards]
+            ids: dict[str, str] = {}
+            for c in cards:
+                if at := c.get("i"):
+                    ids[c["n"].lower()] = at
+            for c in cards:
+                if at := c.get("i"):
+                    ids.setdefault(c["n"].split(" // ")[0].lower(), at)
+            _named = stamp, [[c["n"], c.get("t", "")] for c in cards], ids
     except (OSError, ValueError):
         return []
     return _named[1]
