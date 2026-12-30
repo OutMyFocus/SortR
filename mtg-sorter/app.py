@@ -72,6 +72,7 @@ from mtgscanner.auto_straighten import AutoStraighten
 from mtgscanner.wishlist import add_wishlist_routes
 from mtgscanner.precons import add_precon_routes
 from mtgscanner.rulebook import add_rule_routes
+from mtgscanner.sealed import add_sealed_routes
 from mtgscanner.play import add_play_routes
 from mtgscanner.table import add_table_routes
 from mtgscanner.vault import add_vault_routes
@@ -2296,6 +2297,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_system_routes(app, scanner, machine, WEB)  # the /maintenance page
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
+    add_sealed_routes(app, scanner, WEB)  # boxes and packs, opening them, graded cards
     add_rule_routes(app, WEB)    # the rulebook and the keywords
     add_precon_routes(app, scanner)  # decks sold in a box, and an Archidekt link
     add_allocation_routes(app, scanner)  # which deck uses which copy, and what's still to buy

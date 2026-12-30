@@ -429,6 +429,11 @@ python scan.py --image card1.jpg card2.jpg --save
   remembers it. "Where is this card?" then answers with the box. The Collection page can
   filter by place and move picked cards. Each copy's place is the `Location` column of
   `collection.csv`.
+- **Sealed and graded** (`/sealed`): booster boxes, bundles and decks still in their wrap, with
+  what you paid and what they sell for today (TCGplayer's market price, once a day, in your
+  money). Press **Open one**, scan what you pull, and the page compares the pulls with what
+  the box cost. Graded cards keep their company, grade, certificate number and what you say
+  they're worth; the copy in your collection moves there, so it isn't counted twice.
 - **Sort in passes** (`/machine/passes`): more piles than the sorter has bins. Pick a way to
   sort (by color, card type, A to Z, price, mana value or rarity) and the page draws the
   plan: which stack goes in the hopper for each run and which piles land in which bin. Bins

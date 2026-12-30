@@ -35,7 +35,7 @@ POST_NEEDS = {
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
              "/api/correct", "/api/undo", "/api/session/clear", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
-             "/api/decks/save", "/api/session/deck", "/api/decks/delete", "/api/decks/restore", "/api/decks/share", "/api/precons/add",
+             "/api/decks/save", "/api/session/deck", "/api/decks/delete", "/api/decks/restore", "/api/decks/share", "/api/precons/add", "/api/sealed/",
              "/api/wishlist/", "/api/alerts", "/api/games/", "/api/tables/", "/api/trades/", "/api/sources/",
              "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/",
              "/api/collection/trash"],
@@ -95,8 +95,8 @@ def view_as(username: str, method: str, path: str):
 MANAGE_HEADER = "X-Manage-Account"
 MANAGE_GETS = ("/api/home", "/api/collection", "/api/decks", "/api/wishlist", "/api/alerts", "/api/games",
                "/api/trades", "/api/sources", "/api/offers", "/api/places", "/api/review", "/api/history",
-               "/api/sets", "/api/precons", "/api/spares", "/api/bins", "/api/piles", "/api/place")
-MANAGE_POSTS = ("/api/collection", "/api/decks", "/api/precons", "/api/wishlist", "/api/alerts", "/api/games", "/api/trades",
+               "/api/sets", "/api/precons", "/api/sealed", "/api/spares", "/api/bins", "/api/piles", "/api/place")
+MANAGE_POSTS = ("/api/collection", "/api/decks", "/api/precons", "/api/sealed", "/api/wishlist", "/api/alerts", "/api/games", "/api/trades",
                 "/api/sources", "/api/offers", "/api/places", "/api/review", "/api/history", "/api/piles",
                 "/api/place", "/api/bins/preview", "/api/bins/wanted/list", "/api/vault/import")
 # These stay the owner's own: how the site looks, this device's notifications, and the accounts.

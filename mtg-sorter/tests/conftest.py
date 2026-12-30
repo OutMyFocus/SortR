@@ -1,5 +1,8 @@
 """Shared test setup."""
 
+import os
+import sys
+
 import pytest
 
 from mtgscanner import config
@@ -48,3 +51,21 @@ def no_store_asks_by_default(monkeypatch):
     (config.SORT_PRICE_SECONDS, price_now.py). No test reaches a real store: the run tests
     start without it, and the ones with fake stores switch it on."""
     monkeypatch.setattr(config, "SORT_PRICE_SECONDS", 0)
+
+
+_result = []
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _result.append(int(exitstatus))
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    """Leave at once with the tests' own result, after it's been printed. Camera and machine
+    loops started by the tests may still be inside OpenCV while Python shuts down, and that
+    can abort the whole process (exit code 134) after every test has passed."""
+    if _result and not hasattr(config, "workerinput"):      # a pytest-xdist worker ends its own way
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(_result[-1])

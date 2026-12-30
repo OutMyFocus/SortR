@@ -17,6 +17,7 @@
     wishlist: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     offers: '<path d="M5 9h13l-3.5-3.5M19 15H6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
     review: '<rect x="5" y="3.5" width="14" height="17" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8.500 12.500 2.500 2.500 4.500-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    sealed: '<rect x="4.500" y="7.500" width="15" height="12.500" rx="1.800" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4.500 11.500h15M12 7.500V20M12 7.500C10 4 7 4 7.500 6c.2 1 2 1.500 4.500 1.500Zm0 0C14 4 17 4 16.500 6c-.2 1-2 1.500-4.500 1.500Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
     places: '<path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5v-7Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m4 8.5 8 4.5 8-4.5M12 13v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     history: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     bins: '<path d="M3.5 9h17l-1.5 10.5h-14L3.5 9ZM8 9V5.5h8V9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 12v4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
@@ -60,6 +61,7 @@
     { key: "rules", href: "/rules", label: "Rules", desc: "The rulebook, and what every keyword means" },
     { key: "review", href: "/review", label: "Check scans", desc: "Cards the scanner wasn't sure about" },
     { key: "places", href: "/places", label: "Places", desc: "Which box, binder or deck each card is in" },
+    { key: "sealed", href: "/sealed", label: "Sealed & graded", desc: "Boxes and slabs: what you paid, what they're worth" },
     { key: "history", href: "/history", label: "Scan history", desc: "Past scanning sessions" },
     { key: "decks", href: "/decks", label: "Decks", desc: "Build decks, check them and find upgrades" },
     { key: "play", href: "/play", label: "Play", desc: "Life counter, on one phone or everyone's" },
@@ -76,7 +78,7 @@
   const SECTIONS = [
     { key: "home", label: "Home", pages: ["home"] },
     { key: "scan", label: "Scanner", pages: ["scan", "review", "history"] },
-    { key: "collection", label: "Collection", pages: ["collection", "sets", "places"] },
+    { key: "collection", label: "Collection", pages: ["collection", "sets", "places", "sealed"] },
     { key: "decks", label: "Decks", pages: ["decks", "play", "games"] },
     { key: "offers", label: "Trades", pages: ["offers", "wishlist"] },
     { key: "explore", label: "Explore", pages: ["cards", "rules", "boosters", "news"] },
@@ -84,7 +86,7 @@
     { key: "settings", label: "Settings", pages: ["settings", "maintenance"] },
   ];
   // Shorter names where the section already says the rest.
-  const TAB_NAME = { scan: "Scan", collection: "Cards", machine: "Controls", passes: "Passes", health: "Health" };
+  const TAB_NAME = { sealed: "Sealed", scan: "Scan", collection: "Cards", machine: "Controls", passes: "Passes", health: "Health" };
   const TABS = SECTIONS.slice(0, 4);                    // the phone's tab bar
   const LOOK_KEY = "mtg-scanner-look";
   const page = k => PAGES.find(p => p.key === k);

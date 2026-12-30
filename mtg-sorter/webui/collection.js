@@ -208,6 +208,8 @@
   // Which of your saved decks use each card (the Decks page's shared cards), by name.
   let deckUse = {};
   const nameKey = n => String(n || "").split(" // ")[0].split("/")[0].trim().toLowerCase();
+  // Sealed boxes and graded cards aren't in the number above: they get their own line.
+  if (!MEMBER) api("/api/sealed").then(js => { const a = $("tSealed"); a.hidden = !js.totals.worth; a.textContent = `+ ${money(js.totals.worth)} sealed and graded`; }).catch(() => {});
   if (!new URLSearchParams(location.search).get("member")) api("/api/decks/allocation").then(js => { deckUse = js.uses || {}; }).catch(() => {});
   const NO_PLACE = "(none)";
   const inPlace = (c, p) => p === NO_PLACE ? (c.loose || 0) > 0 : (c.places || []).some(w => w.place === p);
