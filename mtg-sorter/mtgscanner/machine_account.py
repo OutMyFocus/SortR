@@ -115,7 +115,7 @@ def state() -> dict:
         "owner": accounts.owner() if on else None,
         "can_pick": on and accounts.can("admin"),
         "choices": [{"username": a["username"], "name": a["name"], "owner": a["owner"]}
-                    for a in accounts.everyone()] if on else [],
+                    for a in accounts.everyone() if not a["guest"]] if on else [],
     }
 
 

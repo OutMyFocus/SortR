@@ -21,6 +21,10 @@ What each person may do (their permissions):
     admin    everything, plus Maintenance, the weekly price check and the accounts
 Someone with none of these can still look at their own cards.
 
+Someone can join by an invite link, or, once the owner opens sign-up (off until then), by
+themselves on the login page. A person who signed up by themselves is a guest: a member with
+their own cards who is kept apart from the others (circle()) until the owner lets them in.
+
 The Pi itself is never locked out: requests from the Pi (the auto-update check, the `mtg`
 command) count as the owner, as long as they didn't come in through a tunnel.
 
@@ -40,6 +44,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import threading
 import time
@@ -360,6 +365,120 @@ def join(code, username, password, name="") -> str:
     return username
 
 
+# --- Open sign-up ----------------------------------------------------------------------------
+# With the owner's switch on (Settings, People and permissions), anyone who opens the login
+# page can make an account. Nobody checked who they are, so they start as guests: they scan
+# and keep their own cards, but they and the members don't see each other (no collections,
+# names, cities or trades), and there is less room for each (logins.py, app.py). The owner
+# lets the ones they know in, which makes them a member like any other.
+
+GUEST_PASSWORD = 8               # characters at least (an invited person's: MIN_PASSWORD)
+SIGNUPS_EACH, SIGNUP_SPAN = 3, 24 * 3600   # new accounts from one address in a day
+SIGNUPS_DAY = 50                 # ... and from everywhere
+MAX_GUESTS = 500                 # guests at once; the owner lets some in or removes some
+RESERVED = {"admin", "administrator", "owner", "root", "sortr", "support", "help", "moderator", "system", "guest"}
+_signups: dict[str, list[float]] = {}
+
+
+def signup_open() -> bool:
+    data = _load()
+    return bool(data and data.get("signup"))
+
+
+def set_signup(on: bool):
+    with _changing() as data:
+        if not data:
+            raise ValueError("Turn accounts on first")
+        data["signup"] = bool(on)
+        _save(data)
+
+
+def _is_guest(account: dict | None) -> bool:
+    return bool(account and account.get("self") and not account.get("in"))
+
+
+def guest(username: str | None) -> bool:
+    """They signed up by themselves and the owner hasn't let them in."""
+    return _is_guest(get(username))
+
+
+def circle(username: str | None = None) -> list[str]:
+    """Who `username` (whoever is asking) gets to see here, themselves included: a guest
+    only themselves, everyone else all the accounts but the guests."""
+    me = username if username is not None else current()
+    data = _load()
+    if not data:
+        return []
+    if me is None or _is_guest(data["users"].get(me)):
+        return [me] if me else []
+    return [u for u, a in data["users"].items() if not _is_guest(a)]
+
+
+def let_in(username: str):
+    with _changing() as data:
+        account = data and data["users"].get(username)
+        if not account:
+            raise ValueError("There's no account called that")
+        if account.get("self"):
+            account["in"] = True
+            _save(data)
+
+
+def _signup_room(data: dict, where: str):
+    """Raises when no more people can sign up right now."""
+    now = time.time()
+    guests = [a for a in data["users"].values() if _is_guest(a)]
+    if len(guests) >= MAX_GUESTS:
+        raise ValueError("There's no room for new accounts right now. Ask whoever runs this SortR for an invite")
+    for k in [k for k, times in _signups.items() if now - times[-1] > SIGNUP_SPAN]:
+        del _signups[k]
+    if len([t for t in _signups.get(where, []) if now - t < SIGNUP_SPAN]) >= SIGNUPS_EACH:
+        raise ValueError("Enough accounts were made from here today. Try again tomorrow")
+    if sum(1 for a in data["users"].values() if a.get("self") and now - a.get("at", 0) < SIGNUP_SPAN) >= SIGNUPS_DAY:
+        raise ValueError("Many people signed up today. Try again tomorrow")
+
+
+def sign_up(username, password, name="", where="") -> str:
+    """Someone makes their own account, from the address `where`."""
+    shut = "Only people with an invite can join here. Ask whoever runs this SortR for one"
+    if not signup_open():
+        raise ValueError(shut)
+    username = _clean_username(username)
+    password = _clean_password(password)
+    if len(password) < GUEST_PASSWORD:
+        raise ValueError(f"The password has to be at least {GUEST_PASSWORD} characters")
+    if password.lower() == username:
+        raise ValueError("Pick a password that isn't your username")
+    with _lock:
+        _signup_room(_load(), where)     # before the slow part
+    secret = _secret(password)
+    with _changing() as data:
+        if not data or not data.get("signup"):
+            raise ValueError(shut)
+        _signup_room(data, where)
+        folder = config.DATA_DIR / "users" / username
+        # A name somebody had here before is never given to a stranger.
+        if (username in RESERVED or username in data["users"] or username in (data.get("retired") or {})
+                or (folder.is_dir() and any(folder.iterdir()))):
+            raise ValueError("Someone already has that username: pick another")
+        data["users"][username] = (_account(name or username, secret, list(ROLES["member"]), _new_session(data, username))
+                                   | {"self": True, "at": int(time.time())})
+        _save(data)
+        _signups.setdefault(where, []).append(time.time())
+    home(username).mkdir(parents=True, exist_ok=True)
+    return username
+
+
+def leave(username: str):
+    """Someone who signed up by themselves takes their account away for good, cards and all."""
+    if not (get(username) or {}).get("self"):
+        raise ValueError("Ask whoever runs this SortR to remove your account")
+    folder = home(username)
+    remove(username)
+    if folder.parent == config.DATA_DIR / "users":
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def update(username, name=None, perms=None, password=None):
     """Change someone's name, permissions or password. A new password logs them out
     everywhere else. Everything is checked first: a refused change changes nothing."""
@@ -380,6 +499,8 @@ def update(username, name=None, perms=None, password=None):
             if "admin" in account["perms"] and "admin" not in perms and _admins(data) == [username]:
                 raise ValueError("Keep at least one admin")
             account["perms"] = perms
+            if account.get("self") and {"machine", "admin"} & set(perms):
+                account["in"] = True     # nobody runs the sorter as a stranger
         if name is not None:
             account["name"] = str(name).strip()[:40] or username
         if secret is not None:
@@ -597,7 +718,8 @@ def can(perm: str, username: str | None = None) -> bool:
 def public(username: str) -> dict:
     a = get(username) or {}
     return {"username": username, "name": a.get("name") or username, "perms": a.get("perms", []),
-            "owner": bool(a.get("owner")), "created": a.get("created", "")}
+            "owner": bool(a.get("owner")), "created": a.get("created", ""),
+            "self": bool(a.get("self")), "guest": _is_guest(a)}
 
 
 def everyone() -> list[dict]:
@@ -624,9 +746,10 @@ def collection_csv(username: str | None = None) -> Path:
     return config.COLLECTION_CSV if folder == config.DATA_DIR else folder / "collection.csv"
 
 
-def each_user():
+def each_user(guests=True):
     """Every account in turn (or just the one collection while accounts are off), for
-    jobs that cover everyone's cards, like the weekly price check."""
-    for username in (usernames() or [None]):
+    jobs that cover everyone's cards, like the weekly price check. `guests` False leaves
+    out the people who signed up by themselves."""
+    for username in ((usernames() if guests else circle(owner())) or [None]):
         with acting_as(username):
             yield username

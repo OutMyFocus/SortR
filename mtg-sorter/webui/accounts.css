@@ -18,6 +18,12 @@
 .person-perms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .person-perms .role { width: auto; padding: 6px 8px; }
 .person-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.signup-box, .guests { width: 100%; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line);
+  border-radius: calc(var(--radius) * .7); background: color-mix(in oklab, var(--accent) 7%, var(--raised)); }
+.guests { display: block; }
+.guests summary { cursor: pointer; font-weight: 700; }
+.guests .sub { margin: 8px 0; }
+.leave-box { width: 100%; margin-top: 6px; }
 .acct-tag { background: color-mix(in oklab, var(--accent) 16%, transparent); color: var(--accent); }
 .perm { position: relative; cursor: pointer; }
 .perm input { position: absolute; opacity: 0; pointer-events: none; }

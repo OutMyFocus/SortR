@@ -94,7 +94,7 @@ def add_bins_routes(app, scanner, web_dir):
         if not me or me != accounts.owner():
             return []
         out = []
-        for who in accounts.usernames():
+        for who in accounts.circle(me):
             if who == accounts.current():
                 continue
             with accounts.acting_as(who):

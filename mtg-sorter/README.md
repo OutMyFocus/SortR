@@ -245,7 +245,7 @@ Then open **http://localhost:5000** in your browser. You get:
   file, looked for once a week and kept in `data/rules.json`; what a keyword means comes from
   the reminder text on the cards. In Card lookup and on the practice table, keywords in a
   card's text are underlined: tap one to see what it does.
-- **French**: Settings, Language (and the login page) turn the site to French, on that device.
+- **French**: Settings, Language (and the login page) turn the site to French, for your account.
   `webui/fr.js` holds the phrases and `webui/i18n.js` swaps them in as pages are drawn. Card
   names, rules text and headlines stay as printed, and so do the machine's own pages.
 - **No signal**: open SortR over https once and the browser keeps a copy of Home, your
@@ -478,6 +478,16 @@ logs in, and the login replaces the PIN lock.
 Add people under **People and permissions**, or make an **invite link** there (for one person, or up to 5 or 20; it runs out after 1, 7 or 30 days) and text it to them: they pick their own username and password and join as a member or viewer. Only a hash of each link is kept, so copy it when it's shown. Each person gets their own collection,
 decks, wishlist, alerts, trade binder, games and value history (in `data/users/<username>/`),
 and scans from their phone land in their own collection. Pick a role or tick permissions:
+
+**Anyone can sign up** (the same panel, the owner's switch, off until you turn it on) puts
+**Create an account** on the login page. People who join that way are kept apart: they scan with
+their phone and keep their own collection and decks, but they and your members don't see each
+other's collections, names or trades, they never reach the sorter, and what they scan teaches the
+shared scanner nothing. **Let in** makes one a member like the others. To keep the server safe
+there are limits: 3 new accounts a day from one place, 50 a day in all and 500 at once, about
+60 MB each, and 6 of them scanning live at a time. Store prices are looked up for members' cards;
+everyone else sees those too, and Scryfall's for the rest. They can delete their own account, cards
+and all, in Settings.
 
 | Permission | Lets them |
 |---|---|

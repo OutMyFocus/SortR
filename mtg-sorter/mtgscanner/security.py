@@ -126,6 +126,17 @@ def client_ip() -> str:
     return addr
 
 
+def client_block() -> str:
+    """client_ip(), but one name for a whole IPv6 home network (/64), which has more
+    addresses than anyone could count."""
+    where = client_ip()
+    try:
+        ip = ipaddress.ip_address(where)
+    except ValueError:
+        return where
+    return str(ipaddress.ip_network(f"{ip}/64", strict=False)) if ip.version == 6 else where
+
+
 def via_https() -> bool:
     """The browser reached the app over https: directly, or through a tunnel on the Pi or
     server itself (Cloudflare, Tailscale Serve) that turns it into plain http. Login cookies

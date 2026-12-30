@@ -1020,7 +1020,10 @@ class Weekly:
 
     def _prices(self):
         rows, deck_names, wants, binder = [], [], [], []
-        for _ in accounts.each_user():   # everyone's cards, decks, wishlist and binder
+        # Everyone's cards, decks, wishlist and binder. The stores are asked for the members'
+        # cards only: guests (accounts.guest) see those prices too, and Scryfall's for the rest,
+        # but a stranger's huge list can't keep the stores busy or push a member's cards out.
+        for _ in accounts.each_user(guests=False):
             with self.scanner.lock:
                 rows += read_rows(accounts.collection_csv())
             deck_names += [x["name"] for d in decks.load_decks() for x in decks.parse(d.get("text", ""))]
@@ -1103,9 +1106,9 @@ class Weekly:
         return self.watch.fresh() or server_prices.live()
 
     def _all_rows(self) -> list[dict]:
-        """Everyone's cards."""
+        """Every member's cards (not guests': see _prices)."""
         rows = []
-        for _ in accounts.each_user():
+        for _ in accounts.each_user(guests=False):
             with self.scanner.lock:
                 rows += read_rows(accounts.collection_csv())
         return rows

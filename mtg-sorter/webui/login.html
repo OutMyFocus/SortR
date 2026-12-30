@@ -41,7 +41,8 @@
       <button type="button" class="btn ghost" id="switch">Log in as someone else</button>
     </div>
     <p class="err" id="err" hidden></p>
-    <p class="sub small">No account yet, or forgot your password? Ask whoever runs this sorter.</p>
+    <p class="sub small" id="newHere" hidden>New here? <a href="/join"><b>Create an account</b></a>, it's free.</p>
+    <p class="sub small" id="askOwner">No account yet, or forgot your password? Ask whoever runs this sorter.</p>
     <p class="sub small">Joining a friend’s game? <a href="/table/">Type its code</a>, no account needed.</p>
     <p class="lang-row" data-lang></p>
   </form>
@@ -67,6 +68,7 @@
       fetch("/api/me").then(r => r.json()).then(s => {
         if (!s.accounts) return go();   // accounts are off: nothing to log in to
         if (s.me && !denied) return go();
+        if (s.signup && !s.me) { $("newHere").hidden = false; $("askOwner").textContent = "Forgot your password? Ask whoever runs this sorter."; }
         if (s.me && denied) {
           $("title").textContent = "Your account can't open this page";
           $("sub").textContent = `You're logged in as ${s.me.name}. Ask an admin for the permission if you need it.`;

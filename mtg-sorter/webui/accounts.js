@@ -21,6 +21,7 @@
     $("vaultPanel").hidden = !s.perms.edit;
     if (s.accounts && s.me) {
       const role = ROLE_OF(s.me.perms);
+      $("leaveBox").hidden = !s.me.self || s.managing;
       $("meLine").innerHTML = `Logged in as <b>${esc(s.me.name)}</b> (${esc(s.me.username)})` +
         (s.me.owner ? ", the owner, with every permission." : role === "custom" ? `, allowed to: ${s.me.perms.map(p => PERM_LABELS[p]).join(", ") || "look only"}.` : `, ${role}.`) +
         (s.me.owner ? "" : " The owner of this SortR can open and change every account on it, yours too.");
@@ -60,12 +61,29 @@
     try { await api("/api/logout/everywhere", {}); toast("Logged out everywhere else"); } catch (e) { toast(e.message); }
   };
 
+  $("leaveGo").onclick = async () => {
+    if (!confirm("Delete your account? Your cards, decks and everything else in it are deleted for good.")) return;
+    try {
+      await api("/api/leave", { password: $("leavePw").value });
+      location.href = "/login";
+    } catch (e) { toast(e.message); }
+  };
+
   // ---------- people and permissions (admins) ----------
   async function loadPeople() {
     const s = await api("/api/accounts");
     const iOwn = s.users.some(u => u.owner && u.username === s.me) && !!window.SortRManage;
     $("openHint").hidden = !iOwn || s.users.length < 2;
-    $("people").innerHTML = s.users.map(u => {
+    $("signupBox").hidden = !iOwn && !s.signup;
+    $("signupOn").checked = !!s.signup; $("signupOn").disabled = !s.users.some(u => u.owner && u.username === s.me);
+    $("signupShare").hidden = !s.signup;
+    const guests = s.users.filter(u => u.guest);
+    $("guestBox").hidden = !guests.length;
+    $("guestHead").textContent = guests.length === 1 ? "1 person signed up by themselves" : `${guests.length} people signed up by themselves`;
+    $("people").innerHTML = s.users.filter(u => !u.guest).map(row).join("");
+    $("guests").innerHTML = guests.sort((a, b) => a.created < b.created ? 1 : -1).map(row).join("");
+    renderInvites(s.invites || []);
+    function row(u) {
       const role = ROLE_OF(u.perms), mine = u.username === s.me;
       const tags = [u.owner && "Owner", mine && "You"].filter(Boolean).map(t => `<span class="pill acct-tag">${t}</span>`).join("");
       const perms = s.perms.map(p => `<label class="perm"><input type="checkbox" data-perm="${p}" ${u.perms.includes(p) ? "checked" : ""}
@@ -80,16 +98,25 @@
           ${perms}
         </div>
         <div class="person-actions">
-          ${iOwn && !mine ? '<button class="btn primary" data-act="open">Open account</button>' : ""}
+          ${u.guest ? '<button class="btn primary" data-act="letin">Let in</button>' : ""}
+          ${iOwn && !mine ? '<button class="btn' + (u.guest ? "" : " primary") + '" data-act="open">Open account</button>' : ""}
           ${!u.owner || mine ? '<button class="btn ghost" data-act="rename">Rename</button>' : ""}
           ${u.owner || mine ? "" : '<button class="btn ghost" data-act="logout">Log out</button>'}
           ${!u.owner || mine ? '<button class="btn ghost" data-act="password">New password</button>' : ""}
           ${u.owner || mine ? "" : '<button class="btn ghost danger" data-act="remove">Remove</button>'}
         </div>
       </div>`;
-    }).join("");
-    renderInvites(s.invites || []);
+    }
   }
+
+  // ---------- anyone can sign up (the owner's switch) ----------
+  $("signupOn").onchange = async e => {
+    const on = e.target.checked;
+    try { await api("/api/accounts/signup", { open: on }); toast(on ? "Anyone can sign up now" : "Only invited people can join now"); }
+    catch (err) { toast(err.message); }
+    loadPeople();
+  };
+  $("signupCopy").onclick = async () => { await MTG.copy(location.origin + "/join"); toast("Sign-up link copied"); };
 
   // ---------- invite links ----------
   const until = t => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -123,7 +150,7 @@
     catch (e) { toast(e.message); }
     loadPeople();
   }
-  $("people").addEventListener("change", e => {
+  for (const box of ["people", "guests"]) $(box).addEventListener("change", e => {
     const row = e.target.closest(".person"); if (!row) return;
     const user = row.dataset.user;
     if (e.target.matches(".role")) {
@@ -133,9 +160,14 @@
       change(user, { perms }, "Permissions changed");
     }
   });
-  $("people").addEventListener("click", async e => {
+  for (const box of ["people", "guests"]) $(box).addEventListener("click", async e => {
     const b = e.target.closest("[data-act]"); if (!b) return;
     const { user, name } = b.closest(".person").dataset;
+    if (b.dataset.act === "letin") {
+      if (!confirm(`Let ${name} in? They and your members will see each other's collections and can trade.`)) return;
+      try { await api("/api/accounts/let_in", { username: user }); toast(`${name} is a member now`); } catch (err) { toast(err.message); }
+      return loadPeople();
+    }
     if (b.dataset.act === "open") return window.SortRManage.open(user, name);
     if (b.dataset.act === "rename") {
       const to = prompt(`The name to show for ${user} (they still log in as "${user}").`, name);

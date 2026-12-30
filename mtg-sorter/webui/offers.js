@@ -231,6 +231,11 @@
       $("noAccounts").hidden = false; $("offersPanel").hidden = true; $("newPanel").hidden = true;
       return;
     }
+    if (state.guest) {
+      $("noAccounts").textContent = "Trading here is between members who know each other. Ask whoever runs this SortR to let you in. Your own cards for trade are on the Collection page.";
+      $("noAccounts").hidden = false; $("offersPanel").hidden = true; $("newPanel").hidden = true;
+      return;
+    }
     $("withPick").innerHTML = '<option value="">Pick a member</option>' +
       state.members.map(m => `<option value="${esc(m.username)}">${esc(m.name)}${m.name !== m.username ? ` (${esc(m.username)})` : ""}${m.where ? ` · ${esc(m.where)}` : ""}</option>`).join("");
     renderOffers();

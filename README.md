@@ -127,6 +127,7 @@ software that runs it, the Raspberry Pi electronics, and some changed parts such
 - **Every card**, joke cards and planes included, with its rulings. Tap a keyword to see what it does.
 - **The official rulebook**, searchable, with every keyword in plain words.
 - **In English or French**: pick it in Settings, or on the login page.
+- **Open to everyone, if you like**: one switch lets anyone make an account, kept apart from your cards and your sorter.
 - **Works with no signal**: your collection, decks, life counter, card lookup and rules open from a copy on your phone.
 
 <p align="center"><img src="docs/screenshots/boosters.webp" alt="The Boosters page: collector packs ranked by their chase cards, with odds and prices" width="820"></p>

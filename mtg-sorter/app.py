@@ -204,6 +204,7 @@ def needed_for(name: str) -> list[str]:
 FRAME_MAX_BYTES = 10 * 1024 * 1024   # the biggest picture a phone may send to /api/frame
 PHOTO_MAX_BYTES = 60 * 1024 * 1024   # the biggest file the Photos tab looks at (a phone's photo is 3 to 15 MB)
 JSON_MAX_BYTES = 32 * 1024 * 1024    # the most a button may send (a long import file is a few MB)
+GUEST_SCANNERS = 6             # people who signed up by themselves scanning at once, all together (one phone each)
 MOST_SCANNERS_EACH = 8         # phones and computers scanning at once for one person (see browser_camera)
 CAMERA_TOKEN_MAX = 100         # the page makes up 36 letters (a UUID)
 STREAM_RESEND_SECONDS = 2.0    # a still picture is sent again this often (see stream())
@@ -2379,6 +2380,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         if sc is None:
             sc = Scanner(scanner.matcher, scanner.vault, None, scanner.live)
             sc.captures, sc.account, sc.by = scanner.captures, me, me
+            sc.learn = sc.learn and not accounts.guest(me)
             desks[me] = sc
         return sc
 
@@ -2573,7 +2575,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         tell_pi = False
         with sc.lock:
             for key in ("foil", "proxy", "auto", "collect", "learn"):
-                if key in body:
+                if key in body and not (key in ("collect", "learn") and accounts.guest(mine(sc))):
                     setattr(sc, key, bool(body[key]))
             if "collect" in body and not sc.collect:
                 for t in sc.tracks:
@@ -2759,7 +2761,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         page stuck reloading (or a script) could fill the server with them. So one more than
         MOST_SCANNERS_EACH drops the one whose page has sent no picture for the longest."""
         own = [(t, s) for t, s in list(scanners.items()) if not s.stopped and mine(s) == me]
-        while len(own) >= MOST_SCANNERS_EACH:
+        while len(own) >= (1 if accounts.guest(me) else MOST_SCANNERS_EACH):
             quietest = max(own, key=lambda ts: getattr(ts[1].source, "quiet_for", lambda: 0.0)())
             own.remove(quietest)
             scanners.pop(quietest[0], None)
@@ -2778,10 +2780,15 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                 refuse("That's someone else's scanner")
             if sc is None or sc.stopped:
                 make_room(accounts.current())
+                stranger = accounts.guest(accounts.current())
+                if stranger and sum(1 for s in list(scanners.values())
+                                    if not s.stopped and accounts.guest(mine(s))) >= GUEST_SCANNERS:
+                    return jsonify({"error": "Many people are scanning right now. Try again in a few minutes, "
+                                             "or add photos of your cards"}), 503
                 source = BrowserSource(token, str(body.get("name") or "")[:40] or None)
                 sc = Scanner(scanner.matcher, scanner.vault, source, scanner.live)
                 sc.captures = scanner.captures    # one log of collected scans for everyone
-                sc.learn = scanner.learn
+                sc.learn = scanner.learn and not stranger   # a stranger teaches the shared scanner nothing
                 sc.by = sc.account = accounts.current()   # cards go into the phone's person's collection
                 sc.on_stop = lambda gone: scanners.pop(token, None) if scanners.get(token) is gone else None
                 scanners[token] = sc
@@ -2801,7 +2808,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
         on = accounts.enabled()
         me = accounts.current()
         admin = on and accounts.can("admin")
-        people = accounts.everyone() if on else []
+        people = [a for a in accounts.everyone() if not a["guest"] or a["username"] in (me, sc.account)] if on else []
         return {
             "accounts": on,
             "user": (sc.account or accounts.owner()) if on else None,
@@ -3086,8 +3093,20 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                         t.capture["verdict"] = ""
         return state_for(sc, {"undo": result})
 
+    guest_photos = threading.Semaphore(2)   # reading photos is heavy: strangers' take turns
+
     @app.post("/api/photos")
     def photos():
+        if not accounts.guest(accounts.current()):
+            return read_photos()
+        if not guest_photos.acquire(timeout=40):
+            return jsonify({"error": "Many people are adding photos right now. Try again in a minute"}), 503
+        try:
+            return read_photos()
+        finally:
+            guest_photos.release()
+
+    def read_photos():
         results = []
         # "index": which of the uploaded files a result is for (phones name every photo
         # image.jpg, so the page can't go by the name)

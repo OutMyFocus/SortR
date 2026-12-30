@@ -17,7 +17,7 @@ from .remote_machine import server_allowed
 log = logging.getLogger(__name__)
 
 OPEN_PATHS = {"/login", "/api/login", "/api/logout", "/api/me", "/api/health", "/favicon.ico", "/sw.js",
-              "/lock", "/api/lock", "/join", "/api/join", "/kindle/login", "/api/place/countries"}
+              "/lock", "/api/lock", "/join", "/api/join", "/api/signup", "/kindle/login", "/api/place/countries"}
 
 # Looking at these needs a permission (path, or path prefix ending in /).
 GET_NEEDS = [
@@ -30,7 +30,7 @@ GET_NEEDS = [
 POST_NEEDS = {
     "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/link", "/api/decks/combos", "/api/decks/tokens", "/api/decks/ideas/build", "/api/bins/preview",
          "/api/bins/wanted/list", "/api/piles/preview",
-         "/api/history/export", "/api/password", "/api/logout/everywhere", "/api/prefs", "/api/push/",
+         "/api/history/export", "/api/password", "/api/leave", "/api/logout/everywhere", "/api/prefs", "/api/push/",
          "/api/place"],
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
              "/api/correct", "/api/undo", "/api/session/clear", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
@@ -61,8 +61,9 @@ def can_edit_others() -> bool:
 
 
 def can_view_others() -> bool:
-    """Every member can look at every other member's collection (to pick cards to trade)."""
-    return accounts.enabled() and accounts.current() is not None
+    """Every member can look at every other member's collection (to pick cards to trade).
+    Not the people who signed up by themselves, until the owner lets them in."""
+    return accounts.enabled() and accounts.current() is not None and not accounts.guest(accounts.current())
 
 
 def view_as(username: str, method: str, path: str):
@@ -80,7 +81,7 @@ def view_as(username: str, method: str, path: str):
                         "forbidden": True}), 403
     if not can_view_others():
         return jsonify({"error": "Log in to look at other members' cards", "forbidden": True}), 403
-    if username not in accounts.usernames():
+    if username not in accounts.circle(me):
         return jsonify({"error": f"There's no account called {username}"}), 404
     if not accounts.manager():
         region.look_as(me)    # their cards, but priced in the looker's own money
@@ -143,6 +144,45 @@ def needed(method: str, path: str) -> str:
     return best[1] if best else "admin"
 
 
+# People who signed up by themselves (accounts.guest) get less room than the ones the owner
+# invited, so a stranger can't fill the server's disk or read about its machine.
+GUEST_HIDDEN = ("/api/bins/fill", "/api/bins/wanted/sources", "/api/cameras")
+GUEST_BYTES = 5 * 1024 * 1024            # the most one request sends...
+GUEST_PHOTOS = 80 * 1024 * 1024          # ...but photos of cards are big
+GUEST_ROOM = 60 * 1024 * 1024            # everything they keep here together
+_room: dict[str, tuple[float, int]] = {}
+
+
+def _kept(username: str) -> int:
+    """How many bytes someone keeps here (looked at once a minute at most)."""
+    at, size = _room.get(username, (0.0, 0))
+    if time.monotonic() - at > 60 or not at:
+        size = sum(f.stat().st_size for f in accounts.home(username).rglob("*") if f.is_file())
+        if len(_room) > 2000:
+            _room.clear()
+        _room[username] = (time.monotonic(), size)
+    return size
+
+
+def guest_limits(username: str, method: str, path: str):
+    if method in ("GET", "HEAD", "OPTIONS"):
+        if any(_matches(path, rule) for rule in GUEST_HIDDEN):
+            return jsonify([] if path == "/api/cameras" else {"decks": [], "sources": []})
+        return None
+    if path != "/api/frame":     # (a camera picture has its own limit)
+        request.max_content_length = GUEST_PHOTOS if path == "/api/photos" else GUEST_BYTES
+        if (request.content_length or 0) > request.max_content_length:
+            return jsonify({"error": "That is too much to send in one go"}), 413
+    adds = not path.endswith(("/delete", "/leave", "/password", "/everywhere", "/frame", "/release"))
+    try:
+        full = adds and _kept(username) > GUEST_ROOM
+    except OSError:
+        full = False
+    if full:
+        return jsonify({"error": "Your account is full. Delete something, or ask whoever runs this SortR for more room"}), 413
+    return None
+
+
 def who() -> str | None:
     """The logged-in person, or the owner for the Pi itself."""
     if security.is_local():
@@ -187,6 +227,10 @@ def install(app, web_dir):
             resp = make_response(send_from_directory(web_dir, "login.html"))
             resp.status_code = 403
             return resp
+        if accounts.guest(username):
+            refused = guest_limits(username, request.method, path)
+            if refused is not None:
+                return refused
         # (A deck's guide opens as a page of its own, so its link names the account instead.)
         opened = request.headers.get(MANAGE_HEADER) if api else None
         if path.startswith("/guides/") and request.args.get("account"):
@@ -240,7 +284,8 @@ def install(app, web_dir):
             username = opened
         return jsonify({"accounts": accounts.enabled(), "me": me_info(username), "managing": bool(accounts.manager()),
                         "perms": {p: accounts.can(p) for p in accounts.PERMS} if (username or not accounts.enabled()) else {},
-                        "local": security.is_local(), "demo": demo.ON, "no_machine": prefs.no_machine()})
+                        "local": security.is_local(), "demo": demo.ON, "no_machine": prefs.no_machine(),
+                        "signup": accounts.signup_open()})
 
     @app.route("/api/system/machine", methods=["GET", "POST"])
     def machine_shown():
@@ -254,11 +299,11 @@ def install(app, web_dir):
 
     @app.get("/api/collection/members")
     def collection_members():
-        """Whose collections this person can look at: everyone's, once logged in."""
+        """Whose collections this person can look at: every member's, once logged in."""
         me = accounts.current()
         ok = can_view_others()
         choices = [{k: v for k, v in accounts.public(u).items() if k != "perms"}
-                   for u in accounts.usernames()] if ok else []
+                   for u in accounts.circle(me)] if ok else []
         return jsonify({"accounts": accounts.enabled(), "me": me, "can_view": ok, "can_edit": can_edit_others(),
                         "choices": choices})
 
@@ -311,7 +356,8 @@ def install(app, web_dir):
     @app.get("/api/accounts")
     def accounts_list():
         return jsonify({"accounts": accounts.enabled(), "users": accounts.everyone(), "me": accounts.current(),
-                        "perms": list(accounts.PERMS), "roles": accounts.ROLES, "invites": accounts.invites()})
+                        "perms": list(accounts.PERMS), "roles": accounts.ROLES, "invites": accounts.invites(),
+                        "signup": accounts.signup_open()})
 
     # --- Invite links: an admin makes one, the person signs themselves up ---
 
@@ -363,6 +409,65 @@ def install(app, web_dir):
             except OSError:
                 pass   # they can pick it again in Settings
         return signed_in(username)
+
+    @app.post("/api/signup")
+    def signup():
+        """{username, password, name, place}: someone makes their own account (when the
+        owner opened sign-up) and is logged in."""
+        if request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+            return jsonify({"error": "Sign up on SortR's own page"}), 403
+        js = body()
+        try:
+            place = region.clean(js["place"]) if js.get("place") else None
+            username = accounts.sign_up(js.get("username"), js.get("password"), js.get("name") or "",
+                                        security.client_block())
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        log.info("%s signed up", username)
+        if place:
+            try:
+                region.save(place, username)
+            except OSError:
+                pass   # they can pick it again in Settings
+        return signed_in(username)
+
+    @app.post("/api/leave")
+    def leave():
+        """{password}: delete your own account and everything in it."""
+        username = accounts.current()
+        wait = accounts.take_try("leave:" + str(username))
+        if wait:
+            return jsonify({"error": f"Too many wrong passwords. Wait {accounts.wait_words(wait)} and try again"}), 429
+        if not accounts.check_password(username, body().get("password")):
+            return jsonify({"error": "Your password isn't right"}), 403
+        try:
+            accounts.leave(username)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        return logout()
+
+    @app.post("/api/accounts/signup")
+    def signup_switch():
+        """{"open": true}: anyone can make an account from the login page. The owner's switch."""
+        on = body().get("open")
+        if not isinstance(on, bool):
+            return jsonify({"error": "Say whether anyone can sign up"}), 400
+        if accounts.current() != accounts.owner():
+            return jsonify({"error": "Only the owner can open or close sign-up"}), 403
+        try:
+            accounts.set_signup(on)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        return jsonify({"signup": accounts.signup_open()})
+
+    @app.post("/api/accounts/let_in")
+    def let_in():
+        """{username}: someone who signed up by themselves becomes a member like the others."""
+        try:
+            accounts.let_in(str(body().get("username") or ""))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        return jsonify({"users": accounts.everyone()})
 
     @app.post("/api/accounts/setup")
     def accounts_setup():

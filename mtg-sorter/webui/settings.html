@@ -69,6 +69,13 @@
         <button class="btn ghost" id="outHere">Log out</button>
         <button class="btn ghost" id="outAll">Log out my other devices</button>
       </div>
+      <details class="leave-box" id="leaveBox" hidden>
+        <summary class="sub">Delete my account</summary>
+        <p class="sub">Your cards, decks and everything else in your account are deleted for good. Export your collection first
+          if you want to keep the list. Backup copies go as older backups are cleared.</p>
+        <div class="row"><input class="field" id="leavePw" type="password" autocomplete="current-password" placeholder="Your password" aria-label="Your password">
+          <button class="btn ghost danger" id="leaveGo">Delete my account</button></div>
+      </details>
     </section>
     <section class="panel setting" id="placePanel" data-fold="set-place" data-note="Country and city, for prices and trades">
       <h3>Where you are</h3>
@@ -135,7 +142,19 @@
         <div><dt>Machine</dt><dd>Run the sorting machine, Lights and Bins, and train the scanner</dd></div>
         <div><dt>Admin</dt><dd>Everything, plus Maintenance, price checks and these accounts</dd></div>
       </dl>
+      <div class="signup-box" id="signupBox" hidden>
+        <label class="switch"><input type="checkbox" id="signupOn"><span></span><b>Anyone can sign up</b></label>
+        <p class="sub" id="signupNote">The login page then offers <b>Create an account</b> to everyone. New people get their own
+          collection, decks and phone scanning. They can't see your cards or anyone else's, and never the sorter, until you let them in.</p>
+        <div class="row" id="signupShare" hidden><button class="btn" id="signupCopy">Copy the sign-up link</button></div>
+      </div>
       <div class="people" id="people"></div>
+      <details class="guests" id="guestBox" hidden>
+        <summary id="guestHead"></summary>
+        <p class="sub"><b>Let in</b> makes someone a member like the others: they and your members then see each other's
+          collections and can trade.</p>
+        <div class="people" id="guests"></div>
+      </details>
       <h4>Invite someone with a link</h4>
       <p class="sub">Make a link and text it to them. They open it, pick their own username and password, and they're in.
         Each link works for the number of people you pick, until it runs out.</p>

@@ -70,7 +70,7 @@ def add_session_deck_routes(app, session, goes_into, live=None):
             return []
         me, into = accounts.current(), goes_into() or accounts.owner()
         first = [into] + ([me] if me and me != into else [])
-        rest = [a["username"] for a in accounts.everyone() if a["username"] not in first] if accounts.can("admin") else []
+        rest = [u for u in accounts.circle(accounts.owner()) if u not in first] if accounts.can("admin") else []
         return [{"username": u, "name": accounts.public(u)["name"], "me": u == me} for u in first + rest]
 
     @app.get("/api/session/deck")

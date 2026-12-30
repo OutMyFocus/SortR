@@ -173,9 +173,9 @@ def matches(scanner, me: str) -> list[dict]:
     from .decks import name_key
     with region.priced_for(me):   # everyone's cards in my money
         mine, my_wants = _spare(scanner, me)
-        others = {u: _spare(scanner, u) for u in accounts.usernames() if u != me}
+        others = {u: _spare(scanner, u) for u in accounts.circle(me) if u != me}
     out = []
-    for u in accounts.usernames():
+    for u in others:
         if u == me:
             continue
         theirs, their_wants = others[u]
@@ -195,7 +195,7 @@ def send(scanner, me: str, to: str, give, get, note="", counter_of="") -> dict:
     to = str(to or "").strip().lower()
     if to == me:
         raise OfferError("Pick someone else to trade with")
-    if to not in accounts.usernames():
+    if to not in accounts.circle(me):
         raise OfferError(f"There's no account called {to}", 404)
     with region.priced_for(me):   # both sides in the sender's money (saved with the offer)
         give_cards, get_cards = _side(scanner, me, give), _side(scanner, to, get)
@@ -299,9 +299,10 @@ def install(app, scanner, web_dir):
         mine = [public(o, me) for o in load() if me in (o["from"], o["to"])]
         mine.sort(key=lambda o: o.get("updated", 0), reverse=True)
         members = [{"username": u, "name": name_of(u), "where": where(u)["label"], "near": nearness(me, u)}
-                   for u in accounts.usernames() if u != me]
+                   for u in accounts.circle(me) if u != me]
         members.sort(key=lambda m: m["near"])   # members close by first
         return jsonify({"accounts": accounts.enabled(), "me": me, "members": members, "offers": mine,
+                        "guest": accounts.guest(me),
                         "waiting": sum(1 for o in mine if o["status"] == OPEN and o["to"] == me)})
 
     def guarded(fn):
