@@ -240,6 +240,16 @@ Then open **http://localhost:5000** in your browser. You get:
   fetched until someone opens the page. After that card prices are fetched once a day and pack
   prices every 6 hours, all saved in `data/boosters/`, so the page still shows when the internet
   is down; `--offline` turns fetching off.
+- **Rules**: the official rulebook, searched by word or rule number, with the rules it names
+  as links, and every keyword in plain words. The rules are Wizards of the Coast's own text
+  file, looked for once a week and kept in `data/rules.json`; what a keyword means comes from
+  the reminder text on the cards. In Card lookup and on the practice table, keywords in a
+  card's text are underlined: tap one to see what it does.
+- **No signal**: open SortR over https once and the browser keeps a copy of Home, your
+  collection, decks (what each one's Cards tab shows, too), the life counter, Card lookup, the
+  rules, games and wishlist. When SortR can't be reached they open from that copy and say how old
+  it is. Changing things needs the internet. The copy is on that device only, is renewed when
+  you use the site, and goes when you log out (`webui/sw.js`).
 - **Decks**: paste a decklist from Moxfield, Archidekt, MTG Arena, MTGO or
   any website. It shows how much of the deck you already own (any printing counts), which cards
   are missing, what they'd cost at today's prices, and which bin your copies are in. **Copy the

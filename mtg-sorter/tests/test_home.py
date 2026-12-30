@@ -64,7 +64,7 @@ def test_a_new_install_is_walked_to_the_card_download(client, scanner):
 
 
 def test_every_page_has_the_shared_menu(client):
-    for page in ["/", "/scan", "/collection", "/decks", "/wishlist", "/history", "/bins", "/machine",
+    for page in ["/", "/scan", "/collection", "/decks", "/wishlist", "/rules", "/history", "/bins", "/machine",
                  "/maintenance", "/settings", "/lights", "/cards", "/play", "/games", "/sets"]:
         html = client.get(page).get_data(as_text=True)
         assert 'src="/static/shell.js?v=' in html, page
@@ -124,7 +124,7 @@ def test_scanner_state_lists_only_the_newest_cards(client, scanner):
 
 def test_pages_have_one_header_and_no_old_menus(client):
     """Guards against a merge bringing back the old per-page menus next to the shared one."""
-    for page in ["/", "/scan", "/collection", "/decks", "/wishlist", "/history", "/bins", "/machine",
+    for page in ["/", "/scan", "/collection", "/decks", "/wishlist", "/rules", "/history", "/bins", "/machine",
                  "/maintenance", "/settings", "/lights", "/cards", "/play", "/games", "/sets"]:
         html = client.get(page).get_data(as_text=True)
         assert html.count('class="brand"') == 1, page
@@ -166,7 +166,7 @@ def test_menu_is_short_and_has_every_page_once():
     assert len(sections) <= 8
     # A section opens its first page; the others are tabs there. Only Machine has more than 4
     # (counting the scan piles a member without the sorter gets next to the scanner).
-    assert all(len(pages) <= 3 for key, pages in sections.items() if key != "machine")
+    assert all(len(pages) <= 4 for key, pages in sections.items() if key != "machine")
     # The phone's tab bar: the first four sections, then More with the others.
     assert list(sections)[:4] == ["home", "scan", "collection", "decks"]
     assert "const TABS = SECTIONS.slice(0, 4)" in js

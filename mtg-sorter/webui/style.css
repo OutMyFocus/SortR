@@ -1181,3 +1181,9 @@ details.how[open] > .sub, details.how[open] > p { padding: 10px 14px; border-lef
 .fold-group > h2 > .fold-btn { padding: 14px var(--pad); border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); font-size: 1rem; font-weight: 650; }
 .fold-group { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 700px) { .fold-group > h2 > .fold-btn { padding-right: 44px; } .fold-group > h2 .fold-arrow { right: 14px; top: 20px; } }
+
+/* This page is the copy kept on the device (sw.js), because there's no signal. */
+.kept-pill { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; width: max-content; max-width: calc(100vw - 32px); padding: 9px 16px; border-radius: 999px; background: #14151b; color: #fff; font-size: .86rem; font-weight: 600; box-shadow: 0 8px 26px rgb(0 0 0 / .35); }
+@media (min-width: 901px) { .kept-pill { bottom: 22px; } }
+/* (the pill already says there's no signal) */
+body:has(.kept-pill) .net-bar { display: none; }

@@ -1,8 +1,9 @@
-// Card lookup: every Commander card, with Canadian prices, what you own and which decks it fits.
+// Card lookup: every card, with Canadian prices, what you own and which decks it fits.
 (() => {
   const { $, esc, toast, api } = MTG;
   const V = VAULT, { S, norm, cad } = V;
   const k = { colors: new Set(), gc: false, noGc: false, noBan: true, cmd: false, role: "", limit: 80, sel: null };
+  const notCmd = c => c.x ? ` <span class="badge">${c.new ? `Out ${esc(c.new)}` : "Not for Commander"}</span>` : "";
   let last = [], numberHits = null, numberQ = "";
 
   // ---------- search ----------
@@ -51,8 +52,9 @@
     if (fd) { const d = S.decks.find(x => x.id === fd); const ci = d && V.cmdCI(d); if (ci) allow = ci; }
     else if (k.colors.size) allow = new Set([...k.colors].filter(x => x !== "C"));
     const role = k.role && V.ROLEF[k.role]; const out = [];
-    for (const c of S.cards) {
+    for (const c of [...S.cards, ...(S.others || [])]) {
       if (q && !c._k.includes(q)) continue;
+      if (c.x && (k.onlyCmd || k.cmd || allow)) continue;
       if (pq.terms.length && !pq.terms.every(t => termOk(c, t))) continue;
       if (role && !role(c)) continue;
       if (tx && !norm(c.o).includes(tx)) continue;
@@ -82,7 +84,7 @@
   }
   function filterCount() {
     let n = ["kText", "kType", "kRar", "kMvMin", "kMv", "kPmax", "kPow", "kStock"].filter(id => $(id).value).length;
-    for (const key of ["cmd", "gc", "noGc"]) if (k[key]) n++;
+    for (const key of ["cmd", "gc", "noGc", "onlyCmd"]) if (k[key]) n++;
     return n + (k.noBan ? 0 : 1);
   }
 
@@ -90,7 +92,7 @@
   function row(c, extra = "") {
     const h = V.ownedQty(c.n);
     return `<button class="result" data-card="${esc(c.n)}" aria-current="${k.sel === c.n}">
-      <span class="nm">${esc(c.n)}${c.gc ? ' <span class="badge warn">Game Changer</span>' : ""}${c.b ? ' <span class="badge bad">Banned</span>' : ""}${h ? ` <span class="badge good">Own ${h}</span>` : ""}</span>
+      <span class="nm">${esc(c.n)}${c.gc ? ' <span class="badge warn">Game Changer</span>' : ""}${c.b ? ' <span class="badge bad">Banned</span>' : ""}${notCmd(c)}${h ? ` <span class="badge good">Own ${h}</span>` : ""}</span>
       <span class="pr">${V.mana(c.m)}</span>
       <span class="tl">${esc(c.t)}${c.pt ? " · " + esc(c.pt) : ""} · ${extra || V.money(V.priceInfo(c.n))}</span></button>`;
   }
@@ -128,7 +130,7 @@
       const exact = reg || foil, foilNote = !reg && foil ? " foil" : "";
       const mine = V.copiesOf(h.name).some(x => x.set === h.set && String(x.number) === String(h.number));
       const extra = `${esc(h.set)} #${esc(h.number)} · ${esc(h.set_name)}${mine ? ' · <span class="badge good">You own this one</span>' : ""} · ${exact ? cad(exact[0]) + foilNote + " at " + esc(exact[2]) : '<span class="muted" title="The weekly price check has no store price for this printing">no store price for this printing</span>'}`;
-      return c ? row(c, extra) : `<div class="result"><span class="nm">${esc(h.name)}</span><span class="tl">${extra} · not a Commander card</span></div>`;
+      return c ? row(c, extra) : `<div class="result"><span class="nm">${esc(h.name)}</span><span class="tl">${extra} · not in the card list</span></div>`;
     }).join("") : '<p class="results-empty">No printing has that number. Try the set code too, like FRA 419.</p>';
     $("kMoreRes").hidden = true;
   }
@@ -154,7 +156,7 @@
   }
   function show(name) {
     const c = V.lookup(name); const el = $("kDetail");
-    if (!c) { el.innerHTML = `<p class="results-empty">${esc(name)} isn't in the card database. It may be too new, or not a Commander card.</p>`; return; }
+    if (!c) { el.innerHTML = `<p class="results-empty">${esc(name)} isn't in the card database. It may be a token, or too new.</p>`; return; }
     k.sel = c.n; pushRecent(c.n); renderRecent();
     const h = V.ownedQty(c.n), ds = V.deckIndex().get(c._k), copies = V.copiesOf(c.n), fit = fits(c);
     el.innerHTML = `<div class="detail-top">
@@ -162,8 +164,8 @@
         <div class="detail-main">
           <h2>${esc(c.n)}</h2>
           <p class="type">${V.mana(c.m)} ${esc(c.t)}${c.pt ? " · " + esc(c.pt) : ""}${c.l ? " · Loyalty " + esc(c.l) : ""}</p>
-          <div class="badges">${c.gc ? '<span class="badge warn">Game Changer</span>' : ""}${c.b ? '<span class="badge bad">Banned in Commander</span>' : ""}<span class="badge">Colors ${V.pips(c.ci)}</span>${c.e ? `<span class="badge">EDHREC rank ${c.e.toLocaleString()}</span>` : ""}</div>
-          <p class="oracle">${esc(c.o)}</p>
+          <div class="badges">${c.gc ? '<span class="badge warn">Game Changer</span>' : ""}${c.b ? '<span class="badge bad">Banned in Commander</span>' : ""}${notCmd(c)}<span class="badge">Colors ${V.pips(c.ci)}</span>${c.e ? `<span class="badge">EDHREC rank ${c.e.toLocaleString()}</span>` : ""}</div>
+          <p class="oracle">${V.mana(c.o)}</p>
         </div></div>
       ${V.storeTable(c.n)}
       <p class="facts-line">${h ? `<b>You own ${h}</b>` : "You don't own this"}${V.trend(c.n) ? " · this week " + V.trend(c.n) : ""}${ds ? ` · In ${[...ds].map(x => `<span class="badge">${esc(x)}</span>`).join(" ")}` : ""}</p>
@@ -179,6 +181,7 @@
       </div>
       <p class="sub"><a href="https://scryfall.com/search?q=${encodeURIComponent('!"' + c.n + '"')}" target="_blank" rel="noopener">See it on Scryfall</a> · <a href="https://edhrec.com/cards/${encodeURIComponent(c.n.split(" // ")[0].toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/\s+/g, "-"))}" target="_blank" rel="noopener">EDHREC</a></p>`;
     for (const b of document.querySelectorAll(".result")) b.setAttribute("aria-current", b.dataset.card === c.n);
+    KEYWORDS.light(el.querySelector(".oracle"));
     if ($("kAddBtn")) $("kAddBtn").onclick = () => addToDeck($("kAddDeck").value, c.n);
     $("kWishBtn").onclick = () => api("/api/wishlist/add", { name: c.n, target: $("kWishMax").value }).then(() => toast(`Added ${c.n} to your wishlist`), e => toast(e.message));
     $("kRulesBtn").onclick = async () => {
@@ -221,7 +224,7 @@
     const at = e.target.closest("[data-addto]"); if (at && k.sel) { addToDeck(at.dataset.addto, k.sel); return; }
   });
   let t; for (const id of ["kQ", "kText", "kType", "kMv", "kMvMin", "kOwn", "kSort", "kFor", "kKind", "kRar", "kPmax", "kPow", "kStock"]) $(id).addEventListener("input", () => { clearTimeout(t); k.limit = 80; t = setTimeout(render, 150); });
-  for (const [id, key] of [["kCmd", "cmd"], ["kGc", "gc"], ["kNoGc", "noGc"], ["kNoBan", "noBan"]]) $(id).onclick = () => { k[key] = !k[key]; $(id).setAttribute("aria-pressed", k[key]); render(); };
+  for (const [id, key] of [["kCmd", "cmd"], ["kGc", "gc"], ["kNoGc", "noGc"], ["kNoBan", "noBan"], ["kOnlyCmd", "onlyCmd"]]) $(id).onclick = () => { k[key] = !k[key]; $(id).setAttribute("aria-pressed", k[key]); render(); };
   $("kColors").innerHTML = ["W", "U", "B", "R", "G", "C"].map(c => `<button class="chip" data-c="${c}" aria-pressed="false" title="${{ W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", C: "Colorless" }[c]}"><span class="pip ${c}">${c}</span></button>`).join("");
   $("kColors").onclick = e => { const b = e.target.closest("[data-c]"); if (!b) return; const c = b.dataset.c; k.colors.has(c) ? k.colors.delete(c) : k.colors.add(c); b.setAttribute("aria-pressed", k.colors.has(c)); render(); };
   $("kMoreRes").onclick = () => { k.limit += 80; render(); };
@@ -232,7 +235,7 @@
     k.role = ""; k.limit = 80; k.colors.clear();
     for (const id of ["kQ", "kText", "kType", "kMv", "kMvMin", "kPmax", "kPow", "kOwn", "kKind", "kRar", "kStock", "kFor"]) $(id).value = "";
     for (const b of $("kColors").children) b.setAttribute("aria-pressed", "false");
-    for (const [id, key, v] of [["kGc", "gc", false], ["kCmd", "cmd", false], ["kNoGc", "noGc", false], ["kNoBan", "noBan", true]]) { k[key] = v; $(id).setAttribute("aria-pressed", v); }
+    for (const [id, key, v] of [["kGc", "gc", false], ["kCmd", "cmd", false], ["kNoGc", "noGc", false], ["kNoBan", "noBan", true], ["kOnlyCmd", "onlyCmd", false]]) { k[key] = v; $(id).setAttribute("aria-pressed", v); }
     render();
   };
 
@@ -243,7 +246,7 @@
     await Promise.all([V.loadPrices(), V.loadOwned().catch(() => []), V.loadDecks().catch(() => [])]);
     $("kFor").innerHTML = '<option value="">Fits any deck</option>' + S.decks.filter(d => d.commander).map(d => `<option value="${esc(d.id)}">Fits ${esc(d.name)}</option>`).join("");
     await V.loadCards((text, pct) => { $("kSummary").textContent = pct != null ? `${text}, ${pct}%` : text; });
-    $("kStatus").textContent = S.cards ? `${S.cards.length.toLocaleString()} Commander cards${S.caDate ? ` · Canadian Near Mint prices from ${S.caDate} (Face to Face Games first, then 401 Games, The Mythic Store, Hobbiesville, and the Montreal stores Card Brawlers and L'Univers de la Carte)${window.sortrCurrency && window.sortrCurrency !== "CAD" ? `, shown in ${window.sortrCurrency}` : ""}` : ""}` : "";
+    $("kStatus").textContent = S.cards ? `${(S.cards.length + (S.others || []).length).toLocaleString()} cards${S.caDate ? ` · Canadian Near Mint prices from ${S.caDate} (Face to Face Games first, then 401 Games, The Mythic Store, Hobbiesville, and the Montreal stores Card Brawlers and L'Univers de la Carte)${window.sortrCurrency && window.sortrCurrency !== "CAD" ? `, shown in ${window.sortrCurrency}` : ""}` : ""}` : "";
     render();
     if (params.get("card")) show(params.get("card"));
   })().catch(e => toast(e.message));

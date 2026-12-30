@@ -32,6 +32,7 @@
     settings: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     sets: '<rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 16.5h7M16.5 13v7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     news: '<path d="M5 5.5h11.5V18a2 2 0 0 0 2 2H6.5A1.5 1.5 0 0 1 5 18.5v-13Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M16.5 9H19v9a2 2 0 0 1-2.5 2M8 9h5.5M8 12.5h5.5M8 16h3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    rules: '<path d="M12 6.5C10 5 7 4.500 4 5v13c3-.5 6 0 8 1.500 2-1.500 5-2 8-1.500V5c-3-.5-6 0-8 1.500Zm0 0V19.500" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     boosters: '<rect x="6.5" y="3.5" width="11" height="17" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6.5 7h11M6.5 17h11" stroke="currentColor" stroke-width="1.7"/><path d="M12 9.3c.3 1.7 1 2.4 2.7 2.7-1.7.3-2.4 1-2.7 2.7-.3-1.7-1-2.4-2.7-2.7 1.7-.3 2.4-1 2.7-2.7Z" fill="currentColor"/>',
     more: '<circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/>',
     search: '<circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
@@ -55,7 +56,8 @@
     { key: "wishlist", href: "/wishlist", label: "Wishlist", desc: "Cards you want, and your trade binder" },
     { key: "news", href: "/news", label: "News", desc: "New sets, previews and ban announcements" },
     { key: "boosters", href: "/boosters", label: "Boosters", desc: "Collector packs ranked by their chase cards" },
-    { key: "cards", href: "/cards", label: "Card lookup", desc: "Any Commander card, with Canadian prices" },
+    { key: "cards", href: "/cards", label: "Card lookup", desc: "Any card, with Canadian prices" },
+    { key: "rules", href: "/rules", label: "Rules", desc: "The rulebook, and what every keyword means" },
     { key: "review", href: "/review", label: "Check scans", desc: "Cards the scanner wasn't sure about" },
     { key: "places", href: "/places", label: "Places", desc: "Which box, binder or deck each card is in" },
     { key: "history", href: "/history", label: "Scan history", desc: "Past scanning sessions" },
@@ -77,7 +79,7 @@
     { key: "collection", label: "Collection", pages: ["collection", "sets", "places"] },
     { key: "decks", label: "Decks", pages: ["decks", "play", "games"] },
     { key: "offers", label: "Trades", pages: ["offers", "wishlist"] },
-    { key: "explore", label: "Explore", pages: ["cards", "boosters", "news"] },
+    { key: "explore", label: "Explore", pages: ["cards", "rules", "boosters", "news"] },
     { key: "machine", label: "Machine", pages: ["machine", "bins", "passes", "calibrate", "health", "lights"] },
     { key: "settings", label: "Settings", pages: ["settings", "maintenance"] },
   ];
@@ -567,6 +569,26 @@
   });
   // A page nobody touches still asks now and then (most pages do already, for their own data).
   if (here !== "/lock") setInterval(() => { if (!document.hidden && !newVersion) fetch("/api/me").catch(() => {}); }, 10 * 60000);
+
+  // ---------- no signal ----------
+  // sw.js keeps this device's copy of the main pages, and says when it's showing it.
+  if ("serviceWorker" in navigator && window.isSecureContext && !managing) {
+    const sw = navigator.serviceWorker, READY = "sortr-kept-at";
+    let pill = null;
+    sw.addEventListener("message", e => {
+      if (!e.data || e.data.sortr !== "kept") return;
+      if (!pill) { pill = document.createElement("div"); pill.className = "kept-pill"; pill.setAttribute("role", "status"); document.body.append(pill); }
+      const t = new Date(e.data.at), today = t.toDateString() === new Date().toDateString();
+      pill.textContent = `No signal. This is your copy from ${today ? t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : t.toLocaleDateString([], { month: "short", day: "numeric" })}.`;
+    });
+    // (a moment later: a phone on the edge of a signal says "online" more than once)
+    addEventListener("online", () => setTimeout(() => { if (pill && navigator.onLine && !window.MTGUnsaved?.() && !root.classList.contains("tm-on")) location.reload(); }, 2500));
+    sw.register("/sw.js", { scope: "/" }).then(() => sw.ready).then(reg => {
+      const last = +(localStorage.getItem(READY) || 0);
+      if (!navigator.onLine || navigator.connection?.saveData || Date.now() - last < 4 * 3600e3) return;
+      setTimeout(() => { reg.active?.postMessage("get-ready"); localStorage.setItem(READY, Date.now()); }, 8000);   // once the page itself has loaded
+    }).catch(() => {});
+  }
 
   // ---------- who's logged in ----------
   if (blocked.size) hideBlocked();

@@ -23,7 +23,8 @@ window.MTG = (() => {
   // A locked app answers 401: go to the PIN screen, then come back here.
   function toLock() { location.href = "/lock?next=" + encodeURIComponent(location.pathname + location.search); }
   async function api(path, body) {
-    const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .catch(e => { throw new Error(navigator.onLine === false ? "No signal: this needs the internet" : "SortR can't be reached just now"); });
     const js = await r.json().catch(() => ({}));
     if (r.status === 401 && js.locked) { toLock(); throw new Error("Locked"); }
     if (!r.ok) throw new Error(js.error || `Error ${r.status}`);

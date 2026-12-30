@@ -1,0 +1,14 @@
+/* The Rules page. */
+.rb-pad { padding: var(--pad); } #rbOut { display: grid; gap: 16px; } #rbOut h3 { margin: 0; }
+.rb-letters { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; } .rb-letters .chip { min-width: 38px; justify-content: center; }
+.rb-kws { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 8px; }
+.rb-kws a { display: grid; gap: 3px; height: 100%; align-content: start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--raised); color: inherit; text-decoration: none; } .rb-kws a:hover { border-color: var(--accent); } .rb-kws span { font-size: .9rem; color: var(--muted); }
+.rb-sec { border-top: 1px solid var(--line); } .rb-sec summary { padding: 13px 2px; font-weight: 650; cursor: pointer; } .rb-sec ul { list-style: none; margin: 0 0 12px; padding: 0; columns: 300px; } .rb-sec li a { display: block; padding: 7px 2px; color: inherit; text-decoration: none; } .rb-sec li a:hover { color: var(--accent); }
+.rb-n { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 650; text-decoration: none; }
+.rb-crumbs { margin: 0; font-size: .9rem; } .rb-title { margin: 8px 0 12px; }
+.rb-plain { margin: 0 0 14px; padding: 13px 15px; border-radius: 12px; background: color-mix(in oklab, var(--accent) 14%, var(--raised)); } .rb-plain b { display: block; font-size: .78rem; color: var(--muted); }
+.rb-rules { list-style: none; margin: 8px 0 0; padding: 0; } .rb-rules li { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; padding: 10px 8px; border-top: 1px solid var(--line); border-radius: 6px; } .rb-rules li.on { background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.rb-rules p { margin: 0; max-width: 78ch; white-space: pre-line; } .rb-ex { margin-top: 7px !important; padding-left: 12px; border-left: 3px solid var(--line); font-size: .9rem; color: var(--muted); }
+.rb-gl dt { font-weight: 700; margin-top: 12px; } .rb-gl dd { margin: 3px 0 0; white-space: pre-line; max-width: 78ch; }
+.rb mark { background: color-mix(in oklab, var(--accent) 32%, transparent); color: inherit; border-radius: 3px; }
+@media (max-width: 600px) { .rb-rules li { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-inline: 2px; } }

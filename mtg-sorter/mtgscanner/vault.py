@@ -1257,7 +1257,9 @@ class Weekly:
     def due(self) -> str | None:
         """The job that's due, if any: the card database first, then prices."""
         st = _read(status_file(), {})
-        if not carddb.db_file().exists() or time.time() - carddb.db_file().stat().st_mtime > WEEK:
+        # (a list from before an update that adds to it is made again: carddb.VERSION)
+        if not carddb.db_file().exists() or time.time() - carddb.db_file().stat().st_mtime > WEEK \
+                or (carddb.info().get("v") or carddb.VERSION) < carddb.VERSION:
             if not _recent(st.get("carddb_error_at")):
                 return "carddb"
         prices = ca_prices.load()

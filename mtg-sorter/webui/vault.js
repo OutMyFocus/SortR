@@ -46,6 +46,9 @@ window.VAULT = (() => {
       }
       S.cards = data.cards; S.built = st.carddb.built; S.byName = new Map();
       for (const c of S.cards) { const k = norm(c.n); c._k = k; S.byName.set(k, c); if (k.includes(" // ") && !S.byName.has(front(k))) S.byName.set(front(k), c); }
+      // The rest of Magic (joke cards, planes, cards that aren't out yet): looked up, never suggested for a deck.
+      S.others = data.others || [];
+      for (const c of S.others) { const k = norm(c.n); c._k = k; if (!S.byName.has(k)) S.byName.set(k, c); }
       onStatus(`${S.cards.length.toLocaleString()} cards`);
       return S.cards;
     })().catch(e => { cardLoad = null; onStatus("The card database didn't load. Reload the page to try again."); console.error(e); return null; });
@@ -286,12 +289,13 @@ window.VAULT = (() => {
       else if (S.cards && !c) checks.push(["warn", `${n} isn't in the card database. Check the spelling.`]);
     });
     if (found.length === 2 && found[0] && found[1] && !canPair(found[0], found[1])) checks.push(["warn", `${who} don't say they can lead a deck together (Partner or Choose a Background). Check that they can.`]);
-    const off = [], banned = [], unknown = [], gcs = [], dupes = [], seen = new Map();
+    const off = [], outside = [], banned = [], unknown = [], gcs = [], dupes = [], seen = new Map();
     for (const [n, q] of d.list) {
       const c = lookup(n); if (S.cards && !c) unknown.push(n);
       const k = norm(c ? c.n : n); seen.set(k, (seen.get(k) || 0) + q);
       if (c && ci && ![...c.ci].every(x => ci.has(x))) { off.push(c.n); bad.add(norm(n)); }
       if (c && c.b) { banned.push(c.n); bad.add(norm(n)); }
+      if (c && c.x) { outside.push(c.n); bad.add(norm(n)); }
       if (c && c.gc) gcs.push(c.n);
     }
     for (const c of [...found].reverse()) { if (c && c.gc) gcs.unshift(c.n); if (c && c.b) banned.unshift(c.n); }
@@ -300,6 +304,7 @@ window.VAULT = (() => {
       checks.push(off.length ? ["bad", `Outside ${who || "the commander"}'s colors: ${off.join(", ")}.`] : ["ok", `Every card fits the ${names.length > 1 ? "commanders'" : "commander's"} colors.`]);
       checks.push(dupes.length ? ["bad", `More than one copy: ${dupes.join(", ")}. Only basic lands can repeat.`] : ["ok", "No duplicates."]);
       if (banned.length) checks.push(["bad", `Banned in Commander: ${banned.join(", ")}.`]);
+      if (outside.length) checks.push(["bad", `Not a card for Commander decks: ${outside.join(", ")}.`]);
       checks.push(bracketFor(gcs).check);
       if (unknown.length) checks.push(["warn", `Not found in the card database: ${unknown.slice(0, 6).join(", ")}${unknown.length > 6 ? "…" : ""}. Check the spelling.`]);
     } else checks.push(["warn", "Color, duplicate and Game Changer checks run once the card database loads."]);

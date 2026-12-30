@@ -104,7 +104,7 @@
     $("pgSide").innerHTML = (g.cmd.length || V.cmds(d).length ? pile("cmd") : "") + pile("lib") + pile("gy") + pile("ex");
     $("pgHand").innerHTML = g.hand.map(x => face(x)).join("") || '<p class="sub">Your hand is empty.</p>';
     $("pgAct").hidden = !c || !g.keep;
-    if (c) { const k = V.lookup(c.n); $("pgAct").innerHTML = `<div class="pg-what"><b>${esc(c.n)}</b>${k ? ` ${V.mana(k.m)}` : ""}<p>${k ? V.mana(k.o) : esc(c.text || "")}</p></div><div class="pg-do">${actions(c)}</div>`; }
+    if (c) { const k = V.lookup(c.n); $("pgAct").innerHTML = `<div class="pg-what"><b>${esc(c.n)}</b>${k ? ` ${V.mana(k.m)}` : ""}<p>${k ? V.mana(k.o) : esc(c.text || "")}</p></div><div class="pg-do">${actions(c)}</div>`; KEYWORDS.light($("pgAct").querySelector("p")); }
     const box = $("pgLook"); box.hidden = !look;
     if (look) box.innerHTML = `<div class="panel-head"><h4>${look === "tokens" ? "Make a token" : ZONES[look]}</h4><button type="button" class="btn ghost small-btn" data-act="shut">Close</button></div>`
       + (look === "tokens" ? tokenList() : (look === "lib" ? `<div class="pg-do">${act("Shuffle", "shuffle")}${act("Top card to the graveyard", "mill")}${act("Look at the top 3", "scry")}${act(g.seeAll ? "Hide the cards" : "Search the whole library", "search")}</div>` : "")

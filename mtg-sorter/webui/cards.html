@@ -75,6 +75,7 @@
           <select id="kStock" aria-label="Canadian stock"><option value="">In stock or not</option><option value="y">In stock at a store</option></select>
         </div>
         <div class="chips">
+          <button class="chip" id="kOnlyCmd" aria-pressed="false">Only for Commander decks</button>
           <button class="chip" id="kCmd" aria-pressed="false">Can be a commander</button>
           <button class="chip" id="kGc" aria-pressed="false">Game Changers only</button>
           <button class="chip" id="kNoGc" aria-pressed="false">No Game Changers</button>
@@ -98,6 +99,7 @@
   <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
   <script src="/static/common.js"></script>
   <script src="/static/vault.js"></script>
+  <script src="/static/keywords.js"></script>
   <script src="/static/cards.js"></script>
 </body>
 </html>

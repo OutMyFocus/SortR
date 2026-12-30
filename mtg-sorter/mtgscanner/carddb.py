@@ -21,6 +21,7 @@ import requests
 from . import config
 
 BULK_API = "https://api.scryfall.com/bulk-data/oracle-cards"
+VERSION = 2                # 2: with the cards that aren't for Commander
 SKIP_LAYOUTS = {"token", "double_faced_token", "emblem", "art_series", "scheme", "planar", "vanguard"}
 
 
@@ -43,18 +44,37 @@ def info() -> dict:
         meta = json.loads(head[:head.index(',"cards"')] + "}")
     except (OSError, ValueError):
         meta = {}
-    return {"cards": meta.get("n"), "built": meta.get("built") or time.strftime(
+    return {"v": meta.get("v"), "cards": meta.get("n"), "built": meta.get("built") or time.strftime(
         "%Y-%m-%dT%H:%M:%S", time.localtime(path.stat().st_mtime)), "bytes": gz_file().stat().st_size
         if gz_file().exists() else path.stat().st_size,
         # What the browser counts while downloading: it unpacks the gzip copy as it comes.
         "raw_bytes": path.stat().st_size}
 
 
+def other_card(c: dict) -> dict | None:
+    """A paper card that isn't for Commander decks (joke cards, planes, schemes, cards that
+    aren't out yet) as a row marked "x", or None. Tokens and the like are left out."""
+    layout = c.get("layout")
+    if layout in SKIP_LAYOUTS - {"scheme", "planar", "vanguard"} or "paper" not in (c.get("games") or []):
+        return None
+    if c.get("set_type") in ("token", "memorabilia", "minigame") or (c.get("legalities") or {}).get("commander") in ("legal", "banned"):
+        return None
+    row = _row(c)
+    row["x"] = 1
+    if (c.get("released_at") or "") > time.strftime("%Y-%m-%d"):
+        row["new"] = c["released_at"]
+    return row
+
+
 def card_row(c: dict) -> dict | None:
     """One Scryfall card as a compact row, or None if it isn't a Commander card."""
-    legal = (c.get("legalities") or {}).get("commander")
-    if legal not in ("legal", "banned") or c.get("layout") in SKIP_LAYOUTS:
+    if (c.get("legalities") or {}).get("commander") not in ("legal", "banned") or c.get("layout") in SKIP_LAYOUTS:
         return None
+    return _row(c)
+
+
+def _row(c: dict) -> dict:
+    legal = (c.get("legalities") or {}).get("commander")
     faces = c.get("card_faces") or []
     if "oracle_text" in c:
         text = c["oracle_text"]
@@ -109,13 +129,20 @@ def _cards_in(path: Path):
 def build(src: Path, dst: Path | None = None) -> int:
     """Turn a Scryfall Oracle Cards file into carddb.json (and its .gz). Returns the card count."""
     dst = dst or db_file()
-    rows = [r for r in (card_row(c) for c in _cards_in(src)) if r]
+    rows, others, seen = [], [], set()
+    for c in _cards_in(src):
+        if r := card_row(c):
+            rows.append(r)
+        elif (r := other_card(c)) and r["n"] not in seen:     # (a joke card can have six texts under one name)
+            seen.add(r["n"])
+            others.append(r)
     if len(rows) < 1000:
         raise RuntimeError(f"Only {len(rows)} Commander cards found in the download, so it's kept as it was")
     rows.sort(key=lambda r: r["n"])
+    others.sort(key=lambda r: r["n"])
     built = time.strftime("%Y-%m-%dT%H:%M:%S")
     dst.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps({"v": 1, "n": len(rows), "built": built, "cards": rows}, separators=(",", ":"),
+    text = json.dumps({"v": VERSION, "n": len(rows), "built": built, "cards": rows, "others": others}, separators=(",", ":"),
                       ensure_ascii=False)
     tmp = dst.with_suffix(".tmp")
     tmp.write_text(text, encoding="utf-8")
