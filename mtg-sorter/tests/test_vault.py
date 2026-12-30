@@ -525,8 +525,9 @@ def test_games_log_and_win_rates(db):  # noqa: F811
         js = client.post("/api/games/add", json={"date": "2026-11-01", "turns": "9", "winner": winner,
                                                  "players": [{"name": "Nic", "deck": "Vito"}, {"name": "Sam", "deck": ""}]}).get_json()
     assert len(js["games"]) == 3
-    assert js["stats"]["players"][0] == {"label": "Nic", "games": 3, "wins": 2}
-    assert js["stats"]["decks"] == [{"label": "Vito", "games": 3, "wins": 2}]
+    assert js["stats"]["players"][0] == {"label": "Nic", "games": 3, "wins": 2, "fair": .5, "turn_secs": None,
+                                         "decks": [{"label": "Vito", "games": 3, "wins": 2}]}
+    assert js["stats"]["decks"] == [{"label": "Vito", "games": 3, "wins": 2, "fair": .5, "turn_secs": None}]
     assert client.post("/api/games/add", json={"players": [{"name": "Solo"}]}).status_code == 400
     js = client.post("/api/games/delete", json={"id": js["games"][0]["id"]}).get_json()
     assert len(js["games"]) == 2

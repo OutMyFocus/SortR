@@ -133,7 +133,9 @@ software that runs it, the Raspberry Pi electronics, and some changed parts such
 - **Trade with friends**: everyone gets their own account and collection, SortR suggests trades that work for both sides, and an accepted trade moves the cards between both collections.
 - **Sell**: sort by selling tier, make lists for Card Kingdom and Mana Pool, then run the sold pile through and it comes off your collection.
 - **Wishlist** with price alerts, and a trade binder to send around.
-- **Play**: a life counter for the table with commander damage, dice and a log of who wins with what.
+- **Game night**: one game on everyone's own phone. Friends join with a code or a QR picture, no account needed. Life,
+  commander damage, poison, energy, monarch, a turn timer, dice and Planechase, or one phone for the whole table.
+- **Games**: every game logged by itself, with who wins, with which deck, from which seat and how long turns take.
 
 <p align="center"><img src="docs/screenshots/phone.webp" alt="SortR on a phone: home, collection, decks and the life counter" width="860"></p>
 <p align="center"><sub>On a phone it installs like an app. The screenshots on this page show a sample collection.</sub></p>

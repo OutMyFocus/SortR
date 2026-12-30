@@ -143,7 +143,7 @@ Then open **http://localhost:5000** in your browser. You get:
   and value. The scanner itself is at `/scan`.
 - **Page menu**: one link per section, and a section's other pages are tabs at the top of it:
   **Home**, **Scanner** (Check scans, Scan history), **Collection** (Sets, Places), **Decks**
-  (Play), **Trades** (Wishlist), **Explore** (Card lookup, Boosters, News), **Machine** (Bins,
+  (Play, Games), **Trades** (Wishlist), **Explore** (Card lookup, Boosters, News), **Machine** (Bins,
   Sort in passes, Calibrate, Health, Lights) and **Settings** (Maintenance). Someone
   without the sorter gets no Machine section; their Scan piles are next to the scanner. On a
   computer it's a sidebar, which shows SortR's health at the bottom when something needs a look,
@@ -151,7 +151,7 @@ Then open **http://localhost:5000** in your browser. You get:
   a bar along the bottom: Home, Scanner, Collection, Decks and More. The bar at the top names the
   page and has the light/dark switch.
 - **Folded panels**: what's used now and then shows only its title until you tap it (Home's **More
-  about your collection**, the Play page's **Games log**, every part of Settings). What you leave
+  about your collection**, every part of Settings). What you leave
   open stays open, on all your devices.
 - **Search everything** (Ctrl K, ⌘ K on a Mac, the search box at the top, or M on the scanner):
   one box for the cards you own (with their picture and price), every page, and actions like

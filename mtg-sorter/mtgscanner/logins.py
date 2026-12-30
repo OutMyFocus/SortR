@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from flask import jsonify, make_response, redirect, request, send_from_directory
 
-from . import accounts, config, decks, demo, prefs, region, security, system
+from . import accounts, config, decks, demo, prefs, region, security, system, table
 from .remote_machine import server_allowed
 
 log = logging.getLogger(__name__)
@@ -36,7 +36,7 @@ POST_NEEDS = {
              "/api/correct", "/api/undo", "/api/session/clear", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
              "/api/decks/save", "/api/session/deck", "/api/decks/delete", "/api/decks/restore", "/api/decks/share",
-             "/api/wishlist/", "/api/alerts", "/api/games/", "/api/trades/", "/api/sources/",
+             "/api/wishlist/", "/api/alerts", "/api/games/", "/api/tables/", "/api/trades/", "/api/sources/",
              "/api/history/delete", "/api/vault/import", "/api/offers/", "/api/places/", "/api/review/",
              "/api/collection/trash"],
     "machine": ["/api/machine/", "/kindle/do", "/api/lights", "/api/bins", "/api/train", "/api/forget", "/api/label"],
@@ -169,8 +169,9 @@ def install(app, web_dir):
             return make_response(accounts.DAMAGED, 503, {"Content-Type": "text/plain; charset=utf-8"})
         username = who()
         accounts.set_current(username)
-        if path in OPEN_PATHS or path.startswith("/static/") or decks.open_to_all(request.method, path):
-            return None     # (a deck's share link shows that one deck to anyone who has the link)
+        if path in OPEN_PATHS or path.startswith("/static/") or decks.open_to_all(request.method, path) \
+                or table.open_to_all(request.method, path):
+            return None     # (a deck's share link, or a game's table, works for anyone who has the link)
         api = path.startswith("/api/") or path.startswith("/captures/") or path.endswith(".mjpg")
         if username is None:
             if api:

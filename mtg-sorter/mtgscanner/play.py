@@ -1,5 +1,4 @@
-"""Playing: the games log with win rates (the Play page, /play, which also has the life
-counter) and the trade binder (cards you'd trade away, on the Wishlist page). Both came
+"""Playing: the life counter (the Play page, /play), the games log with who wins (/games) and the trade binder (cards you'd trade away, on the Wishlist page). Both came
 from Commander Vault.
 
 Kept in data/games.json and data/trades.json.
@@ -58,6 +57,11 @@ def load_games() -> list[dict]:
     return sorted(_read(games_file(), "games"), key=lambda g: (g.get("date", ""), g.get("created", "")), reverse=True)
 
 
+def _number(sent, most: int) -> int | None:
+    """A whole number from 0 up, or None for anything else."""
+    return min(sent, most) if isinstance(sent, int) and not isinstance(sent, bool) and sent >= 0 else None
+
+
 def _clean_game(js: dict) -> dict:
     players = []
     for p in js.get("players") or []:
@@ -65,7 +69,11 @@ def _clean_game(js: dict) -> dict:
             continue
         name = str(p.get("name") or "").strip()[:40]
         if name:
-            players.append({"name": name, "deck": str(p.get("deck") or "").strip()[:80]})
+            player = {"name": name, "deck": str(p.get("deck") or "").strip()[:80]}
+            secs, count = _number(p.get("secs"), 86400), _number(p.get("turns"), 500)
+            if secs is not None and count:       # how long their turns took, from the turn timer
+                player |= {"secs": secs, "turns": count}
+            players.append(player)
     if len(players) < 2:
         raise ValueError("A game needs at least two players")
     if len(players) > 8:
@@ -80,14 +88,23 @@ def _clean_game(js: dict) -> dict:
         turns = int(js["turns"]) if str(js.get("turns") or "").strip() else None
     except (TypeError, ValueError):
         raise ValueError("Turns has to be a number")
-    return {"date": str(js.get("date") or time.strftime("%Y-%m-%d")).strip()[:10], "turns": turns,
+    game = {"date": str(js.get("date") or time.strftime("%Y-%m-%d")).strip()[:10], "turns": turns,
             "notes": str(js.get("notes") or "").strip()[:200], "winner": winner, "players": players}
+    if js.get("seated") is True:                 # the players are listed in turn order
+        game["seated"] = True
+    if minutes := _number(js.get("minutes"), 1440):
+        game["minutes"] = minutes
+    if js.get("table"):                          # the shared table it was played at (table.py)
+        game["table"] = str(js["table"])[:40]
+    return game
 
 
 @_locked
 def add_game(js: dict) -> dict:
     game = _clean_game(js) | {"id": uuid.uuid4().hex[:12], "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
     games = _read(games_file(), "games")
+    if game.get("table") and any(g.get("table") == game["table"] for g in games):
+        raise ValueError("That game is in the log already")
     if len(games) >= MAX_GAMES:
         raise ValueError(f"The log holds up to {MAX_GAMES} games")
     _write(games_file(), "games", games + [game])
@@ -127,23 +144,49 @@ def import_games(games: list[dict]) -> int:
     return added
 
 
+SEATS = ("Went first", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth")
+
+
 def stats(games: list[dict]) -> dict:
-    """Win rates by player and by deck, best first."""
-    players, decks = {}, {}
+    """Who wins, with which deck, from which seat, and how long turns take. Best first."""
+    players, decks, seats, minutes = {}, {}, {}, []
+
+    def count(where, key, label, game, won, p):
+        a = where.setdefault(key, {"label": label, "games": 0, "wins": 0, "fair": 0.0, "secs": 0, "turns": 0})
+        a["games"] += 1
+        a["wins"] += won
+        a["fair"] += 1 / len(game["players"])        # wins to expect from luck alone
+        a["secs"] += p.get("secs", 0)
+        a["turns"] += p.get("turns", 0)
+        return a
+
     for g in games:
+        if g.get("minutes"):
+            minutes.append(g["minutes"])
         for i, p in enumerate(g["players"]):
             won = g["winner"] == i
-            a = players.setdefault(p["name"].lower(), {"label": p["name"], "games": 0, "wins": 0})
-            a["games"] += 1
-            a["wins"] += won
+            who = count(players, p["name"].lower(), p["name"], g, won, p)
             if p.get("deck"):
-                b = decks.setdefault(p["deck"].lower(), {"label": p["deck"], "games": 0, "wins": 0})
-                b["games"] += 1
-                b["wins"] += won
+                count(decks, p["deck"].lower(), p["deck"], g, won, p)
+                mine = who.setdefault("decks", {}).setdefault(p["deck"].lower(), {"label": p["deck"], "games": 0, "wins": 0})
+                mine["games"] += 1
+                mine["wins"] += won
+            if g.get("seated"):
+                count(seats, i, SEATS[i], g, won, p)
 
-    def ranked(d):
-        return sorted(d.values(), key=lambda r: (-r["wins"] / r["games"], -r["games"], r["label"]))
-    return {"players": ranked(players), "decks": ranked(decks)}
+    def ranked(rows):
+        return sorted(rows, key=lambda r: (-r["wins"] / r["games"], -r["games"], r["label"]))
+
+    def shown(row):
+        secs, turns = row.pop("secs"), row.pop("turns")
+        row["turn_secs"] = round(secs / turns) if turns else None
+        row["fair"] = round(row["fair"] / row["games"], 3)
+        if "decks" in row:
+            row["decks"] = ranked(row["decks"].values())
+        return row
+    return {"players": [shown(r) for r in ranked(players.values())], "decks": [shown(r) for r in ranked(decks.values())],
+            "seats": [shown(seats[i]) for i in sorted(seats)],
+            "minutes": round(sum(minutes) / len(minutes)) if minutes else None, "timed": len(minutes)}
 
 
 # --- Trade binder --------------------------------------------------------------------------------
@@ -220,11 +263,19 @@ def add_play_routes(app, scanner, web_dir):
 
     def games_answer():
         games = load_games()
+        days = request.args.get("days", type=int)       # only the last so many days
+        if days and 0 < days < 40000:
+            since = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
+            games = [g for g in games if g.get("date", "") >= since]
         return jsonify({"games": games, "stats": stats(games)})
 
     @app.get("/play")
     def play_page():
         return send_from_directory(web_dir, "play.html")
+
+    @app.get("/games")
+    def games_page():
+        return send_from_directory(web_dir, "games.html")
 
     @app.get("/api/games")
     def games_list():

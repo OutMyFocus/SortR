@@ -71,6 +71,7 @@ from mtgscanner.lights import Lights, add_lights_routes
 from mtgscanner.auto_straighten import AutoStraighten
 from mtgscanner.wishlist import add_wishlist_routes
 from mtgscanner.play import add_play_routes
+from mtgscanner.table import add_table_routes
 from mtgscanner.vault import add_vault_routes
 from mtgscanner.live import Live
 from mtgscanner.feed_watch import add_feed_watch_routes
@@ -2312,7 +2313,8 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
             return jsonify(error="Only the owner can change this"), 403
         return None
     run_hook.add_run_hook_routes(app, owner_only)  # a webhook told when the sorter comes on or starts a run
-    add_play_routes(app, scanner, WEB)  # the /play page (games, life counter) and the trade binder
+    add_play_routes(app, scanner, WEB)  # /play (life counter), /games (the log) and the trade binder
+    add_table_routes(app, WEB)  # /table/<code>: one game on everyone's phone
     add_vault_routes(app, scanner, WEB)  # Commander Vault: /cards, Canadian prices, imports
     add_home_routes(app, scanner, machine, WEB)  # the Home page's summary
     add_sets_routes(app, scanner, WEB)  # the /sets page

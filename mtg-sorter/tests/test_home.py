@@ -65,7 +65,7 @@ def test_a_new_install_is_walked_to_the_card_download(client, scanner):
 
 def test_every_page_has_the_shared_menu(client):
     for page in ["/", "/scan", "/collection", "/decks", "/wishlist", "/history", "/bins", "/machine",
-                 "/maintenance", "/settings", "/lights", "/cards", "/play", "/sets"]:
+                 "/maintenance", "/settings", "/lights", "/cards", "/play", "/games", "/sets"]:
         html = client.get(page).get_data(as_text=True)
         assert 'src="/static/shell.js?v=' in html, page
         assert 'src="/static/look.js?v=' in html or "mtg-scanner-look" in html, page   # the saved theme
@@ -125,7 +125,7 @@ def test_scanner_state_lists_only_the_newest_cards(client, scanner):
 def test_pages_have_one_header_and_no_old_menus(client):
     """Guards against a merge bringing back the old per-page menus next to the shared one."""
     for page in ["/", "/scan", "/collection", "/decks", "/wishlist", "/history", "/bins", "/machine",
-                 "/maintenance", "/settings", "/lights", "/cards", "/play", "/sets"]:
+                 "/maintenance", "/settings", "/lights", "/cards", "/play", "/games", "/sets"]:
         html = client.get(page).get_data(as_text=True)
         assert html.count('class="brand"') == 1, page
         assert 'class="pages"' not in html and 'id="menuBtn"' not in html, page
@@ -137,9 +137,9 @@ def test_every_page_can_be_added_to_a_phone_home_screen(client):
     import json
     for page in sorted(WEB.glob("*.html")):
         html = page.read_text(encoding="utf-8")
-        if page.name == "shared.html":
-            # A deck shown to someone with no account. Added to their home screen it should
-            # open that deck, not the app (the app's manifest starts at its own front page).
+        if page.name in ("shared.html", "table.html"):
+            # A deck or a game shown to someone with no account. Added to their home screen it
+            # should open that one, not the app (the app's manifest starts at its own front page).
             assert 'rel="manifest"' not in html and "viewport-fit=cover" in html
             continue
         assert 'rel="manifest" href="/static/manifest.json"' in html, page.name

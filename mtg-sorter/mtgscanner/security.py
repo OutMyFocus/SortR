@@ -202,8 +202,9 @@ def install(app, web_dir):
             return None
         if path in OPEN_PATHS or path.startswith("/static/") or allowed():
             return None
-        from . import decks      # (decks.py reads who is asking from this file)
-        if decks.open_to_all(request.method, path):   # a deck's share link, for whoever has it
+        from . import decks, table      # (they read who is asking from this file)
+        # a deck's share link, or a game's table, for whoever has it
+        if decks.open_to_all(request.method, path) or table.open_to_all(request.method, path):
             return None
         if path.startswith("/api/") or path.startswith("/captures/") or path.endswith(".mjpg"):
             return jsonify({"error": "Locked: type the PIN first", "locked": True}), 401

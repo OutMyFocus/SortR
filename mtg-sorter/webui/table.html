@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="icon" href="/static/app-icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <meta name="theme-color" content="#0e1013">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>SortR · A shared table</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/collection.css">
+  <link rel="stylesheet" href="/static/decks.css">
+  <link rel="stylesheet" href="/static/extras.css">
+  <link rel="stylesheet" href="/static/vault.css">
+  <link rel="stylesheet" href="/static/play.css">
+  <script src="/static/look.js"></script>
+</head>
+<body class="shared-body">
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="1.7" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+  </svg>
+
+  <header class="shared-top">
+    <span class="logo-tile" aria-hidden="true"><svg class="logo" viewBox="0 0 24 24">
+      <rect x="3.6" y="4.2" width="9" height="13" rx="1.9" transform="rotate(-14 8.1 10.7)" fill="currentColor" opacity=".38" />
+      <rect x="6.2" y="4.6" width="9" height="13" rx="1.9" transform="rotate(-4 10.7 11.1)" fill="currentColor" opacity=".62" />
+      <rect x="9.2" y="5.4" width="9.4" height="13.6" rx="1.9" transform="rotate(8 13.9 12.2)" fill="currentColor" />
+      <path d="M13.9 8.6c.4 2 1.1 2.8 3.1 3.2-2 .4-2.7 1.2-3.1 3.2-.4-2-1.1-2.8-3.1-3.2 2-.4 2.7-1.2 3.1-3.2Z" transform="rotate(8 13.9 12.2)" fill="var(--logo-spark)" />
+    </svg></span><span class="wordmark">Sort<b>R</b></span>
+    <span class="sub">A shared table</span>
+  </header>
+  <main class="coll vault gt">
+    <p class="gt-off" id="tOffline" hidden role="status">No signal. Your taps are kept and sent when it’s back.</p>
+    <section class="panel gt-mid" id="tWait"><p class="sub">Finding the table…</p></section>
+
+    <section class="panel gt-mid" id="tGone" hidden>
+      <h2>This table is closed</h2><p class="sub" id="tGoneWhy"></p>
+      <p><a class="btn primary" href="/table/">Type another code</a></p>
+    </section>
+
+    <section class="panel gt-mid" id="tCode" hidden>
+      <h2>Join a game</h2><p class="sub">Type the six-letter code on your friend’s screen, or scan their QR code with your camera.</p>
+      <form id="cForm" class="gt-code"><input class="field" id="cCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" placeholder="ABC234" aria-label="Table code"><button class="btn primary">Join</button></form>
+    </section>
+
+    <section class="panel gt-mid" id="tJoin" hidden>
+      <h2>Join table <span id="jCode"></span></h2><p class="sub" id="jWho"></p>
+      <form id="jForm">
+        <div id="jSeats" class="gt-seats" hidden><span class="sub">Are you one of these?</span><div></div></div>
+        <label>Your name<input class="field" id="jName" maxlength="24" autocomplete="nickname" required></label>
+        <label>Your deck <small class="sub">so the stats know what won</small><input class="field" id="jDeck" maxlength="80" list="deckNames" autocomplete="off" placeholder="Deck or commander"></label>
+        <div id="jDecks" class="gt-decks"></div>
+        <datalist id="deckNames"></datalist>
+        <button class="btn primary gt-wide" id="jGo">Sit down</button>
+        <button type="button" class="link-btn" id="jWatch">Just watch</button>
+      </form>
+    </section>
+
+    <div id="tGame" hidden>
+      <div class="gt-win" id="tWin"></div>
+      <div class="gt-turn" id="tTurn"></div>
+      <section class="panel gt-invite" id="tInvite" hidden>
+        <div id="tQr"></div>
+        <div><h3>Everyone joins with this</h3><b class="gt-big" id="tBig"></b>
+          <p class="sub">Point a phone’s camera at the picture, or open <span id="tLink"></span>. No account needed.</p>
+          <button type="button" class="btn primary" id="tShare">Send the link</button></div>
+      </section>
+      <div class="gt-me" id="tMe"></div>
+      <details class="panel gt-more" id="tMore"><summary>My counters and deck</summary>
+        <div id="tMain"></div><div id="tExtra"></div>
+        <div class="gt-names"><label>Name<input class="field" id="tMyName" maxlength="24"></label><label>Deck<input class="field" id="tDeck" maxlength="80" list="deckNames"></label></div>
+      </details>
+      <div class="gt-others" id="tOthers"></div>
+      <div id="tPlane"></div>
+      <section class="panel" id="tDo">
+        <div class="gt-dice">
+          <button type="button" class="btn ghost" data-op='{"do":"roll","what":"d6"}'>Roll d6</button><button type="button" class="btn ghost" data-op='{"do":"roll","what":"d20"}'>Roll d20</button><button type="button" class="btn ghost" data-op='{"do":"roll","what":"coin"}'>Flip a coin</button>
+          <b id="tRoll" aria-live="polite"></b>
+        </div>
+        <div class="gt-dice">
+          <button type="button" class="btn ghost" id="tDay">Day and night</button>
+          <button type="button" class="btn ghost" id="tPlanes" data-op='{"do":"planes","on":true}'>Planechase</button>
+          <button type="button" class="btn ghost" id="tAdd">Add a player with no phone</button>
+          <button type="button" class="btn ghost" id="tWon">Someone won</button>
+          <button type="button" class="btn ghost" id="tNew">New game</button>
+          <button type="button" class="btn ghost" id="tClose" hidden>Close the table</button>
+        </div>
+        <div class="gt-dice" id="tWinner" hidden></div>
+      </section>
+      <div class="gt-foot">
+        <button type="button" class="btn ghost" id="tTable">Table view</button>
+        <button type="button" class="btn ghost" id="tInviteBtn" aria-expanded="false">Invite</button>
+        <button type="button" class="awake-pill" id="tAwake" aria-pressed="true"><i></i><span>Screen stays on</span></button>
+      </div>
+      <button type="button" class="link-btn" id="tSit" hidden>Sit down</button>
+    </div>
+
+    <p class="shared-foot">Played with <a href="https://github.com/OutMyFocus/SortR" target="_blank" rel="noopener noreferrer">SortR</a>, a free app that scans and sorts Magic cards.
+      <small>Magic: The Gathering is a trademark of Wizards of the Coast. SortR is a fan project, not made or endorsed by Wizards of the Coast.</small></p>
+  </main>
+
+  <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
+  <script src="/static/common.js"></script>
+  <script src="/static/wake.js"></script>
+  <script src="/static/screenpill.js"></script>
+  <script src="/static/game.js"></script>
+  <script src="/static/gameview.js"></script>
+  <script src="/static/table.js"></script>
+</body>
+</html>
