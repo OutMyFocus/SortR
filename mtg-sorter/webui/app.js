@@ -432,10 +432,10 @@
         await new Promise(ok => { img.onload = img.onerror = ok; img.src = url; });
         if (shown) URL.revokeObjectURL(shown);
         shown = url;
-        if (fails) { fails = 0; if ($("camStatus").textContent === "Reconnecting to the camera…") $("camStatus").textContent = ""; }
+        if (fails) { fails = 0; if ($("camStatus").dataset.lost) { $("camStatus").textContent = ""; delete $("camStatus").dataset.lost; } }
       } catch (e) {   // the app restarted, Wi-Fi blinked: try again
         fails++;
-        $("camStatus").textContent = "Reconnecting to the camera…";
+        $("camStatus").textContent = "Reconnecting to the camera…"; $("camStatus").dataset.lost = "1";
         await wait(Math.min(3000, 500 * fails));
       }
     }

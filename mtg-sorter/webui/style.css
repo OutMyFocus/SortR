@@ -1187,3 +1187,8 @@ details.how[open] > .sub, details.how[open] > p { padding: 10px 14px; border-lef
 @media (min-width: 901px) { .kept-pill { bottom: 22px; } }
 /* (the pill already says there's no signal) */
 body:has(.kept-pill) .net-bar { display: none; }
+
+/* The language buttons (i18n.js fills every [data-lang]). */
+[data-lang] { display: inline-flex; gap: 6px; } .lang-row { display: flex; justify-content: center; margin: 10px 0 0; }
+.lang-btn { min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.lang-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

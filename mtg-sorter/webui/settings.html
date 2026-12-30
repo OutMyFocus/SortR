@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/static/extras.css">
   <link rel="stylesheet" href="/static/accounts.css">
   <link rel="stylesheet" href="/static/vault.css">
+  <script src="/static/i18n.js" data-fr="/static/fr.js"></script>
   <script src="/static/look.js"></script>
 </head>
 <body>
@@ -78,6 +79,11 @@
         <label>City<input class="field" id="plCity" autocomplete="address-level2" placeholder="Like Montreal (optional)"></label>
       </div>
       <div class="row"><button class="btn primary" id="plSave">Save</button><span class="sub" id="plMsg"></span></div>
+    </section>
+    <section class="panel setting" data-fold="set-lang" data-note="English, français">
+      <h3>Language</h3>
+      <p class="sub">The pages in English or in French. It follows your account to every device. Card names and rules text stay in English.</p>
+      <div class="row"><span data-lang></span></div>
     </section>
     <section class="panel setting" data-fold="set-look" data-note="Theme, colors, font and spacing">
       <h3>Look</h3>

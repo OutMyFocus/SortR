@@ -245,6 +245,9 @@ Then open **http://localhost:5000** in your browser. You get:
   file, looked for once a week and kept in `data/rules.json`; what a keyword means comes from
   the reminder text on the cards. In Card lookup and on the practice table, keywords in a
   card's text are underlined: tap one to see what it does.
+- **French**: Settings, Language (and the login page) turn the site to French, on that device.
+  `webui/fr.js` holds the phrases and `webui/i18n.js` swaps them in as pages are drawn. Card
+  names, rules text and headlines stay as printed, and so do the machine's own pages.
 - **No signal**: open SortR over https once and the browser keeps a copy of Home, your
   collection, decks (what each one's Cards tab shows, too), the life counter, Card lookup, the
   rules, games and wishlist. When SortR can't be reached they open from that copy and say how old

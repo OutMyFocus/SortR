@@ -3236,6 +3236,7 @@ NOT_FOUND_PAGE = """<!doctype html>
   <meta name="color-scheme" content="dark light">
   <title>SortR · Page not found</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/i18n.js" data-fr="/static/fr.js"></script>
   <script src="/static/look.js"></script>
 </head>
 <body>
