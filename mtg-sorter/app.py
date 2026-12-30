@@ -3262,6 +3262,7 @@ NOT_FOUND_PAGE = """<!doctype html>
   <header class="top">
     <div class="brand"><span>SortR</span></div>
   </header>
+  <script src="/static/find.js"></script>
   <script src="/static/shell.js"></script>
   <main class="coll">
     <h1>That page doesn't exist.</h1>

@@ -1352,6 +1352,13 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
     def card_database():
         return carddb.send(request.headers)
 
+    @app.get("/api/cards/names")
+    def card_names():
+        """What the search at the top of every page looks through: every card's name and type,
+        the most played first, and the sets."""
+        sets = sorted(([code, name or code] for code, name, _ in scanner.matcher.sets()), key=lambda s: s[1])
+        return jsonify({"cards": carddb.by_popularity(), "sets": sets})
+
     @app.get("/api/cards/number")
     def cards_by_number():
         """Printings with this collector number (and set), from Scryfall: Card lookup's "FRA 419"."""

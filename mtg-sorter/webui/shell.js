@@ -331,7 +331,8 @@
   new MutationObserver(showTheme).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
 
   // ---------- the search palette ----------
-  // Pages, actions and the cards you own (loaded the first time it opens), all from one box.
+  // Every card in Magic (yours first), your decks, sets, pages and actions, all from one box.
+  // find.js does the matching: typos, words in any order, no apostrophes needed.
   const ACTIONS = [
     { label: "Start scanning", desc: "Open the live scanner", to: "/scan", icon: "scan", words: "camera live scan" },
     { label: "Scan photos", desc: "Pictures you already took", to: "/scan#photos", icon: "photos", words: "upload pictures images" },
@@ -347,30 +348,44 @@
     const el = document.createElement("div");
     el.className = "cmdk"; el.hidden = true;
     el.innerHTML = `<div class="cmdk-scrim"></div><div class="cmdk-box" role="dialog" aria-modal="true" aria-label="Search SortR">
-      <div class="cmdk-input">${icon("search")}<input type="search" placeholder="Search your cards, pages and actions" autocomplete="off" spellcheck="false" aria-label="Search"
+      <div class="cmdk-input">${icon("search")}<input type="search" placeholder="Any card, deck, set or page" autocomplete="off" spellcheck="false" aria-label="Search"
         role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-autocomplete="list"><kbd>Esc</kbd><button type="button" class="cmdk-close">Close</button></div>
-      <div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="Results"></div>
+      <div class="cmdk-body"><div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="Results"></div><aside class="cmdk-view" aria-hidden="true" hidden></aside></div>
       <div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> to move</span><span><kbd>Enter</kbd> to open</span><span class="cmdk-note"></span></div></div>`;
     document.body.append(el);
-    const input = el.querySelector("input"), listEl = el.querySelector(".cmdk-list"), note = el.querySelector(".cmdk-note");
-    let cards = null, loading = null, items = [], sel = 0, last = null;
+    const input = el.querySelector("input"), listEl = el.querySelector(".cmdk-list"), note = el.querySelector(".cmdk-note"), view = el.querySelector(".cmdk-view");
+    const F = window.SortRFind;
+    let own = null, copies = [], every = null, sets = null, decks = null, loading = false, items = [], sel = 0, last = null;
+    let prints = { key: "", cards: [] }, printsT, viewT;
     const money = v => v == null ? "" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v).toFixed(2);
     const small = url => url ? url.replace("version=grid", "version=thumb") : "";
-    function loadCards() {
-      if (cards || loading) return loading;
-      loading = fetch("/api/collection").then(r => r.ok ? r.json() : null).then(js => {
+    const named = (n, version) => `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(n.split(" // ")[0]).replace(/'/g, "%27")}&format=image&version=${version}`;
+    const printed = (h, version) => `https://api.scryfall.com/cards/${encodeURIComponent(h.set.toLowerCase())}/${encodeURIComponent(h.number)}?format=image&version=${version}`;
+    // Asked for the first time the search opens on a page; each part shows as soon as it's here.
+    function load() {
+      if (loading) return;
+      loading = true;
+      const get = (path, use) => fetch(path).then(r => r.ok ? r.json() : null).then(js => { if (js) { use(js); if (!el.hidden) render(); } else loading = false; }).catch(() => { loading = false; });
+      if (!own) get("/api/collection", js => {
         const by = new Map();
-        for (const c of js?.cards || []) {
+        copies = js.cards || [];
+        for (const c of copies) {
           const k = c.name.toLowerCase(), o = by.get(k);
-          if (!o) by.set(k, { name: c.name, set: c.set, image: c.image, qty: c.qty || 1, price: c.price, sets: new Set([c.set]) });
+          if (!o) by.set(k, { name: c.name, image: c.image, qty: c.qty || 1, price: c.price, sets: new Set([c.set]) });
           else { o.qty += c.qty || 1; o.sets.add(c.set); if ((c.price || 0) > (o.price || 0)) { o.price = c.price; o.image = c.image || o.image; } }
         }
-        cards = [...by.values()];
-        note.textContent = `${cards.length.toLocaleString()} cards you own`;
-        render();
-      }).catch(() => { cards = []; });
-      return loading;
+        own = F.index([...by.values()].sort((a, b) => (b.price || 0) - (a.price || 0)), c => c.name);
+        own.by = by;
+      });
+      if (!every) get("/api/cards/names", js => {
+        every = F.index(js.cards || [], c => c[0]);
+        sets = F.index(js.sets || [], x => x[1]);
+        if (every.items.length) note.textContent = `${every.items.length.toLocaleString()} cards to search`;
+      });
+      if (!decks) get("/api/decks", js => { decks = F.index(js.decks || [], d => d.name); });
     }
+    const recent = () => { try { return JSON.parse(localStorage.getItem("mtg-cards-recent") || "[]"); } catch (e) { return []; } };
+    const mine = n => own?.by.get(n.toLowerCase());
     const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
     function score(text, q) {
       const t = norm(text);
@@ -378,24 +393,77 @@
       if (t.split(/[\s,'-]+/).some(w => w.startsWith(q))) return 2;
       return t.includes(q) ? 1 : 0;
     }
-    function render() {
-      const q = norm(input.value.trim());
-      const pages = PAGES.filter(p => !blocked.has(p.key)).map(p => ({ kind: "Pages", label: p.label, desc: p.desc, href: p.href, icon: p.key, s: q ? Math.max(score(p.label, q), score(p.desc, q) && .5) : 1 }));
-      const acts = ACTIONS.filter(a => !(window.SortRManage?.who && a.to?.startsWith("/scan"))).map(a => ({ kind: "Actions", ...a, href: a.to, s: q ? Math.max(score(a.label, q), score(a.words, q) && .8) : (a.to === "/scan" || a.run ? 1 : 0) }));
-      let own = [];
-      if (q.length >= 2 && cards) {
-        own = cards.map(c => ({ c, s: score(c.name, q) })).filter(x => x.s).sort((a, b) => b.s - a.s || (b.c.price || 0) - (a.c.price || 0)).slice(0, 8)
-          .map(({ c, s }) => ({ kind: "Your cards", label: c.name, desc: `${[...c.sets].join(", ")}${c.qty > 1 ? ` · ×${c.qty}` : ""}`, end: money(c.price), image: small(c.image), href: "/collection?q=" + encodeURIComponent(c.name), s: s + 1 }));
+    // One result for a card: yours opens in Collection, any other in Card lookup.
+    function ownRow(c, kind) {
+      return { kind, card: c.name, label: c.name, desc: `${[...c.sets].slice(0, 6).join(", ")}${c.sets.size > 6 ? "…" : ""}${c.qty > 1 ? ` · ×${c.qty}` : ""}`, end: money(c.price), image: small(c.image), big: c.image, href: "/collection?q=" + encodeURIComponent(c.name) };
+    }
+    const cardRow = (name, type, kind) => ({ kind, card: name, label: name, desc: type, image: named(name, "small"), big: named(name, "normal"), href: "/cards?card=" + encodeURIComponent(name) });
+    function findCards(raw) {
+      const yours = own ? F.search(own, raw, 40) : [], all = every ? F.search(every, raw, 40) : [];
+      let sure = yours.filter(h => !h.close);
+      // "sol ring cmm": yours from that set
+      const cut = raw.trim().match(/^(.+)\s+([a-z0-9]{3,6})$/i);
+      if (own && !sure.length && cut) sure = F.search(own, cut[1], 40).filter(h => h.it.sets.has(cut[2].toUpperCase()));
+      const rest = all.filter(h => !h.close);
+      const a = sure.slice(0, 6).map(h => ownRow(h.it, "Your cards")), had = new Set(a.map(x => x.card.toLowerCase())), out = [...a];
+      const add = (name, type, kind) => {
+        const k = name.toLowerCase(), c = kind === "Did you mean" && mine(name); if (had.has(k)) return;
+        had.add(k); out.push(c ? ownRow(c, kind) : cardRow(name, type, kind));
+      };
+      for (const h of rest.slice(0, a.length > 3 ? 8 : 10)) add(h.it[0], h.it[1], "All cards");
+      // Nothing that starts like it: the closest names too, as if it was a typo.
+      if (![...sure, ...rest].some(h => h.good)) {
+        for (const h of all.filter(h => h.close).slice(0, 6)) add(h.it[0], h.it[1], "Did you mean");
+        for (const h of yours.filter(h => h.close).slice(0, 3)) add(h.it.name, "", "Did you mean");
       }
-      const extra = q.length >= 2 ? [{ kind: "Everything else", label: `Look up “${input.value.trim()}”`, desc: "Every Commander card, with Canadian prices", href: "/cards?q=" + encodeURIComponent(input.value.trim()), icon: "cards", s: .1 }] : [];
-      items = [...own, ...pages.filter(p => p.s), ...acts.filter(a => a.s), ...extra];
-      if (!q) items = [...acts.filter(a => a.s), ...pages];
+      return out;
+    }
+    // "FRA 419": yours at once, then every printing with that number, from Scryfall.
+    function findNumber(nq) {
+      const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase(), key = `${nq.set}|${nq.cn}`.toLowerCase(), out = [], had = new Set();
+      if (nq.cn) for (const c of copies) {
+        if (!same(c.number, nq.cn) || nq.set && !same(c.set, nq.set) || had.has(c.set + c.number) || out.length >= 6) continue;
+        had.add(c.set + c.number);
+        out.push({ ...ownRow(mine(c.name), "Your cards"), desc: `${c.set} #${c.number}`, end: money(c.price), image: small(c.image), big: c.image });
+      }
+      if (prints.key === key) for (const h of prints.cards.slice(0, 8)) {
+        if (!had.has(h.set + h.number)) out.push({ ...cardRow(h.name, "", "Printings"), desc: `${h.set} #${h.number} · ${h.set_name}`, image: printed(h, "small"), big: printed(h, "normal") });
+      } else {
+        clearTimeout(printsT);
+        printsT = setTimeout(() => fetch(`/api/cards/number?set=${encodeURIComponent(nq.set)}&cn=${encodeURIComponent(nq.cn)}`).then(r => r.ok ? r.json() : null).catch(() => null).then(js => {
+          const now = F.number(input.value);
+          if (now && `${now.set}|${now.cn}`.toLowerCase() === key) { prints = { key, cards: js?.cards || [] }; if (!el.hidden) render(); }
+        }), 300);
+      }
+      return out;
+    }
+    function render() {
+      const raw = input.value.trim(), q = norm(raw), nq = F.number(raw);
+      const pages = PAGES.filter(p => !blocked.has(p.key)).map(p => ({ kind: "Pages", label: p.label, desc: p.desc, href: p.href, icon: p.key, s: q ? Math.max(score(p.label, q), score(p.desc, q) && .5) : 1 })).filter(p => p.s).sort((a, b) => q ? b.s - a.s : 0);
+      const acts = ACTIONS.filter(a => !(window.SortRManage?.who && a.to?.startsWith("/scan"))).map(a => ({ kind: "Actions", ...a, href: a.to, s: q ? Math.max(score(a.label, q), score(a.words, q) && .8) : (a.to === "/scan" || a.run ? 1 : 0) })).filter(a => a.s);
+      if (!q) items = [...recent().slice(0, 5).map(n => mine(n) ? ownRow(mine(n), "Recent cards") : cardRow(n, "", "Recent cards")), ...acts, ...pages];
+      else {
+        const found = [], look = encodeURIComponent(raw), filter = F.isFilter(raw) && !nq;
+        const more = { kind: "Everything else", label: filter ? `Search every card for “${raw}”` : `See every match for “${raw}”`, desc: "Card lookup, with Canadian prices and filters", href: "/cards?q=" + look, icon: "cards" };
+        if (q.length > 1 && !filter) {
+          if (nq) found.push(...findNumber(nq));
+          found.push(...findCards(raw).filter(c => !nq || c.kind !== "Did you mean"));
+          if (decks) found.push(...F.search(decks, raw).filter(h => !h.close).slice(0, 4).map(({ it }) => ({ kind: "Your decks", label: it.name, own: true, desc: "Open the deck", icon: "decks", href: "/decks?open=" + encodeURIComponent(it.id) })));
+          if (sets) {
+            const code = sets.items.filter(x => F.key(x.it[0]) === F.key(raw)).map(x => x.it), byName = F.search(sets, raw).filter(h => !h.close).map(h => h.it).filter(x => !code.includes(x));
+            found.push(...[...code, ...byName].slice(0, 3).map(([c, name]) => ({ kind: "Sets", label: name, own: true, desc: c, icon: "sets", href: "/sets#" + encodeURIComponent(c) })));
+          }
+        }
+        // A page's own name typed out ("rules", "coll") goes before the cards.
+        const first = pages.filter(p => { const l = norm(p.label); return l === q || q.length > 3 && l.startsWith(q) && !(found[0] && F.key(found[0].label).startsWith(F.key(raw))); });
+        items = [...(filter ? [more] : []), ...first, ...found, ...pages.filter(p => !first.includes(p)), ...acts, ...(q.length > 1 && !filter ? [more, { kind: "Everything else", label: `Look up “${raw}” in the rules`, desc: "The rulebook, and what every keyword means", href: "/rules?q=" + look, icon: "rules" }] : [])];
+      }
       sel = Math.min(sel, Math.max(0, items.length - 1));
       let kind = null;
       listEl.innerHTML = items.length ? items.map((it, i) => {
         const h = it.kind !== kind ? `<h4>${it.kind}</h4>` : ""; kind = it.kind;
-        const pic = it.image !== undefined ? `<span class="cmdk-thumb">${it.image ? `<img src="${esc(it.image)}" alt="" loading="lazy">` : ""}</span>` : `<span class="cmdk-ico">${icon(it.icon)}</span>`;
-        return `${h}<a class="cmdk-item" role="option" id="cmdk-opt-${i}" data-i="${i}" href="${esc(it.href || "#")}"${i === sel ? ' aria-selected="true"' : ""}>${pic}<span class="cmdk-txt"><b>${esc(it.label)}</b><small>${esc(it.desc || "")}</small></span>${it.end ? `<em>${esc(it.end)}</em>` : `<i class="cmdk-go">${icon("enter")}</i>`}</a>`;
+        const pic = it.image !== undefined ? `<span class="cmdk-thumb">${it.image ? `<img src="${esc(it.image)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</span>` : `<span class="cmdk-ico">${icon(it.icon)}</span>`;
+        return `${h}<a class="cmdk-item" role="option" id="cmdk-opt-${i}" data-i="${i}" href="${esc(it.href || "#")}"${i === sel ? ' aria-selected="true"' : ""}>${pic}<span class="cmdk-txt"><b${it.card || it.own ? " data-raw" : ""}>${esc(it.label)}</b><small>${esc(it.desc || "")}</small></span>${it.end ? `<em>${esc(it.end)}</em>` : `<i class="cmdk-go">${icon("enter")}</i>`}</a>`;
       }).join("") : `<p class="cmdk-empty">Nothing matches “${esc(input.value)}”.</p>`;
       listEl.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
       showSel();
@@ -404,10 +472,26 @@
     function showSel() {
       if (items[sel] && listEl.querySelector("#cmdk-opt-" + sel)) input.setAttribute("aria-activedescendant", "cmdk-opt-" + sel);
       else input.removeAttribute("aria-activedescendant");
+      showCard();
+    }
+    // Where there's room, the highlighted card's picture, big enough to read.
+    function showCard() {
+      clearTimeout(viewT);
+      const it = items[sel], on = !!input.value.trim() && items.some(x => x.card);
+      view.hidden = !on;
+      if (!on || !it?.card || !view.offsetParent) return;
+      if (view.dataset.big === it.big) return;
+      viewT = setTimeout(() => {
+        const c = mine(it.card);
+        view.dataset.big = it.big;
+        view.innerHTML = `<img src="${esc(it.big)}" alt=""><b data-raw>${esc(it.card)}</b><small>${own ? (c ? `You own ${c.qty}` : "You don't own this") : ""}</small>`;
+        view.querySelector("img").onerror = e => e.target.remove();
+      }, view.dataset.big ? 140 : 0);
     }
     function go(i) {
       const it = items[i]; if (!it) return;
       close();
+      if (it.card) try { localStorage.setItem("mtg-cards-recent", JSON.stringify([it.card, ...recent().filter(x => x !== it.card)].slice(0, 8))); } catch (e) { }
       if (it.run) it.run();
       else if (it.href) {
         // Only the part after # changing doesn't load the page, and the pages read it as they
@@ -421,11 +505,15 @@
     function open() {
       if (!el.hidden) return;
       last = document.activeElement;
-      el.hidden = false; input.value = ""; sel = 0; render(); loadCards();
+      el.hidden = false; input.value = ""; sel = 0; delete view.dataset.big; view.innerHTML = ""; load(); render(); fitScreen();
       requestAnimationFrame(() => input.focus());
     }
     function close() { el.hidden = true; last?.focus?.({ preventScroll: true }); }
-    input.addEventListener("input", () => { sel = 0; render(); });
+    // A phone's keyboard covers half the results: the box ends above it.
+    const vv = window.visualViewport;
+    function fitScreen() { if (vv && !el.hidden) el.style.setProperty("--seen", Math.round(vv.height) + "px"); }
+    vv?.addEventListener("resize", fitScreen);
+    input.addEventListener("input", () => { sel = 0; render(); listEl.scrollTop = 0; });
     input.addEventListener("keydown", e => {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();

@@ -190,6 +190,25 @@ def names() -> set[str]:
     return {c["n"].lower() for c in data.get("cards", [])}
 
 
+_named: tuple = (None, [])
+
+
+def by_popularity() -> list[list[str]]:
+    """[name, type] of every card, the most played first: what the search at the top of the
+    pages looks through (webui/find.js). A small part of the database, so it loads fast."""
+    global _named
+    try:
+        stat = db_file().stat()
+        stamp = db_file(), stat.st_mtime_ns, stat.st_size
+        if _named[0] != stamp:
+            data = json.loads(db_file().read_text(encoding="utf-8"))
+            cards = sorted(data.get("cards", []), key=lambda c: c.get("e") or 10 ** 6) + data.get("others", [])
+            _named = stamp, [[c["n"], c.get("t", "")] for c in cards]
+    except (OSError, ValueError):
+        return []
+    return _named[1]
+
+
 def send(request_headers):
     """The Flask response for /api/carddb: the gzipped file when the browser takes gzip."""
     from flask import jsonify, send_file

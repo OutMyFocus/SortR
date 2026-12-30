@@ -259,11 +259,19 @@
     gain: (a, b) => (b.gain ?? -1e9) - (a.gain ?? -1e9),
     loss: (a, b) => (a.gain ?? 1e9) - (b.gain ?? 1e9),
   };
+  let typo = false;      // nothing by that name: showing the closest ones
   function filtered() {
     const q = $("q").value.trim().toLowerCase(), f = id => $(id).value;
     const min = parseFloat(f("fMin")), max = parseFloat(f("fMax"));
+    // Its name, set, number or place, words in any order; with nothing found, names a typo away.
+    const F = window.SortRFind, words = c => `${c.name} ${c.set} ${c.set_name} #${c.number} ${c.number} ${(c.places || []).map(w => w.place).join(" ")}`;
+    let hits = null; typo = false;
+    if (q) {
+      hits = new Set(data.cards.filter(c => { const t = words(c); return t.toLowerCase().includes(q) || !q.includes("#") && F.key(q) && F.has(F.key(t), q); }));
+      if (!hits.size) { hits = new Set(F.search(F.index(data.cards, c => c.name), q).map(h => h.it)); typo = hits.size > 0; }
+    }
     return data.cards.filter(c =>
-      (!q || `${c.name} ${c.set} ${c.set_name} #${c.number} ${c.number} ${(c.places || []).map(w => w.place).join(" ")}`.toLowerCase().includes(q)) &&
+      (!hits || hits.has(c)) &&
       (!f("fColor") || c.color === f("fColor")) && (!f("fRarity") || c.rarity === f("fRarity")) &&
       (!f("fSet") || c.set === f("fSet")) && (!f("fBin") || String(c.bin) === f("fBin")) &&
       (!f("fTag") || (c.tags || []).includes(f("fTag"))) && (!f("fPlace") || inPlace(c, f("fPlace"))) && (!f("fCond") || c.condition === f("fCond")) &&
@@ -334,7 +342,7 @@
     const active = FILTER_IDS.some(id => $(id).value);
     renderChips();
     const cards = shown.reduce((n, c) => n + c.qty, 0), value = shown.reduce((v, c) => v + (c.value || 0), 0);
-    $("showing").textContent = data.cards.length ? (active ? `Showing ${cards.toLocaleString()} of ${data.summary.cards.toLocaleString()} cards · ${money(value)}` : `${cards.toLocaleString()} cards · ${money(value)}`) : "";
+    $("showing").textContent = typo && shown.length ? "No card by that name. Did you mean:" : data.cards.length ? (active ? `Showing ${cards.toLocaleString()} of ${data.summary.cards.toLocaleString()} cards · ${money(value)}` : `${cards.toLocaleString()} cards · ${money(value)}`) : "";
     for (const b of $("viewSeg").children) b.setAttribute("aria-pressed", b.dataset.v === prefs.view);
     const page = shown.slice(0, limit);
     $("results").classList.toggle("is-binder", prefs.view === "binder" && shown.length > 0);

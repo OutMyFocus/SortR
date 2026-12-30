@@ -15,13 +15,12 @@
     }
     return { terms, name: norm(words.join(" ")) };
   }
-  // "FRA 419", "#419", "cn:419", "s:fra", "fra#419": a printing search, answered by Scryfall.
-  function numberQuery(raw) {
-    const t = raw.trim(); let m;
-    if ((m = t.match(/^(?:s|set|e):([a-z0-9]{2,6})(?:\s+(?:cn:|#)?([0-9]+[a-z★]?))?$/i))) return { set: m[1], cn: m[2] || "" };
-    if ((m = t.match(/^(?:cn:|#)([0-9]+[a-z★]?)(?:\s+(?:s|set):([a-z0-9]{2,6}))?$/i))) return { set: m[2] || "", cn: m[1] };
-    if ((m = t.match(/^([a-z0-9]{2,6})\s*[ #-]\s*([0-9]+[a-z★]?)$/i)) && /[a-z]/i.test(m[1])) return { set: m[1], cn: m[2] };
-    return null;
+  const numberQuery = window.SortRFind.number;      // "FRA 419": a printing search, answered by Scryfall
+  // Names are matched by find.js (typos forgiven, words in any order), over every card, most played first.
+  let names = null;
+  function byName(q) {
+    names ||= window.SortRFind.index([...S.cards].sort((a, b) => (a.e || 1e6) - (b.e || 1e6)).concat(S.others || []), c => c.n);
+    return new Map(window.SortRFind.search(names, q).map(h => [h.it, h]));
   }
   const RAR = { c: "c", common: "c", u: "u", uncommon: "u", r: "r", rare: "r", m: "m", mythic: "m" };
   const cmp = (a, op, b) => op === "<" ? a < b : op === "<=" ? a <= b : op === ">" ? a > b : op === ">=" ? a >= b : a === b;
@@ -52,8 +51,10 @@
     if (fd) { const d = S.decks.find(x => x.id === fd); const ci = d && V.cmdCI(d); if (ci) allow = ci; }
     else if (k.colors.size) allow = new Set([...k.colors].filter(x => x !== "C"));
     const role = k.role && V.ROLEF[k.role]; const out = [];
+    const hits = q ? byName(q) : null; k.typo = !!q && hits.size > 0 && ![...hits.values()].some(h => !h.close);
     for (const c of [...S.cards, ...(S.others || [])]) {
-      if (q && !c._k.includes(q)) continue;
+      const hit = hits && hits.get(c);
+      if (hits && !hit) continue;
       if (c.x && (k.onlyCmd || k.cmd || allow)) continue;
       if (pq.terms.length && !pq.terms.every(t => termOk(c, t))) continue;
       if (role && !role(c)) continue;
@@ -64,7 +65,7 @@
       if (allow && ![...c.ci].every(x => allow.has(x))) continue;
       if (k.gc && !c.gc) continue;
       if (k.noGc && c.gc) continue;
-      if (k.noBan && c.b) continue;
+      if (k.noBan && c.b && !(hit && hit.good)) continue;      // (a banned card asked for by name still shows)
       if (kind && !c.t.split(" // ")[0].includes(kind)) continue;
       if (rar && c.r !== rar) continue;
       if (pow != null) { const pw = parseInt((c.pt || "").split("/")[0], 10); if (isNaN(pw) || pw < pow) continue; }
@@ -74,7 +75,7 @@
       out.push(c);
     }
     const s = $("kSort").value, rank = c => c.e || 1e6;
-    if (q && s === "pop") out.sort((a, b) => ((b._k === q) - (a._k === q)) || (b._k.startsWith(q) - a._k.startsWith(q)) || rank(a) - rank(b));
+    if (q && s === "pop") out.sort((a, b) => hits.get(b).s - hits.get(a).s);
     else if (s === "pop") out.sort((a, b) => rank(a) - rank(b));
     else if (s === "name") out.sort((a, b) => a.n.localeCompare(b.n));
     else if (s === "price") out.sort((a, b) => (V.priceOf(a.n) ?? 1e9) - (V.priceOf(b.n) ?? 1e9));
@@ -106,7 +107,7 @@
     if (nq) return renderNumber(nq);
     const list = matches(); last = list;
     const shown = Math.min(list.length, k.limit);
-    $("kSummary").innerHTML = `<b>${list.length.toLocaleString()}</b> ${list.length === 1 ? "card matches" : "cards match"}${list.length > shown ? ` · showing ${shown}` : ""}`;
+    $("kSummary").innerHTML = k.typo && list.length ? "No card has that name. Did you mean:" : `<b>${list.length.toLocaleString()}</b> ${list.length === 1 ? "card matches" : "cards match"}${list.length > shown ? ` · showing ${shown}` : ""}`;
     $("kResults").innerHTML = list.length ? list.slice(0, shown).map(c => row(c)).join("") : '<p class="results-empty">No cards match. Loosen a filter, or press Clear filters.</p>';
     $("kMoreRes").hidden = list.length <= shown;
   }
@@ -247,7 +248,8 @@
     $("kFor").innerHTML = '<option value="">Fits any deck</option>' + S.decks.filter(d => d.commander).map(d => `<option value="${esc(d.id)}">Fits ${esc(d.name)}</option>`).join("");
     await V.loadCards((text, pct) => { $("kSummary").textContent = pct != null ? `${text}, ${pct}%` : text; });
     $("kStatus").textContent = S.cards ? `${(S.cards.length + (S.others || []).length).toLocaleString()} cards${S.caDate ? ` · Canadian Near Mint prices from ${S.caDate} (Face to Face Games first, then 401 Games, The Mythic Store, Hobbiesville, and the Montreal stores Card Brawlers and L'Univers de la Carte)${window.sortrCurrency && window.sortrCurrency !== "CAD" ? `, shown in ${window.sortrCurrency}` : ""}` : ""}` : "";
+    if (params.get("card") && !params.get("q")) $("kQ").value = params.get("card");
     render();
-    if (params.get("card")) show(params.get("card"));
+    if (params.get("card")) { show(params.get("card")); if (matchMedia("(max-width: 860px)").matches) $("kDetail").scrollIntoView({ block: "start" }); }
   })().catch(e => toast(e.message));
 })();

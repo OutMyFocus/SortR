@@ -8,7 +8,7 @@
 const KEPT = "sortr-kept-1", FILES = "sortr-files-1", PICS = "sortr-pics-1";
 const PAGES = ["/", "/collection", "/decks", "/play", "/cards", "/rules", "/games", "/wishlist", "/sealed"];
 const DATA = ["/api/me", "/api/home", "/api/collection", "/api/sources", "/api/decks", "/api/decks/allocation", "/api/vault",
-  "/api/vault/prices", "/api/carddb", "/api/rules", "/api/keywords", "/api/games", "/api/wishlist", "/api/sealed", "/api/trades",
+  "/api/vault/prices", "/api/carddb", "/api/cards/names", "/api/rules", "/api/keywords", "/api/games", "/api/wishlist", "/api/sealed", "/api/trades",
   "/api/collection/members", "/api/review/count", "/api/system/cards"];
 const ASKS = ["/api/decks/check", "/api/decks/tokens"];     // asked with a POST, but only questions: kept by what was asked
 const MOST_PICS = 700, MOST_DECKS = 40;

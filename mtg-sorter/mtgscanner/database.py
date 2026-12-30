@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config
+from . import config, name_search
 
 log = logging.getLogger(__name__)
 
@@ -399,12 +399,58 @@ class Matcher:
         return hit
 
     def search(self, text: str, limit: int = 24) -> list[Card]:
-        """Cards whose name contains the text, for picking the right card by hand."""
+        """Cards for picking the right one by hand, best first: by name, forgiving about
+        accents, apostrophes, word order and typos (name_search.py), by name and set code
+        ("sol ring cmm"), or by set code and number ("FRA 419")."""
+        text = " ".join(str(text or "").split())
+        out: dict[str, Card] = {}
+        if m := name_search.NUMBER.fullmatch(text):
+            out = {c.id: c for c in self._numbered(m[1], m[2])}
+        names = self._names_index()
+        found, code = names.find(text), ""
+        if not found and " " in text:
+            front, last = text.rsplit(" ", 1)
+            if last.upper() in self._set_codes():
+                found, code = names.find(front) or names.close(front), last.lower()
+        if not found and not out:
+            found = names.close(text)
+        # (each name has a printing or more, so the first `limit` names are enough, unless
+        # only one set's are wanted)
+        for card in self._named(found[:300] if code else found[:limit]):
+            if not code or card.set_code.lower() == code:
+                out.setdefault(card.id, card)
+        return list(out.values())[:limit]
+
+    def _named(self, names: list[str]) -> list[Card]:
+        """Every printing of these cards, in the names' order."""
+        marks, place = ",".join("?" * len(names)), {n: i for i, n in enumerate(names)}
         with self._lock:
-            ids = [r[0] for r in self.conn.execute(
-                "SELECT id FROM cards WHERE name LIKE ? ORDER BY name LIKE ? DESC, name, set_code LIMIT ?",
-                (f"%{text}%", f"{text}%", limit))]
-        return [self.get_card(i) for i in ids]
+            rows = self.conn.execute(f"SELECT {_COLUMNS} FROM cards WHERE name IN ({marks}) "
+                                     f"UNION SELECT {_COLUMNS} FROM extra_cards WHERE name IN ({marks})", names * 2).fetchall()
+        return sorted((Card(*r) for r in rows), key=lambda c: (place[c.name], c.set_code, c.collector_number))
+
+    def _numbered(self, set_code: str, number: str) -> list[Card]:
+        with self._lock:
+            rows = self.conn.execute(
+                " UNION ".join(f"SELECT {_COLUMNS} FROM {table} WHERE lower(set_code) = ? AND lower(collector_number) = ?"
+                               for table in ("cards", "extra_cards")), (set_code.lower(), number.lower()) * 2).fetchall()
+        return [Card(*r) for r in rows]
+
+    def _set_codes(self) -> set[str]:
+        self._names_index()
+        return self.__dict__["_found_by"][2]
+
+    def _names_index(self) -> "name_search.Names":
+        """Every card name ready to search, made again when cards were added since."""
+        with self._lock:
+            now = self.conn.execute("SELECT (SELECT count(*) FROM cards), (SELECT count(*) FROM extra_cards)").fetchone()
+        kept = self.__dict__.get("_found_by")
+        if kept is None or kept[0] != now:
+            with self._lock:
+                names = [r[0] for r in self.conn.execute("SELECT name FROM cards UNION SELECT name FROM extra_cards")]
+                sets = {r[0] for r in self.conn.execute("SELECT upper(set_code) FROM cards UNION SELECT upper(set_code) FROM extra_cards")}
+            kept = self.__dict__["_found_by"] = now, name_search.Names(names), sets
+        return kept[1]
 
     def printings(self, name: str) -> list[Card]:
         """Every printing of this exact card name in the database."""
