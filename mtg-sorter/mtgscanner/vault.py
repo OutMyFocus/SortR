@@ -401,7 +401,8 @@ def _is_printing(card, c: dict) -> bool:
 def to_rows(scanner, cards: list[dict], source: str, added: str, found: list | None = None) -> list[dict]:
     """collection.csv rows for imported cards ({n, q, set, cn, f, pr}), each filled in from
     the card it is (its picture, rarity and colors come with that). `found`: settle()'s
-    cards for them, when the caller has asked already."""
+    cards for them, when the caller has asked already. A card marked `sure` keeps its own
+    Scryfall ID when nobody could be asked about it (the decks sold in a box)."""
     live = getattr(scanner, "live", None)
     if found is None:
         found = settle(scanner, cards)[0]
@@ -413,7 +414,7 @@ def to_rows(scanner, cards: list[dict], source: str, added: str, found: list | N
         foil = bool(c.get("f"))
         row = {"Name": c["n"], "Quantity": max(1, int(c.get("q") or 1)), "Set code": (c.get("set") or "").upper(),
                "Set name": "", "Collector number": str(c.get("cn") or ""), "Foil": "foil" if foil else "normal",
-               "Rarity": "", "Scryfall ID": "", "Price CAD": "", "Price source": "", "Bin": "",
+               "Rarity": "", "Scryfall ID": c["sid"] if c.get("sure") else "", "Price CAD": "", "Price source": "", "Bin": "",
                "Scanned at": when, "Source": source}
         if card is not None:
             row.update({"Name": card.name, "Set code": card.set_code.upper(), "Set name": card.set_name,
@@ -757,6 +758,32 @@ def unique_source(rows: list[dict], name: str) -> str:
     while f"{name} ({n})" in taken:
         n += 1
     return f"{name} ({n})"
+
+
+def add_source(scanner, cards: list[dict], name: str, notes: Notes | None = None, skip_unknown: bool = False) -> dict:
+    """Put cards ({n, q, set, cn, f, sid...}) in the collection as a source of their own."""
+    notes = Notes() if notes is None else notes
+    found, unknown = settle(scanner, cards, notes, "import")
+    left_out = sum(1 for n in notes if n["left_out"])
+    if skip_unknown and unknown:
+        left_out += len(unknown)
+        keep = [i for i in range(len(cards)) if i not in unknown]
+        cards, found = [cards[i] for i in keep], [found[i] for i in keep]
+        if not cards:
+            raise ValueError("None of these rows is a card SortR or Scryfall knows, so nothing was imported")
+    with scanner.lock:
+        rows = read_rows(accounts.collection_csv())
+    name = unique_source(rows, name)
+    new = to_rows(scanner, cards, name, "", found)
+    with scanner.lock, COLLECTION_LOCK:
+        append_rows(accounts.collection_csv(), new)
+        rows = read_rows(accounts.collection_csv())
+    forget_index(scanner.matcher)       # (tens of megabytes on every card: only an import needs it)
+    _price_soon(scanner, [r["Scryfall ID"] for r in new if r["Scryfall ID"]])
+    return {"source": name, "cards": sum(c["q"] for c in cards), "sources": sources(rows),
+            "left_out": left_out,                                    # rows that weren't added
+            "by_name": sum(1 for card in found if card is None),     # added without a known card
+            "other_printing": sum(1 for n in notes if n["kind"] in ("printing", "mixed"))}
 
 
 # --- Importing everything from Commander Vault ------------------------------------------------
@@ -1451,27 +1478,10 @@ def add_vault_routes(app, scanner, web_dir, weekly: Weekly | None = None):
                 return jsonify({"error": "No row of this file is left out"}), 404
             return Response(text, mimetype="text/csv" if file_name.endswith(".csv") else "text/plain",
                             headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
-        found, unknown = settle(scanner, cards, notes, "import")
-        left_out = sum(1 for n in notes if n["left_out"])
-        if js.get("skip_unknown") is True and unknown:
-            left_out += len(unknown)
-            keep = [i for i in range(len(cards)) if i not in unknown]
-            cards, found = [cards[i] for i in keep], [found[i] for i in keep]
-            if not cards:
-                return jsonify({"error": "None of these rows is a card SortR or Scryfall knows, so nothing was imported"}), 400
-        with scanner.lock:
-            rows = read_rows(accounts.collection_csv())
-        name = unique_source(rows, js.get("name"))
-        new = to_rows(scanner, cards, name, "", found)
-        with scanner.lock, COLLECTION_LOCK:
-            append_rows(accounts.collection_csv(), new)
-            rows = read_rows(accounts.collection_csv())
-        forget_index(scanner.matcher)       # (tens of megabytes on every card: only an import needs it)
-        _price_soon(scanner, [r["Scryfall ID"] for r in new if r["Scryfall ID"]])
-        return jsonify({"source": name, "cards": sum(c["q"] for c in cards), "sources": sources(rows),
-                        "left_out": left_out,                                    # rows that weren't added
-                        "by_name": sum(1 for card in found if card is None),     # added without a known card
-                        "other_printing": sum(1 for n in notes if n["kind"] in ("printing", "mixed"))})
+        try:
+            return jsonify(add_source(scanner, cards, js.get("name"), notes, js.get("skip_unknown") is True))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
 
     @app.post("/api/sources/remove")
     def sources_remove():

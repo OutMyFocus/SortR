@@ -736,6 +736,7 @@ PRIVATE_FILES = ["machine_key", "users.json", "pin.json", "push_keys.json"]
 # Also kept in data/, and left out on purpose: each is made again by itself, or only says
 # how things stood a moment ago.
 NOT_BACKED_UP = {
+    "list.json": "every deck sold in a box: fetched again each week",
     "tables.json": "the shared games going on right now; a finished one is in games.json",
     "session_cleared.json": "which cards were cleared off the Scanner page's session list",
     "carddb.json": "every card's rules text: the weekly job downloads it again",

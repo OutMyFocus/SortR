@@ -112,7 +112,9 @@ software that runs it, the Raspberry Pi electronics, and some changed parts such
 - **Upgrade path**: which card to cut, which to add, why, and the price, from three quick swaps to a full tune-up.
 - **Builds Commander decks from the cards you already have**, best first.
 - Checks the mana, the curve, the format's rules and the Commander bracket, finds combos, and shows every token the deck makes.
-- Deals a test hand, keeps earlier versions of the list, and shares a deck with a link.
+- **Play it by yourself**: hands, turns, tokens, counters and your commander, with an undo.
+- **Bought a deck?** Find it by name and all its cards are in your collection, the right printings. Archidekt links open too.
+- Keeps earlier versions of the list, and shares a deck with a link.
 
 <details>
 <summary><b>See decks built from your own cards</b></summary>

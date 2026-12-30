@@ -251,19 +251,29 @@ Then open **http://localhost:5000** in your browser. You get:
   format and how much of it you own. The open deck shows its name and numbers, then one tab
   at a time: **Cards** (as pictures, a list, or by type, where cards are added and removed),
   **Tokens** (a picture of every token the deck makes, with the cards that make it),
-  **Checks**, **Upgrades**, **Test hand** and **Text** (the list itself, to paste or edit).
+  **Checks**, **Upgrades**, **Practice** and **Text** (the list itself, to paste or edit).
+  **Practice** plays the deck by yourself: draw a hand (with the odds of a good one, and
+  mulligans that put cards on the bottom), then play it out turn by turn. Tap a card to see
+  what it says and what it can do (play, tap, counters, graveyard, exile, copy); tap it twice
+  to play or tap it straight away. It makes the deck's own tokens or any other, keeps the
+  commander's tax, searches and mills the library, and **Undo** takes back up to 80 steps.
+  **Get a deck** finds any deck sold in a box since 1993, Commander decks and Secret Lairs
+  included (from [MTGJSON](https://mtgjson.com)). **I bought it** adds all its cards to your
+  collection, each as the printing in the box and foil where it's foil, and saves the deck;
+  they're one source on the Collection page, so they can be taken out again in one go. Paste
+  an Archidekt link there to open that deck. (Moxfield turns other apps away: copy the list
+  there and paste it.) What it fetched is kept in `data/precons/`.
   A 60-card deck (40 or more, no commander) gets the deck builder too, with its own checks: deck
   size, sideboard of 15 at most, 4 copies at most, and which formats (Standard, Pioneer, Modern,
   Legacy, Vintage, Pauper) every card is legal in.
   A Commander deck (one with a `Commander` line, or 90+ cards) also gets the deck builder:
   deck checks (size, singleton, color identity, lands, ramp, draw, removal), the mana curve,
-  Canadian prices, which cards you own, need to buy or proxy, suggestions that fit, a playtest
-  hand, a game guide when there is one, and **Copy shopping list**.
+  Canadian prices, which cards you own, need to buy or proxy, suggestions that fit, a game guide when there is one, and **Copy shopping list**.
   **What it's made of** counts the deck's card types, and for a Commander deck its lands, ramp,
   card draw, removal and board wipes next to the number most decks aim for. From two colors
   up, **Mana by color** puts each color's share of the mana symbols on your spells next to
   its share of the lands, mana rocks and mana creatures that make it, and says how many
-  sources a color is short by. The test hand shows the cards' pictures.
+  sources a color is short by.
   Each time a saved deck's cards change, the list from before is kept: **N earlier
   versions** in the open deck's top lists them, each with the cards it would bring back or
   take out, and **Bring back** makes one the deck again (the list it replaces is kept too).

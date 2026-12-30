@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/static/decks.css">
   <link rel="stylesheet" href="/static/extras.css">
   <link rel="stylesheet" href="/static/vault.css">
+  <link rel="stylesheet" href="/static/practice.css">
   <script src="/static/look.js"></script>
 </head>
 <body>
@@ -50,7 +51,7 @@
 
   <main class="coll decks">
     <section class="panel shelf" aria-labelledby="shelfTitle">
-      <div class="panel-head"><h3 id="shelfTitle">Your decks</h3><button class="btn ghost small-btn" id="newDeck"><svg><use href="#i-plus" /></svg>New deck</button></div>
+      <div class="panel-head"><h3 id="shelfTitle">Your decks</h3><button class="btn ghost small-btn" id="getDeck" data-needs="edit" aria-haspopup="dialog">Get a deck</button><button class="btn ghost small-btn" id="newDeck"><svg><use href="#i-plus" /></svg>New deck</button></div>
       <div class="shelf-grid" id="savedDecks"></div>
     </section>
 
@@ -72,7 +73,7 @@
       <p class="warn-line" id="rUnknown" hidden></p>
 
       <div class="seg deck-tabs" id="deckTabs" role="group" aria-label="Parts of this deck" hidden>
-        <button data-tab="cards" aria-pressed="true">Cards</button><button data-tab="tokens" aria-pressed="false">Tokens <span class="tab-n" id="tokCount"></span></button><button data-tab="checks" aria-pressed="false">Checks</button><button data-tab="upgrades" aria-pressed="false">Upgrades</button><button data-tab="test" aria-pressed="false">Test<span class="tab-more"> hand</span></button><button data-tab="list" aria-pressed="false">Text</button>
+        <button data-tab="cards" aria-pressed="true">Cards</button><button data-tab="tokens" aria-pressed="false">Tokens <span class="tab-n" id="tokCount"></span></button><button data-tab="checks" aria-pressed="false">Checks</button><button data-tab="upgrades" aria-pressed="false">Upgrades</button><button data-tab="test" aria-pressed="false">Practice</button><button data-tab="list" aria-pressed="false">Text</button>
       </div>
 
       <div class="deck-pane" data-pane="cards" hidden>
@@ -164,11 +165,16 @@
       </div>
 
       <div class="deck-pane" data-pane="test" hidden>
-        <div class="panel" style="padding: var(--pad)">
-          <div class="panel-head"><h3>Draw a test hand</h3><span class="sub" id="ptOdds"></span></div>
-          <div class="toolbar"><button class="btn primary" id="ptNew">New hand</button><button class="btn ghost" id="ptMull">Mulligan</button><button class="btn ghost" id="ptDraw">Draw a card</button><span class="sub" id="ptInfo"></span></div>
-          <div class="hand" id="ptHand"></div>
-          <p class="sub" id="ptBottom"></p>
+        <div class="panel pg">
+          <div class="panel-head"><h3>Play it by yourself</h3><span class="sub" id="ptOdds"></span></div>
+          <div id="pgStart"><button class="btn primary" id="pgNew">Draw a hand</button><p class="sub">Mulligan or keep, then play it out turn by turn: lands, spells, tokens, counters and your commander.</p></div>
+          <div id="pgBoard" hidden>
+            <div class="pg-bar" id="pgBar"></div>
+            <div class="pg-table"><div class="pg-field" id="pgField"></div><div class="pg-side" id="pgSide"></div></div>
+            <div class="pg-look" id="pgLook" hidden></div>
+            <div class="pg-act" id="pgAct" hidden></div>
+            <div class="pg-hand" id="pgHand" aria-label="Your hand"></div>
+          </div>
         </div>
       </div>
 
@@ -289,11 +295,19 @@ For a Commander deck, put the commander under a Commander line."></textarea>
     </div>
   </div>
 
+  <dialog class="gd" id="gdBox" aria-labelledby="gdTitle">
+    <div class="panel-head"><h3 id="gdTitle">Get a deck</h3><button type="button" class="btn ghost small-btn" id="gdShut">Close</button></div>
+    <form id="gdForm"><input class="field" id="gdFind" autocomplete="off" spellcheck="false" placeholder="A deck you bought, or an Archidekt link" aria-label="Search the decks sold in a box, or paste an Archidekt link"></form>
+    <div id="gdBody" aria-live="polite"></div>
+  </dialog>
+
   <div class="toast" id="toast" hidden><svg><use href="#i-check" /></svg><span id="toastText"></span></div>
   <script src="/static/common.js"></script>
   <script src="/static/decks.js"></script>
   <script src="/static/vault.js"></script>
+  <script src="/static/practice.js"></script>
   <script src="/static/builder.js"></script>
+  <script src="/static/getdeck.js"></script>
   <script src="/static/upgrades.js"></script>
   <script src="/static/combos.js"></script>
   <script src="/static/tokens.js"></script>

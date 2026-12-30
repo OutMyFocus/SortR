@@ -439,11 +439,6 @@ body.modal-open { overflow: hidden; }
 .deck-pane .browse > .sub:empty { display: none; }
 .deck-pane .browse > .deck-pics, .deck-pane .browse > .table-wrap { margin-top: 14px; }
 .deck-table .nm.cardlink { font-weight: 600; text-decoration: none; }
-/* The test hand as card pictures, like a hand on the table. */
-.hand.pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; max-width: 1040px; }
-.hcard.pic { padding: 0; min-width: 0; border: 0; background: var(--raised); border-radius: 4.75% / 3.4%; overflow: hidden; aspect-ratio: 488 / 680; cursor: pointer; }
-.hcard.pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.hcard.pic[aria-pressed="true"] { outline: 3px solid var(--bad); outline-offset: 2px; filter: saturate(.5) brightness(.75); }
 /* What the deck is made of: card types, and the jobs a Commander deck needs. */
 .makeup { padding: var(--pad); }
 .mk-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 18px 32px; }
@@ -492,7 +487,6 @@ body.modal-open { overflow: hidden; }
   .deck-hero.has-art::before { background-size: 100% auto; opacity: .26; -webkit-mask-image: linear-gradient(180deg, #000, transparent 70%); mask-image: linear-gradient(180deg, #000, transparent 70%); }
   .deck-tabs button { flex: 1 0 auto; padding: 9px 6px; }
   .deck-tabs .tab-more { display: none; }   /* six tabs fit across a phone */
-  .hand.pics { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .mk-cols { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .deck-pane .toolbar .actions { margin-left: 0; width: 100%; }
   .deck-pane .toolbar .actions .btn { flex: 1 1 auto; }

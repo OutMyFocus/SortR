@@ -3,14 +3,15 @@
 // checks the deck as you go (Commander:
 // 100 cards, colors, duplicates, banned cards, Game Changers; 60-card decks: size, 4
 // copies, sideboard, the formats it's legal in), draws the mana curve, prices
-// it in Canadian dollars, groups the cards by type, and deals test hands. Its buttons
+// it in Canadian dollars and groups the cards by type (practice.js plays it out). Its buttons
 // change the list in the box, and save the deck if it's already saved.
 (() => {
   const { $, esc, toast, copy } = MTG;
   const V = VAULT, { S, norm, cad } = V;
-  let deck = null, pt = null, sug = [], sugIdx = -1, t, constructed = false;
+  let deck = null, sug = [], sugIdx = -1, t, constructed = false;
 
   const text = () => $("deckText").value;
+  const isLand = n => { const c = V.lookup(n); return c ? /Land/.test(c.t.split(" // ")[0]) : V.BASICS.has(norm(n)); };
   function read() { deck = V.parseDeck(text()); const saved = window.DECKS?.current(); deck.proxied = !!saved?.proxied; deck.guide = saved?.guide || ""; return deck; }
   // Make changes (V.editDeckText ops) to the list in the box. Only the lines that change
   // are touched, so set codes, foil marks, other sections and comments stay as they were.
@@ -29,7 +30,7 @@
     const looksCommander = !!deck.commander || size >= 90;
     // A 60-card (or 40-card Limited) deck gets the same tools with its own checks.
     constructed = !looksCommander && size >= 40;
-    // The Decks page shows the builder's tabs (checks, upgrades, test hand) only when they fit.
+    // The Decks page shows the builder's tabs (checks, upgrades, practice) only when they fit.
     const active = looksCommander || constructed;
     window.DECKS?.builder?.(active, looksCommander);
     if (!active) return;
@@ -46,7 +47,7 @@
     $("bProxy").parentElement.title = window.DECKS?.current() ? "Counts every card as owned, so nothing shows as missing or to buy" : "Save the deck first";
     $("bGuide").hidden = !deck.guide; if (deck.guide) { const m = window.SortRManage?.who; $("bGuide").href = deck.guide + (m ? "?account=" + encodeURIComponent(m.username) : ""); }
     $("bNote").textContent = S.cards ? "" : "Checks, the curve and card types need the card database. It downloads once, then stays in this browser.";
-    groups(ch.bad); curve(); makeup(); colors(); renderPt();
+    groups(ch.bad); curve(); makeup(); colors(); window.PRACTICE?.render();
     window.UPGRADES?.render(deck);
     window.COMBOS?.render(deck);
   }
@@ -89,7 +90,7 @@
     const all = [...V.cmds(deck).map(n => [n, 1]), ...deck.list], types = new Map(), jobs = new Map(); let total = 0, lands = 0;
     for (const [n, q] of all) {
       const c = V.lookup(n), k = V.typeOf(c); types.set(k, (types.get(k) || 0) + q); total += q;
-      if (isLand(n)) lands += q;   // every land, as the test hand counts them (an artifact land too)
+      if (isLand(n)) lands += q;   // every land, as practice counts them (an artifact land too)
       if (c) for (const [key] of JOBS) if (V.ROLEF[key](c)) jobs.set(key, (jobs.get(key) || 0) + q);
     }
     const most = Math.max(1, ...types.values());
@@ -189,44 +190,9 @@
   $("bSug").onmousedown = e => { const li = e.target.closest("li[data-i]"); if (li) { e.preventDefault(); pick(+li.dataset.i); } };
   $("bAdd").onblur = () => setTimeout(() => $("bSug").hidden = true, 150);
 
-  // ---------- playtest ----------
-  const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-  const comb = (n, k) => { if (k < 0 || k > n) return 0; let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; };
-  const library = () => deck.list.flatMap(([n, q]) => Array(q).fill(n));
-  const isLand = n => { const c = V.lookup(n); return c ? /Land/.test(c.t.split(" // ")[0]) : V.BASICS.has(norm(n)); };
-  function ptStart(mulls) { read(); const lib = shuffle(library()); pt = { lib, hand: lib.splice(0, 7), mulls, drawn: 0, bottom: new Set() }; renderPt(); }
-  function renderPt() {
-    const lib = library(), N = lib.length, L = lib.filter(isLand).length; let p = 0;
-    for (const k of [2, 3, 4, 5]) p += comb(L, k) * comb(N - L, 7 - k) / comb(N, 7);
-    $("ptOdds").textContent = N >= 7 ? `${L} lands in ${N} cards. A 7-card opener has 2 to 5 lands ${Math.round(p * 100)}% of the time.` : "";
-    if (!pt) { $("ptHand").innerHTML = ""; $("ptInfo").textContent = ""; $("ptBottom").textContent = ""; $("ptMull").disabled = $("ptDraw").disabled = true; return; }
-    $("ptMull").disabled = false; $("ptDraw").disabled = !pt.lib.length;
-    const lands = pt.hand.filter(isLand).length;
-    $("ptInfo").textContent = `${pt.hand.length} cards · ${lands} lands${pt.mulls ? ` · mulligan ${pt.mulls}: put ${pt.mulls} on the bottom` : ""}${pt.drawn ? ` · turn ${pt.drawn + 1}` : ""}`;
-    // Each card as its picture (the deck check knows them), or its name and type until then.
-    const pics = pt.hand.map(n => window.DECKS?.picture?.(n) || "");
-    $("ptHand").classList.toggle("pics", pics.some(Boolean));
-    $("ptHand").innerHTML = pt.hand.map((n, i) => {
-      const c = V.lookup(n), tip = pt.mulls ? "Tap to put it on the bottom" : esc(c ? c.o : ""), on = `data-pti="${i}" aria-pressed="${pt.bottom.has(i)}"`;
-      if (pics[i]) return `<button class="hcard pic" ${on} title="${esc(n)}${tip ? ": " + tip : ""}"><img src="${esc(pics[i].replace("version=grid", "version=thumb"))}" srcset="${esc(pics[i].replace("version=grid", "version=thumb"))} 146w, ${esc(pics[i])} 488w" sizes="(max-width: 640px) 23vw, 140px" alt="${esc(n)}"></button>`;
-      return `<button class="hcard${isLand(n) ? " land" : ""}" ${on} title="${tip}"><b>${esc(n)}</b><span class="t">${c ? V.mana(c.m) + " " + esc(c.t.split(" // ")[0]) : ""}</span></button>`;
-    }).join("");
-    $("ptBottom").textContent = pt.mulls ? (pt.bottom.size === pt.mulls ? "Ready. Those go to the bottom when you draw." : `Choose ${pt.mulls - pt.bottom.size} more to put on the bottom.`) : "";
-  }
-  $("ptNew").onclick = () => ptStart(0);
-  $("ptMull").onclick = () => ptStart((pt ? pt.mulls : 0) + 1);
-  $("ptDraw").onclick = () => {
-    if (!pt) return;
-    if (pt.mulls && pt.bottom.size) { pt.lib.push(...pt.hand.filter((_, i) => pt.bottom.has(i))); pt.hand = pt.hand.filter((_, i) => !pt.bottom.has(i)); pt.mulls = 0; pt.bottom = new Set(); }
-    if (pt.lib.length) { pt.hand.push(pt.lib.shift()); pt.drawn++; }
-    renderPt();
-  };
-  $("ptHand").onclick = e => { const b = e.target.closest("[data-pti]"); if (!b || !pt || !pt.mulls) return; const i = +b.dataset.pti; if (pt.bottom.has(i)) pt.bottom.delete(i); else if (pt.bottom.size < pt.mulls) pt.bottom.add(i); renderPt(); };
-
   // ---------- start ----------
-  $("deckText").addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { pt = null; render(); }, 300); });
-  document.addEventListener("deck-opened", () => { pt = null; render(); });
-  document.addEventListener("deck-checked", () => { if (pt) renderPt(); });   // the hand's pictures arrived
+  $("deckText").addEventListener("input", () => { clearTimeout(t); t = setTimeout(render, 300); });
+  document.addEventListener("deck-opened", render);
   (async () => {
     await Promise.all([V.loadPrices().catch(() => null), V.loadOwned().catch(() => null)]);
     render(); window.DECKS?.refresh?.();   // the shelf of decks can now say what you own

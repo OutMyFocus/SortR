@@ -1,5 +1,5 @@
 // The Decks page: your saved decks on a shelf, and the open deck in tabs (its cards, the
-// tokens they make, the checks, upgrades, a test hand, and the list as text). Paste a decklist to see what you
+// tokens they make, the checks, upgrades, a practice table, and the list as text). Paste a decklist to see what you
 // own, what's missing and what it costs. A saved deck keeps its earlier versions, and can
 // be shown to someone without an account through a link.
 (() => {
@@ -191,7 +191,7 @@
   }
   function setTab(t) {
     tab = t; syncTabs();
-    if ((tab === "cards" || tab === "test") && (stale || !result)) checkDeck();   // the test hand shows the cards' pictures
+    if ((tab === "cards" || tab === "test") && (stale || !result)) checkDeck();   // practice shows the cards' pictures
   }
   // A tab picked from far down a long one starts at its top, right under the tabs, instead
   // of wherever the page was (which can be past the end of a shorter tab).
@@ -439,7 +439,7 @@
       setTab("cards");
       return js.deck;
     },
-    // A card's picture, from the last check of this deck (for the test hand).
+    // A card's picture, from the last check of this deck (for practice).
     picture(name) {
       const k = String(name).toLowerCase();
       const x = (result?.lines || []).find(l => [l.name, l.asked, l.name.split(" // ")[0]].some(n => String(n).toLowerCase() === k));
@@ -449,7 +449,19 @@
     builder(on, commander) { builderOn = !!on; commanderDeck = !!commander; syncTabs(); },
     // Your cards, the prices or the card list arrived: the shelf and the top can say more.
     refresh() { vaultReady = true; renderDecks(); renderHero(); },
-    toDeck,
+    toDeck, discardOk,
+    // The shelf again, after a deck was saved somewhere else (getdeck.js), with that one open.
+    async open(id) {
+      took(await api("/api/decks"));
+      const d = decks.find(x => x.id === id); if (!d) return renderDecks();
+      currentId = d.id; $("deckName").value = d.name; $("deckText").value = d.text; result = null; stale = true;
+      renderDecks(); countLines(); document.dispatchEvent(new CustomEvent("deck-opened")); setTab("cards"); toDeck();
+    },
+    // A list from somewhere else, in the box to look at: nothing is saved yet.
+    look(name, text) {
+      currentId = null; $("deckName").value = name; $("deckText").value = text; result = null; stale = true;
+      renderDecks(); countLines(); document.dispatchEvent(new CustomEvent("deck-opened")); setTab("cards"); toDeck();
+    },
   };
 
   async function start() {

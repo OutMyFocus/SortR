@@ -70,6 +70,7 @@ from mtgscanner.library import add_collection_routes, lookup
 from mtgscanner.lights import Lights, add_lights_routes
 from mtgscanner.auto_straighten import AutoStraighten
 from mtgscanner.wishlist import add_wishlist_routes
+from mtgscanner.precons import add_precon_routes
 from mtgscanner.play import add_play_routes
 from mtgscanner.table import add_table_routes
 from mtgscanner.vault import add_vault_routes
@@ -2294,6 +2295,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_system_routes(app, scanner, machine, WEB)  # the /maintenance page
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
+    add_precon_routes(app, scanner)  # decks sold in a box, and an Archidekt link
     add_allocation_routes(app, scanner)  # which deck uses which copy, and what's still to buy
     add_upgrade_routes(app, scanner)  # the deck builder's upgrade path (EDHREC)
     add_combo_routes(app, scanner)  # the deck builder's combos (Commander Spellbook)
