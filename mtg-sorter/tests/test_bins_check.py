@@ -98,21 +98,6 @@ def test_lands_the_decks_play_are_pointed_out_and_the_fix_fills_the_decks(two_de
     assert drop(fixed, "Forest", filled) == 4
 
 
-def test_only_names_from_a_setup_that_is_gone_are_replaced(two_decks):
-    assert bins_check.better_names(sort_rules.default_rules()) == {}
-    rules = filling()
-    rules["names"].update({"1": "Mine", "2": "$1 - $10", "4": "For my decks", "5": "End bin"})
-    better = bins_check.better_names(rules)
-    assert "1" not in better and better["2"] == "Lands" and better["4"] == "Lands" and better["5"] == "Everything else"
-
-
-def test_a_bin_for_one_deck_is_named_after_it(two_decks):
-    rules = filling()
-    rules["rules"].insert(0, rule(2, [cond("finds", deck="zom", kinds=["nicer"])]))
-    rules["names"]["2"] = "$1 - $10"
-    assert bins_check.better_names(rules)["2"] == "For Zombies"
-
-
 def record(tmp, cards, **more):
     folder = tmp / "sort_runs" / "20261225-221844"
     folder.mkdir(parents=True)

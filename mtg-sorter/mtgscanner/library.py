@@ -208,7 +208,7 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
         w = g["where"].setdefault(place.lower(), [place, 0])
         w[1] += qty(r)
 
-    rules = sort_rules.load()   # once, not once a card
+    rules = sort_rules.no_trades(sort_rules.load())   # once, not once a card
     place = region.current()    # whose money and stores, the same
     counting = sort_rules.uses(rules, "copies")
     seen: dict[str, int] = {}

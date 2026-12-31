@@ -314,8 +314,8 @@ Then open **http://localhost:5000** in your browser. You get:
   **Build this deck** saves it and opens it in the deck builder to change anything.
 - **Good finds for your decks**: while cards are sorted (or scanned by hand), SortR says when one is a nicer copy than
   yours of a card a deck plays (special art, foil, or a real card for a proxy), a better card to swap into a Commander
-  deck and which card to take out for it, or a card a deck is missing. On the Bins page, **Good finds for my decks**
-  gives them a bin of their own. The owner can pick another member's decks in that rule too, to sort out
+  deck and which card to take out for it, or a card a deck is missing. On the Bins page, **Sort out something else**,
+  **Upgrades for decks** gives them a bin of their own. The owner can pick another member's decks in that rule too, to sort out
   cards that would help them; a card your own decks still need is never given away.
 - **Card lookup**: search every Commander card (the whole database is on the Pi, so it's
   instant), by name, text, type, color or set and number. Filter by role (ramp, draw, removal…),
@@ -454,6 +454,11 @@ python scan.py --image card1.jpg card2.jpg --save
   The doubt is the `Check` column of `collection.csv`, so it comes along from the Pi.
 - **Cards your decks share** (Decks page): which saved decks list the same card, whether you
   own a copy for each, and what is still to buy for real (missing, or a proxy stands in).
+- **Bins** (`/bins`): a map of the sorter's bins, each called after what its rules put in it, and one line per rule saying
+  what goes where. Tap a bin or a line to change it. A bin's name changes with its rules; type one and it stays.
+- **Accepted trades** (Bins page, **Sort out something else**): once a trade is accepted, the sorter pulls the cards you
+  owe into the bin you pick. It looks for the exact printing and finish, stops when it has them all, and doesn't save
+  them into your collection again. Trades from the last 60 days count; **Already handed over** takes one off the list.
 - **Fill a deck** (Bins page): a "card is in this deck" rule can stop once the deck has as many copies as its list
   says, so the first 17 Swamps go to the deck and the rest go on to the next rule. The count carries on over your runs.
 - **Your last run, by these rules** (Bins page): which bin each card of a real run went to, and where the rules on the

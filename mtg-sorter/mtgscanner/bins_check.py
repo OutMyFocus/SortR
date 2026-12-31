@@ -5,8 +5,8 @@ The counts on that page split the whole collection. This takes the cards of a re
 rules on the page (saved or not) would give it. So a rule can be checked after a run, and
 a change can be tried on the pile that was just sorted. Nothing is saved.
 
-It also looks for two things in the rules that are easy to miss: bin names left over from
-a ready-made setup, and cards "not in one of my decks" drops into the catch-all.
+It also looks for something in the rules that is easy to miss: cards that "not in one of my
+decks" drops into the catch-all.
 """
 
 import json
@@ -90,59 +90,6 @@ def check(run: dict, rules: dict, scanner, owned: dict | None = None) -> dict:
             "moved_all": len(moved), "went": {str(k): v for k, v in went.items()},
             "would": {str(k): v for k, v in would.items()}, "hits": hits, "valuable": valuable[:12],
             "valuable_all": len(valuable)}
-
-
-def _on(rules: dict, b: int) -> list:
-    return [r["conds"] for r in rules["rules"] if r.get("on", True) and r["bin"] == b]
-
-
-def _short(conds: list, decks: dict) -> str:
-    """A bin name out of a rule's conditions: "Lands and tokens", "Finds for Krenko"."""
-    main = next((c for c in conds if not c.get("not")), None)
-    if main is None:
-        return ""
-    f = main["f"]
-    if f in ("finds", "deck"):
-        deck = decks.get(main["deck"], {}).get("name") if main["deck"] else "my decks"
-        return "" if not deck else (f"Finds for {deck}" if f == "finds"
-                                    else f"Fits {deck}" if main["how"] == "colors" else f"In {deck}")
-    if f == "type" and main["types"] and main.get("mode") != "all":
-        types = [t for t in main["types"] if not (t == "Basic" and "Land" in main["types"])]
-        words = [{"Sorcery": "Sorceries", "Legendary": "Legendaries", "Basic": "Basic lands"}.get(t, t + "s") for t in types]
-        words = [words[0]] + [w.lower() for w in words[1:]]
-        return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
-    if f == "price":
-        lo, hi = (f"{v:g}" if v is not None else None for v in (main["min"], main["max"]))
-        return f"${lo} - ${hi}" if lo and lo != "0" and hi else f"Under ${hi}" if hi else f"${lo} and up" if lo else ""
-    return {"foil": "Foils", "wishlist": "On my wishlist", "copies": "Extra copies", "noprice": "No price",
-            "gc": "Game Changers"}.get(f, "")
-
-
-def better_names(rules: dict) -> dict:
-    """{bin: name} for bins still named by a ready-made setup whose rules for that bin are
-    gone ("$10+ (valuable!)" on a bin that now gets finds for a deck). A name typed by
-    hand is never in it, nor a bin whose rules don't make a short name."""
-    setups = [sort_rules.default_rules()] + [p[2] for p in sort_rules.PRESETS.values() if p[2]]
-    decks, out = sort_rules.deck_info(), {}
-    for b in sort_rules.trays():
-        name, mine = rules["names"].get(str(b), ""), _on(rules, b)
-        if not mine and rules["fallback"] != b:
-            continue
-        from_setup = [s for s in setups if s["names"].get(str(b)) == name]
-        if not from_setup and name not in (f"Bin {b}", "End bin"):
-            continue                                       # typed by hand
-        if any(mine and _on(sort_rules.clean(s), b) == mine for s in from_setup):
-            continue                                       # still what the setup said
-        # a bin that is all for one deck, whatever its rules look at
-        for_deck = {next((c["deck"] for c in conds if c["f"] in ("finds", "deck") and not c.get("not")), "") for conds in mine}
-        deck = decks.get(for_deck.pop(), {}).get("name") if len(mine) > 1 and len(for_deck) == 1 else None
-        said = [f"For {deck}"] if deck else list(dict.fromkeys(filter(None, (_short(conds, decks) for conds in mine))))
-        new = ("Everything else" if not mine else " + ".join(said))
-        if len(new) > 40:               # the longest a name can be: no half words
-            new = new[:39].rsplit(" ", 1)[0].rstrip(" +,") + "…"
-        if new and new != name:
-            out[str(b)] = new
-    return out
 
 
 class _Named:

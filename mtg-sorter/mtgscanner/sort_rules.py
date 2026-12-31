@@ -11,8 +11,8 @@ in each bin"): the price (CAD), no price, colors, color identity, how many color
 type (lands, creatures, tokens...), words in the type line (Elf, Equipment), rarity, set,
 mana value, format legality, the name, the rules text, foil, the cards in your decks (or
 that fit a deck's colors), good finds for your decks (a nicer copy, a better card to swap
-in, a missing one: deck_finds.py), your wishlist, copies beyond the first N, EDHREC rank and Game
-Changers. The type, mana value, text, identity and formats come from the card list
+in, a missing one: deck_finds.py), the cards you owe in accepted trades (offers.py), your
+wishlist, copies beyond the first N, EDHREC rank and Game Changers. The type, mana value, text, identity and formats come from the card list
 (card_facts.py).
 
 Wanted cards come before all of that (Nic, 2026-11-08: "input those to go into a specific
@@ -21,6 +21,8 @@ on the list goes to that bin whatever it's worth. "Only wanted cards" keeps that
 them: a card the rules would put there goes to another bin you pick instead. During a
 sort run the listed number of copies is pulled (4 Lightning Bolt pulls four), and later
 copies are sorted as usual.
+
+Each bin's name follows its rules, unless someone typed one (bin_names.py).
 
 Saved in data/sort_rules.json. Without that file the bins are the price bins in
 config.py, exactly as before. Rules saved before conditions (min_price, colors, rarities,
@@ -32,7 +34,7 @@ import logging
 import re
 from pathlib import Path
 
-from . import card_facts, config, deck_fill, deck_finds
+from . import bin_names, card_facts, config, deck_fill, deck_finds
 from .files import keep_damaged
 
 # The sorter's bins. Mk2 has trays 1 to 4. Bin 0 ("Unknown price", the original price
@@ -49,7 +51,7 @@ TYPES = ["Creature", "Instant", "Sorcery", "Artifact", "Enchantment", "Planeswal
 FORMATS = list(card_facts.FORMATS)
 COLOR_MODES = ("any", "all", "exact", "within", "group")
 FIELDS = ("price", "noprice", "color", "identity", "ncolors", "type", "typeline", "rarity", "set", "mv",
-          "format", "name", "text", "foil", "deck", "finds", "wishlist", "copies", "edhrec", "gc")
+          "format", "name", "text", "foil", "deck", "finds", "trade", "wishlist", "copies", "edhrec", "gc")
 # Conditions that need the card list (type line, mana value...), not only cards.db.
 FACT_FIELDS = {"identity", "type", "typeline", "mv", "format", "text", "edhrec", "gc"}
 MAX_RULES = 40
@@ -383,6 +385,11 @@ def clean_cond(c, where) -> dict:
         kinds = c.get("kinds")
         kinds = kinds if isinstance(kinds, list) else deck_finds.KINDS
         out.update(deck=_text(c.get("deck"), 120), kinds=[k for k in deck_finds.KINDS if k in kinds])
+    elif f == "trade":
+        # who the cards go to ("" is anyone); "needs" is what's owed, sent along to the Pi
+        out["who"] = _text(c.get("who"), 60)
+        if isinstance(c.get("needs"), dict):
+            out["needs"] = deck_fill.clean_needs(c["needs"])
     elif f == "wishlist":
         _keep_names(c, out)
     elif f == "copies":
@@ -460,6 +467,8 @@ def clean(data) -> dict:
                                  else "End bin" if b == 5 else f"Bin {b}")
     out = {"rules": rules, "fallback": _bin(data.get("fallback", 0)), "names": names,
            "wanted": clean_wanted(data.get("wanted"))}
+    if isinstance(data.get("named"), list):     # the bins whose name was typed (bin_names.py)
+        out["named"] = [b for b in names if b in {str(n) for n in data["named"]}]
     # One run's own unread bin (sorting in passes, passes.py): a tray no rule can name, like
     # the Mault sorter's end bin, kept for cards that weren't read or fit no rule.
     unread = data.get("unread")
@@ -548,7 +557,7 @@ def load() -> dict:
             hit = _own_cache.get(path)
             if hit is None or hit[0] != mtime:
                 try:
-                    rules = clean(json.loads(path.read_text()))
+                    rules = _named(clean(json.loads(path.read_text())))
                 except (OSError, ValueError):
                     rules = None
                 if len(_own_cache) > 200:
@@ -561,6 +570,8 @@ def load() -> dict:
         mtime = path.stat().st_mtime
     except OSError:
         mtime = None
+    who = _names_from()
+    stamp = bin_names.stamp(who)
     if _cache["path"] != path or _cache["mtime"] != mtime or _cache["rules"] is None:
         rules = None
         if mtime is not None:
@@ -568,8 +579,29 @@ def load() -> dict:
                 rules = clean(json.loads(path.read_text()))
             except (OSError, ValueError):
                 rules = None   # a broken file: fall back to the price bins rather than stop sorting
-        _cache.update(path=path, mtime=mtime, rules=rules or default_rules())
+        _cache.update(path=path, mtime=mtime, rules=_named(rules or default_rules(), who), stamp=stamp)
+    elif _cache.get("stamp") != stamp:         # a deck or a member has a new name: so do the bins
+        _cache.update(rules=_named(_cache["rules"], who), stamp=stamp)
     return _cache["rules"]
+
+
+def _names_from() -> str | None:
+    """Whose decks name the sorter's bins: the owner's, whoever is looking."""
+    from . import accounts
+    return accounts.owner() if accounts.enabled() else None
+
+
+def _named(rules: dict, who: str | None = "") -> dict:
+    """The rules with their bins' names up to date, by `who`'s decks (else those of whoever asks)."""
+    from . import accounts
+    try:
+        if who == "":
+            return bin_names.settle(rules)
+        with accounts.acting_as(who):
+            return bin_names.settle(rules)
+    except Exception:
+        log.exception("Naming the bins after their rules failed")
+        return rules
 
 
 def machine_rules() -> dict:
@@ -606,7 +638,7 @@ def _tell_saved() -> str | None:
 
 
 def save(data) -> dict:
-    rules = from_page(data)
+    rules = _named(from_page(data))
     rules.pop("finds", None)
     path = rules_file()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -646,8 +678,13 @@ def uses(rules: dict, *fields) -> bool:
 
 
 def fills(rules: dict) -> bool:
-    """Whether a rule that's on fills a deck (deck_fill.py)."""
-    return any(c.get("fill") for r in rules.get("rules", []) if r.get("on", True) for c in r.get("conds", []))
+    """Whether a rule that's on fills a deck or a trade (deck_fill.py)."""
+    return any(counted(c) for r in rules.get("rules", []) if r.get("on", True) for c in r.get("conds", []))
+
+
+def counted(c: dict) -> bool:
+    """Whether a condition takes only so many copies, counted over the runs (deck_fill.py)."""
+    return bool(c.get("fill")) or (c["f"] == "trade" and not c["not"])
 
 
 # --- Deciding -------------------------------------------------------------------------
@@ -698,6 +735,10 @@ class Ask:
         self._live_finds = False         # looked up here, so other members' decks can be too
         self._facts = None
         self.key = name_key(getattr(card, "name", ""))
+
+    def printing(self) -> str:
+        """This printing and finish, as a trade names it (library.make_key)."""
+        return f"{getattr(self.card, 'id', '')}#{'foil' if self.foil else 'normal'}"
 
     @property
     def facts(self) -> dict:
@@ -768,6 +809,8 @@ def _test(c: dict, a: Ask) -> bool:
         return _deck_fits(c, a)
     if f == "finds":
         return a.deck_find(c["kinds"], c["deck"]) is not None
+    if f == "trade":
+        return deck_fill.room(fill_needs(c), a.printing(), a.filled) is not None
     if f == "copies":
         return a.copy is not None and a.copy > c["over"]
     # The rest needs the card list.
@@ -875,6 +918,15 @@ def no_finds(rules: dict) -> dict:
     return {**rules, "finds": {}}
 
 
+def no_trades(rules: dict) -> dict:
+    """These rules for the cards in the collection: what a trade owes is a card out of the
+    bulk, so your own copies of the same printing don't belong to it."""
+    if not uses(rules, "trade"):
+        return rules
+    return {**rules, "rules": [{**r, "conds": [{**c, "needs": {}} if c["f"] == "trade" else c for c in r["conds"]]}
+                               for r in rules["rules"]]}
+
+
 _decks: dict = {"key": None, "info": None}
 
 
@@ -931,11 +983,22 @@ def _deck_fits(c: dict, a: Ask) -> bool:
 
 def fill_needs(c: dict) -> dict:
     """{deck id: {name key: copies}} a deck condition fills: sent along with the rules, or
-    from the decks here."""
+    from the decks here. For a trade condition: {trade: {printing: copies}} owed."""
     if "needs" in c:
         return c["needs"]
+    if c["f"] == "trade":
+        return _owed(c["who"])
     decks = deck_info()
     return {d: decks[d]["needs"] for d in ([c["deck"]] if c["deck"] else decks) if d in decks}
+
+
+def _owed(who: str) -> dict:
+    try:
+        from . import accounts, offers      # offers imports library, which imports this file
+        return {t["id"]: {x["key"]: x["qty"] for x in t["cards"]} for t in offers.owed(accounts.current(), who)}
+    except Exception:
+        log.exception("Reading the accepted trades failed")
+        return {}
 
 
 _sets: dict = {}
@@ -967,6 +1030,8 @@ def resolve(rules: dict, collection: Path | None = None) -> dict:
                     c["names"] = sorted(set().union(*(d["names"] for d in chosen)))
                 else:
                     c["cis"] = sorted({d["ci"] for d in chosen if d["names"]})
+            elif c["f"] == "trade" and "needs" not in c:
+                c["needs"] = fill_needs(c)
             elif c["f"] == "wishlist" and "names" not in c:
                 c["names"] = sorted(_wishlist())
             elif c["f"] == "copies" and "owned" not in c and collection is not None:

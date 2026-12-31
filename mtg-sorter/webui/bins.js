@@ -5,6 +5,7 @@
   const money = v => window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", M: "Multicolor", C: "Colorless" };
   let info = null, draft = null, saved = null, previewT, toastT;
+  let openRule = null, openBin = null, pickFor = null;   // the rule and the bin being changed, and the bin a new rule is for
   let trades = [];     // open trades you give cards in: the wanted list can be filled from one
   api("/api/bins/wanted/sources").then(js => { trades = js.trades || []; if (draft) renderWanted(false); }).catch(() => {});
   // The same page edits two things: the sorter's bins, or the logged-in account's own piles
@@ -30,11 +31,14 @@
   // key order can change while editing (the wanted list's text becomes cards), so compare sorted
   const stable = o => JSON.stringify(o, (k, v) => v && typeof v === "object" && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map(x => [x, v[x]])) : v);
-  const dirty = () => stable(draft) !== stable(saved);
+  // Names that follow the rules aren't a change of their own: only typed ones count.
+  const typed = r => ({ ...r, names: Object.fromEntries(Object.entries(r.names).filter(([b]) => (r.named || []).includes(b))) });
+  const dirty = () => stable(typed(draft)) !== stable(typed(saved));
 
   function take(js, { keepDraft = false, isSaved = false } = {}) {
     info = js;
-    if (!keepDraft) draft = clone(js.rules);
+    if (keepDraft) for (const b in js.rules.names) if (!draft.named.includes(b)) draft.names[b] = js.rules.names[b];
+    if (!keepDraft) { draft = clone(js.rules); draft.named = draft.named || []; openRule = null; }
     else if (draft.wanted && draft.wanted.text !== undefined && $("wText").value === draft.wanted.text) {
       // the server read the pasted list: keep its cards, so Save and Undo compare like with like
       draft.wanted.cards = clone(js.rules.wanted.cards);
@@ -68,8 +72,7 @@
       }
       if (missing.length) {
         for (const r of js.rules.rules) if (map[r.bin] !== undefined) r.bin = map[r.bin];
-        for (const n of missing) if (js.rules.names[n] && !used.has(map[n])) js.rules.names[map[n]] = js.rules.names[n];
-        take(await api(BASE() + "/preview", { ...js.rules, wanted }));
+        take(await api(BASE() + "/preview", { rules: js.rules.rules, fallback: js.rules.fallback, wanted }));
       } else take(js);
       const said = missing.map(n => `bin ${n} → bin ${map[n]}`).join(", ");
       toast(missing.length ? `Loaded for this sorter's bins (${said}). Press Save to use it` : "Loaded. Press Save to use it");
@@ -98,11 +101,7 @@
   const noTray = b => piles() || trays().includes(b) ? ""
     : `No tray on this sorter: these cards drop into bin ${info.fallback_tray} (${draft.names[info.fallback_tray] || ""}).`;
   function trayIntro() {
-    const t = trays(), list = t.length > 1 ? `${t.slice(0, -1).join(", ")} and ${t[t.length - 1]}` : `${t[0]}`;
-    $("trayNote").textContent = piles()
-      ? "These piles are yours: the Scanner tells you which pile each card you scan goes on. "
-      : `The sorter has ${t.length} bin${t.length === 1 ? "" : "s"}: ${list}. `;
-    $("binsTitle").textContent = piles() ? "What goes in each of your piles" : "What goes in each bin";
+    $("binsTitle").textContent = piles() ? "Your piles" : "Your bins";
     for (const el of document.querySelectorAll("[data-w]")) el.textContent = el.dataset.w.replace(/\{w\}/g, W());
     document.title = piles() ? "My scanning piles · SortR" : "Bins · SortR";
     // The bar along the top names the page: say which of the two this is.
@@ -116,38 +115,86 @@
     $("modeSwitch").hidden = !both;
     for (const b of $("modeSwitch").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.mode === MODE);
   }
-  function renderBins() {
-    const p = info.preview, total = Math.max(1, Object.values(p).reduce((n, b) => n + b.cards, 0));
-    const box = $("binCards"), want = shownBins();
-    trayIntro();
-    const have = [...box.querySelectorAll("[data-name]")].map(i => +i.dataset.name);
-    if (have.length && have.join() === want.join()) {   // update in place, so typing a bin's name isn't interrupted
-      for (const b of want) {
-        const card = box.querySelector(`[data-name="${b}"]`).closest(".bin-card"), v = p[b];
-        const note = card.querySelector(".no-tray");
-        note.textContent = noTray(b); note.hidden = !note.textContent;
-        card.querySelector(".count").innerHTML = `${v.cards.toLocaleString()} <span class="sub">cards · ${money(v.value)}</span>`;
-        card.querySelector(".share span").style.width = (100 * v.cards / total).toFixed(1) + "%";
-        card.querySelector(".ex").textContent = v.examples.length ? "Like " + v.examples.join(", ") : "Nothing from your collection";
-        card.querySelector(".catch").hidden = draft.fallback !== b;
-        const input = card.querySelector("input");
-        if (input !== document.activeElement) input.value = draft.names[b];
-      }
-      return;
-    }
-    box.innerHTML = want.map(b => {
-      const v = p[b] || { cards: 0, value: 0, examples: [] };
-      return `<div class="panel bin-card" style="--c: var(--bin${b})">
-        <div class="head"><span class="pill bin-${b}">${Wc()} ${b}</span><input class="field" data-name="${b}" value="${esc(draft.names[b])}" maxlength="40" aria-label="Name of ${W()} ${b}"></div>
-        <div class="count">${v.cards.toLocaleString()} <span class="sub">cards · ${money(v.value)}</span></div>
-        <div class="share"><span style="width:${(100 * v.cards / total).toFixed(1)}%"></span></div>
-        <div class="ex">${v.examples.length ? "Like " + v.examples.map(esc).join(", ") : "Nothing from your collection"}</div>
-        <div class="sub catch"${draft.fallback === b ? "" : " hidden"}>Catch-all: gets anything no rule takes</div>
-        <div class="sub no-tray"${noTray(b) ? "" : " hidden"}>${esc(noTray(b))}</div>
-      </div>`;
-    }).join("");
+  // The bins as they stand on the Mault sorter, seen from above (Nic, 2026-12-14: "a visual
+  // representation of what number is the bins"); in a row anywhere else.
+  const SIDES = { 1: [1, "left"], 2: [1, "right"], 3: [2, "left"], 4: [2, "right"], 5: [null, "end"] };
+  function tile(b) {
+    const v = info.preview[b] || { cards: 0 };
+    const tags = [draft.fallback === b ? "catch-all" : "", draft.wanted.on && draft.wanted.bin === b ? "wanted cards" : "", noTray(b) ? "no tray" : ""].filter(Boolean);
+    return `<button type="button" class="bin-tile${used(b) ? "" : " idle"}" data-bin="${b}" style="--c: var(--bin${b})" aria-pressed="${openBin === b}">
+      <span class="t-no">${Wc()} ${b}</span><span class="t-name">${esc(draft.names[b])}</span>
+      <span class="t-count">${v.cards.toLocaleString()} card${v.cards === 1 ? "" : "s"}</span>
+      ${tags.map(t => `<span class="t-tag">${t}</span>`).join("")}</button>`;
   }
-  $("binCards").oninput = e => { const i = e.target.closest("[data-name]"); if (i) { draft.names[i.dataset.name] = i.value; changed(false); } };
+  function renderBins() {
+    trayIntro();
+    const box = $("binTiles"), m = machineInfo, want = shownBins();
+    const focus = box.contains(document.activeElement) ? document.activeElement.dataset.bin : null;
+    if (openBin !== null && !want.includes(openBin)) openBin = null;
+    const built = !piles() && m && m.model === "mault" && Array.isArray(m.bins) ? m.bins.filter(b => SIDES[b]) : [];
+    if (!built.length) box.innerHTML = `<div class="tiles">${want.map(tile).join("")}</div>`;
+    else {
+      const modules = Math.max(1, ...built.map(b => SIDES[b][0] || 0)), gap = "<span></span>";
+      let cells = `${gap}<span class="part">Hopper</span>${gap}`;
+      for (let mod = 1; mod <= modules; mod++) {
+        const [left, right] = mod === 1 ? [1, 2] : [3, 4];
+        cells += (built.includes(left) ? tile(left) : gap) + `<span class="part mid"><i aria-hidden="true">↓</i>Module ${mod}</span>` + (built.includes(right) ? tile(right) : gap);
+      }
+      cells += gap + (built.includes(5) ? tile(5) : gap) + gap;
+      const others = want.filter(b => !built.includes(b));
+      box.innerHTML = `<div class="map" role="group" aria-label="Where each bin is on the sorter">${cells}</div>
+        ${others.length ? `<div class="tiles">${others.map(tile).join("")}</div>` : ""}
+        <p class="sub map-note">Seen from above, standing at the hopper. Not sure which side is which? Press Bin 1 on the Machine page and watch where the card goes.</p>`;
+    }
+    if (focus) box.querySelector(`[data-bin="${focus}"]`)?.focus();
+    renderOpenBin();
+  }
+  $("binTiles").onclick = e => {
+    const t = e.target.closest(".bin-tile"); if (!t) return;
+    const b = +t.dataset.bin;
+    openBin = openBin === b ? null : b;
+    renderBins();
+    if (openBin !== null) $("binOpen").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  // One bin: its name, what goes in it, and a way to add something.
+  function renderOpenBin() {
+    const box = $("binOpen"), b = openBin;
+    box.hidden = b === null;
+    if (b === null) { box.innerHTML = ""; return; }
+    const v = info.preview[b] || { cards: 0, value: 0, examples: [] }, own = draft.named.includes(String(b));
+    const facts = `${v.cards.toLocaleString()} of your cards · ${money(v.value)}`, like = v.examples.length ? "Like " + v.examples.join(", ") : "";
+    const about = own ? `<button type="button" class="btn ghost" data-auto>Name it after its rules</button>` : `<span class="sub">The name follows the rules. Type here to use your own.</span>`;
+    const lines = draft.rules.map((r, i) => r.bin !== b ? "" : `<li><button type="button" class="line-link" data-go="${i}">${sayRule(r)}</button>${r.on ? "" : ' <span class="sub">Off</span>'}</li>`).join("")
+      + (draft.fallback === b ? `<li>Everything else, and cards it can't read</li>` : "")
+      + (draft.wanted.on && draft.wanted.bin === b ? `<li>Your wanted cards</li>` : "");
+    const typing = box.contains(document.activeElement) && document.activeElement.id === "binName" && box.dataset.bin === String(b);
+    if (typing) {      // only what's around the name changes while it's being typed
+      box.querySelector(".o-about").innerHTML = about; box.querySelector(".o-facts").textContent = facts; return;
+    }
+    box.dataset.bin = b; box.style.setProperty("--c", `var(--bin${b})`);
+    box.innerHTML = `<div class="o-head"><span class="bin-tag">${Wc()} ${b}</span>
+        <input class="field" id="binName" value="${esc(draft.names[b])}" maxlength="40" aria-label="Name of ${W()} ${b}">
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <div class="o-about">${about}</div>
+      ${lines ? `<ul class="o-lines">${lines}</ul>` : `<p>Nothing goes here yet.</p>`}
+      <p class="sub"><span class="o-facts">${esc(facts)}</span>${like ? `<br>${esc(like)}` : ""}</p>
+      ${noTray(b) ? `<p class="r-warn">${esc(noTray(b))}</p>` : ""}
+      <button type="button" class="btn" data-addto><svg><use href="#i-plus"/></svg>Put something in this ${W()}</button>`;
+  }
+  $("binOpen").oninput = e => {
+    if (e.target.id !== "binName") return;
+    const b = String(openBin), v = e.target.value;
+    draft.named = draft.named.filter(x => x !== b);
+    if (v.trim()) { draft.named.push(b); draft.named.sort(); draft.names[b] = v; }     // emptied: it follows the rules again
+    changed(false);
+  };
+  $("binOpen").onclick = e => {
+    const go = e.target.closest("[data-go]");
+    if (go) { openRule = draft.rules[+go.dataset.go]; renderRules(); showRule(); }
+    else if (e.target.closest("[data-close]")) { openBin = null; renderBins(); }
+    else if (e.target.closest("[data-auto]")) { draft.named = draft.named.filter(x => x !== String(openBin)); changed(true); }
+    else if (e.target.closest("[data-addto]")) openPicker(openBin);
+  };
 
   // ---------- rules ----------
   // Every kind of condition: its label, a new one's starting values, and its group in the menu.
@@ -160,11 +207,13 @@
     rarity: ["Rarity", { values: [] }, "Card"], set: ["Set", { values: [] }, "Card"],
     name: ["Name", { mode: "contains", text: "" }, "Card"], text: ["Rules text has", { text: "" }, "Card"],
     format: ["Format", { format: "commander", status: "legal" }, "Play"], deck: ["My decks", { deck: "", how: "list" }, "Play"],
-    finds: ["Good finds for decks", { deck: "", kinds: ["missing", "nicer", "swap"] }, "Play"],
+    trade: ["Accepted trades", { who: "" }, "Play"],
+    finds: ["Upgrades for decks", { deck: "", kinds: ["missing", "nicer", "swap"] }, "Play"],
     wishlist: ["On my wishlist", {}, "Play"], edhrec: ["EDHREC rank", { max: 1000 }, "Play"], gc: ["Game Changer", {}, "Play"],
   };
   const NEEDS_LIST = new Set(["identity", "type", "typeline", "mv", "format", "text", "edhrec", "gc"]);
   const FINDS = { missing: "missing from the deck", nicer: "nicer copy", swap: "better card to swap in" };
+  const FINDS_MANY = { missing: "missing cards", nicer: "nicer copies", swap: "better cards to swap in" };
   // My decks, then (for the owner) every other member's: "@kim" is any of Kim's decks, "@kim/id" one.
   const members = () => info.members || [];
   const memberDecks = () => members().flatMap(m => [["@" + m.username, `any of ${m.name}'s decks`], ...m.decks.map(d => [`@${m.username}/${d.id}`, `${m.name}'s ${d.name}`])]);
@@ -179,10 +228,12 @@
     commander: "Commander", brawl: "Brawl", historic: "Historic", premodern: "Premodern", oathbreaker: "Oathbreaker" };
   const RARE = x => x[0].toUpperCase() + x.slice(1);
   const opt = (v, label, sel) => `<option value="${esc(v)}"${String(v) === String(sel) ? " selected" : ""}>${esc(label)}</option>`;
-  const binOptions = sel => shownBins().map(b => opt(b, `${Wc()} ${b} · ${draft.names[b]}`, sel)).join("");
   const num = (k, v, ph, step = 1) => `<input class="field" type="number" min="0" step="${step}" data-c="${k}" placeholder="${ph}" value="${v ?? ""}">`;
   const chips = (k, list, have, label = x => x, dot) => `<span class="chips">${list.map(x => `<button type="button" class="chip" data-chip="${k}" data-v="${esc(x)}" aria-pressed="${have.includes(x)}">${dot ? `<i style="background:var(--mana-${x})"></i>` : ""}${esc(label(x))}</button>`).join("")}</span>`;
   const colorChips = c => chips("colors", ["W", "U", "B", "R", "G", "C"].concat(c.mode === "group" || c.mode === "any" ? ["M"] : []), c.colors, x => COLOR_NAMES[x], true);
+  const owed = who => (info.trades || []).filter(t => !who || t.username === who);
+  const owedCards = who => owed(who).reduce((n, t) => n + t.cards, 0);
+  const traderName = who => (owed(who)[0] || members().find(m => m.username === who) || { name: who }).name;
   const deckName = id => (info.decks.find(d => d.id === id) || {}).name || (memberDecks().find(([v]) => v === id) || [])[1] || goneName(id);
 
   function editor(c) {
@@ -207,6 +258,8 @@
         (c.how === "list" && !c.not && !piles() ? `<button type="button" class="chip" data-fill aria-pressed="${!!c.fill}" title="Counts the copies the sorter drops for the deck. Once it has as many as its list says, the rest go by the next rules">Stop when the deck has them all</button>` : "");
       case "finds": return chips("kinds", Object.keys(FINDS), c.kinds, x => FINDS[x]) + `<span class="muted">for</span><select class="field" data-c="deck">${deckOptions(c)}</select>` +
         `<span class="muted">${c.deck.startsWith("@") ? "Goes by the cards they own. A card your own decks still need stays with you. Better cards to swap in are for Commander decks." : info.decks.length ? "Nicer means special art or foil, or worth a lot more. Better cards to swap in are for Commander decks." : "No decks saved yet: add them on the Decks page."}</span>`;
+      case "trade": return `<span class="muted">cards you owe</span><select class="field" data-c="who">${opt("", "anyone", c.who)}${(info.trades || []).map(t => opt(t.username, t.name, c.who)).join("")}${c.who && !owed(c.who).length ? opt(c.who, traderName(c.who), c.who) : ""}</select>
+        <span class="muted">${owedCards(c.who) ? `${owedCards(c.who)} card${owedCards(c.who) === 1 ? "" : "s"} to hand over right now.` : "Nothing to hand over right now. The next trade that's accepted is picked up when a run starts."} It looks for the exact printing, regular or foil as in the trade, and stops when it has them all.</span>`;
       case "copies": return `<span class="muted">more than</span>${num("over", c.over, "4")}<span class="muted">of the same card: copy ${(c.over ?? 4) + 1} and up</span>`;
       case "edhrec": return `<span class="muted">in the top</span>${num("max", c.max, "1000")}`;
       case "noprice": return `<span class="muted">tokens, very old or odd printings</span>`;
@@ -223,11 +276,11 @@
   function say(c) {
     const n = c.not ? "not " : "";
     switch (c.f) {
-      case "price": return `price ${n}${range(c.min, c.max, window.sortrSymbol || "$", "to under")}`;
+      case "price": return `${n}${range(c.min || null, c.max, window.sortrSymbol || "$", "to under")}`;
       case "noprice": return c.not ? "has a price" : "has no price";
       case "foil": return c.not ? "not foil" : "foil";
       case "copies": return `${n}copy ${(c.over ?? 4) + 1} or later`;
-      case "type": return c.types.length ? `${n}${list(c.types, c.mode === "all" ? "and" : "or")}` : "any type";
+      case "type": return c.types.length ? `${n}${c.mode === "all" ? list(c.types, "and") : list(c.types.filter(t => t !== "Basic" || !c.types.includes("Land")).map(t => TYPE_MANY[t] || t.toLowerCase() + "s"), "or")}` : "any type";
       case "typeline": return `type line ${c.not ? "without" : "with"} “${c.text}”`;
       case "color": case "identity": return `${c.f === "color" ? "color" : "identity"} ${n}${COLOR_MODES[c.mode]} ${list(c.colors.map(x => COLOR_NAMES[x]), c.mode === "all" ? "and" : "or") || "(pick colors)"}`;
       case "ncolors": return `${n}${range(c.min, c.max, "", "to")} colors`;
@@ -238,14 +291,17 @@
       case "text": return `rules text ${c.not ? "without" : "with"} “${c.text}”`;
       case "format": return `${n}${{ legal: "legal", banned: "banned", not_legal: "not legal" }[c.status]} in ${FORMAT_NAMES[c.format] || c.format}`;
       case "deck": return `${n}${c.how === "colors" ? "fits the colors of" : "in"} ${c.deck ? deckName(c.deck) : "one of my decks"}${c.fill && c.how === "list" && !c.not ? ", until it has them all" : ""}`;
-      case "finds": return `${n}${list(c.kinds.map(k => FINDS[k])) || "nothing picked"} for ${c.deck ? deckName(c.deck) : "one of my decks"}`;
+      case "finds": return `${n}${c.kinds.length === 3 ? "upgrades" : list(c.kinds.map(k => FINDS_MANY[k])) || "nothing picked"} for ${c.deck ? deckName(c.deck) : "any of my decks"}`;
+      case "trade": return `${n}cards I owe ${c.who ? traderName(c.who) : "in accepted trades"}`;
       case "wishlist": return `${n}on my wishlist`;
       case "edhrec": return `${n}top ${c.max} on EDHREC`;
       case "gc": return `${n}a Game Changer`;
     }
     return c.f;
   }
-  const sayRule = r => r.conds.length ? r.conds.map(c => `<b>${esc(say(c))}</b>`).join(r.match === "any" ? " or " : " and ") : "<b>every card</b>";
+  const TYPE_MANY = { Sorcery: "sorceries", Basic: "basic lands", Legendary: "legendaries", Snow: "snow cards", Kindred: "kindred cards" };
+  const firstUp = t => t.charAt(0).toUpperCase() + t.slice(1);
+  const sayRule = r => r.conds.length ? r.conds.map((c, i) => `<b>${esc(i ? say(c) : firstUp(say(c)))}</b>`).join(r.match === "any" ? " or " : " and ") : "<b>Every card</b>";
   const groups = () => ["Price", "Card", "Play"].map(g => `<optgroup label="${{ Price: "Price and copies", Card: "The card", Play: "Decks and formats" }[g]}">${Object.entries(FIELDS).filter(([, v]) => v[2] === g).map(([k, v]) => opt(k, v[0])).join("")}</optgroup>`).join("");
 
   // Rules above that sort by price alone and together take every price: a rule below them
@@ -282,41 +338,73 @@
     const c = r.conds.find(c => !c.not && c.f === "type" && c.mode === "all" && clash(c.types));
     return c ? clash(c.types) : "";
   }
-  function renderRules() {
-    const hits = info.rule_hits || [], under = shadowed();
-    const held = Object.fromEntries((info.held_back || []).map(h => [h.rule, h]));
-    const owned = Object.values(info.preview || {}).reduce((n, b) => n + (b.cards || 0), 0);
-    $("rules").innerHTML = draft.rules.length ? draft.rules.map((r, i) => `<div class="rule2${r.on ? "" : " off"}" data-i="${i}" style="--c: var(--bin${r.bin})">
-      <div class="r-head">
-        <span class="no">${i + 1}</span>
-        <label class="switch" title="Turn this rule on or off"><input type="checkbox" data-on${r.on ? " checked" : ""}><span></span></label>
-        <span class="r-goto">→ <select class="field" data-k="bin" aria-label="Bin">${binOptions(r.bin)}</select></span>
-        <span class="hits">${r.on ? `${(hits[i] || 0).toLocaleString()} of your cards` : "Off"}</span>
-        <span class="tools">
-          <button class="icon-btn" data-move="-1" aria-label="Move up"${i ? "" : " disabled"}><svg><use href="#i-up"/></svg></button>
-          <button class="icon-btn" data-move="1" aria-label="Move down"${i < draft.rules.length - 1 ? "" : " disabled"}><svg><use href="#i-down"/></svg></button>
-          <button class="icon-btn" data-dup aria-label="Copy rule"><svg><use href="#i-copy"/></svg></button>
-          <button class="icon-btn" data-del aria-label="Delete rule"><svg><use href="#i-trash"/></svg></button>
-        </span>
-      </div>
-      <div class="r-say">${sayRule(r)} <span>→ ${W()} ${r.bin}</span></div>
-      ${under[i] ? `<div class="r-warn"><b>This rule never gets a card.</b> The price rules above it take every card that has a price first: rules are checked from the top. <button type="button" class="btn" data-top>Move it to the top</button></div>`
-        : r.on && impossible(r) ? `<div class="r-warn"><b>This rule never gets a card.</b> It asks for cards that are ${esc(impossible(r))} at the same time, and no card is both. To catch either kind, set the card type to <b>any of</b>. <button type="button" class="btn" data-anyof>Change it to any of</button></div>`
-        : r.on && owned && !hits[i] ? `<div class="r-note">None of your ${owned.toLocaleString()} cards fit this rule. If that's not what you meant, check “any” and “all” here.</div>` : ""}
-      ${held[i + 1] ? `<div class="r-warn"><span><b>${esc(held[i + 1].names.join(", "))}${held[i + 1].cards > held[i + 1].names.length ? ` and ${held[i + 1].cards - held[i + 1].names.length} more` : ""}</b> go to the catch-all: your decks play them, this rule leaves deck cards out, and no other rule takes them.</span> <button type="button" class="btn" data-unhold>Fill my decks with them</button></div>` : ""}
+  const FLAGS = new Set(["noprice", "foil", "wishlist", "gc", "trade", "finds"]);    // these are yes or no
+  const binButtons = (sel, name) => `<div class="bin-pick" role="group" aria-label="${Wc()}">${shownBins().filter(b => b || sel === 0).map(b =>
+    `<button type="button" data-${name}="${b}" aria-pressed="${b === sel}" style="--c: var(--bin${b})"><b>${b}</b><span>${esc(draft.names[b])}</span></button>`).join("")}</div>`;
+  // What a closed line says under its words.
+  function gets(r, hits) {
+    if (!r.on) return "Off";
+    const t = r.conds.find(c => c.f === "trade" && !c.not);
+    if (t) return owedCards(t.who) ? `${owedCards(t.who)} to hand over` : "No accepted trades right now";
+    if (!hits && r.conds.some(c => c.f === "finds" && !c.not)) return "Found while sorting";
+    return `${(hits || 0).toLocaleString()} of your cards`;
+  }
+  function warning(r, i, under, held) {
+    if (under[i]) return `<div class="r-warn"><b>This rule never gets a card.</b> The price rules above it take every card that has a price first: rules are checked from the top. <button type="button" class="btn" data-top>Move it to the top</button></div>`;
+    if (r.on && impossible(r)) return `<div class="r-warn"><b>This rule never gets a card.</b> It asks for cards that are ${esc(impossible(r))} at the same time, and no card is both. To catch either kind, set the card type to <b>any of</b>. <button type="button" class="btn" data-anyof>Change it to any of</button></div>`;
+    const h = held[i + 1];
+    return h ? `<div class="r-warn"><span><b>${esc(h.names.join(", "))}${h.cards > h.names.length ? ` and ${h.cards - h.names.length} more` : ""}</b> go to the catch-all: your decks play them, this rule leaves deck cards out, and no other rule takes them.</span> <button type="button" class="btn" data-unhold>Fill my decks with them</button></div>` : "";
+  }
+  function ruleEditor(r, i) {
+    return `<div class="r-edit">
       ${r.conds.length > 1 ? `<div class="r-match">Cards that match
         <span class="seg"><button type="button" data-match="all" aria-pressed="${r.match !== "any"}">all</button><button type="button" data-match="any" aria-pressed="${r.match === "any"}">any</button></span>
         of these</div>` : ""}
       <div class="conds2">${r.conds.length ? r.conds.map((c, j) => `<div class="cond2${c.not ? " is-not" : ""}" data-j="${j}">
-          <button type="button" class="not-btn" data-not aria-pressed="${!!c.not}" title="Turn this condition around">NOT</button>
-          <span class="what">${esc(FIELDS[c.f][0])}</span>${editor(c)}
+          <span class="what">${esc(FIELDS[c.f][0])}</span>
+          <select class="field not-pick" data-not aria-label="Is or is not">${FLAGS.has(c.f) ? opt("", "yes", c.not ? "1" : "") + opt("1", "no", c.not ? "1" : "") : opt("", "is", c.not ? "1" : "") + opt("1", "is not", c.not ? "1" : "")}</select>${editor(c)}
           <button class="icon-btn del" data-cdel aria-label="Remove condition"><svg><use href="#i-x"/></svg></button></div>`).join("")
-        : `<div class="every">No conditions: every card that gets this far goes here.</div>`}</div>
-      <div class="add-cond"><select class="field" data-add aria-label="Add a condition"><option value="">+ Add a condition…</option>${groups()}</select></div>
-    </div>`).join("") : '<p class="sub">No rules: every card goes to the catch-all bin.</p>';
-    $("fallback").innerHTML = binOptions(draft.fallback);
+        : `<div class="every">No conditions: every card that gets this far goes here.</div>`}
+        <select class="field add-cond" data-add aria-label="Add a condition"><option value="">+ Add a condition…</option>${groups()}</select></div>
+      <div class="r-label">Goes into</div>
+      ${binButtons(r.bin, "tobin")}
+      <div class="r-tools">
+        <button type="button" class="btn ghost" data-move="-1"${i ? "" : " disabled"}><svg><use href="#i-up"/></svg>Move up</button>
+        <button type="button" class="btn ghost" data-move="1"${i < draft.rules.length - 1 ? "" : " disabled"}><svg><use href="#i-down"/></svg>Move down</button>
+        <button type="button" class="btn ghost" data-dup><svg><use href="#i-copy"/></svg>Copy</button>
+        <button type="button" class="btn ghost" data-off>${r.on ? "Turn off" : "Turn on"}</button>
+        <button type="button" class="btn ghost" data-del><svg><use href="#i-trash"/></svg>Delete</button>
+        <button type="button" class="btn done" data-done>Done</button>
+      </div></div>`;
+  }
+  function renderRules() {
+    const hits = info.rule_hits || [], under = shadowed();
+    const held = Object.fromEntries((info.held_back || []).map(h => [h.rule, h]));
+    $("rules").innerHTML = draft.rules.map((r, i) => { const open = r === openRule; return `<div class="rule2${r.on ? "" : " off"}${open ? " open" : ""}" data-i="${i}" style="--c: var(--bin${r.bin})">
+      <button type="button" class="r-row" data-open aria-expanded="${open}">
+        <span class="no">${i + 1}</span>
+        <span class="r-text"><span class="r-say">${sayRule(r)}</span><span class="hits">${gets(r, hits[i])}</span></span>
+        <span class="bin-tag">${Wc()} ${r.bin}</span>
+        <svg class="r-arrow" aria-hidden="true"><use href="#i-down"/></svg>
+      </button>
+      ${warning(r, i, under, held)}
+      ${open ? ruleEditor(r, i) : ""}
+    </div>`; }).join("");
+    const f = draft.fallback;
+    $("catchAll").style.setProperty("--c", `var(--bin${f})`);
+    $("catchAll").innerHTML = `<button type="button" class="r-row" data-open aria-expanded="${openRule === "rest"}">
+        <span class="no" aria-hidden="true">…</span><span class="r-text"><span class="r-say"><b>Everything else</b></span><span class="hits">And cards it can't read</span></span>
+        <span class="bin-tag">${Wc()} ${f}</span><svg class="r-arrow" aria-hidden="true"><use href="#i-down"/></svg></button>
+      ${openRule === "rest" ? `<div class="r-edit"><div class="r-label">Goes into</div>${binButtons(f, "rest")}</div>` : ""}`;
+    $("catchAll").classList.toggle("open", openRule === "rest");
     renderFactsNote();
   }
+  $("catchAll").onclick = e => {
+    const to = e.target.closest("[data-rest]");
+    if (to) { draft.fallback = +to.dataset.rest; changed(true); }
+    else if (e.target.closest("[data-open]")) { openRule = openRule === "rest" ? null : "rest"; renderRules(); }
+  };
+  const showRule = () => setTimeout(() => $("rules").querySelector(".rule2.open")?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 30);
   function renderFactsNote() {
     const need = draft.rules.some(r => r.on && r.conds.some(c => NEEDS_LIST.has(c.f)));
     const fmt = draft.rules.some(r => r.on && r.conds.some(c => c.f === "format" && c.format !== "commander"));
@@ -344,11 +432,10 @@
     }
   };
   // Update the rule's plain-words line while typing, without rebuilding the row.
-  const sayAgain = t => { const row = t.closest(".rule2"), r = ruleAt(t); row.querySelector(".r-say").innerHTML = `${sayRule(r)} <span>→ ${W()} ${r.bin}</span>`; };
+  const sayAgain = t => { const row = t.closest(".rule2"), r = ruleAt(t); row.querySelector(".r-say").innerHTML = sayRule(r); };
   $("rules").onchange = e => {
     const t = e.target;
-    if (t.dataset.k === "bin") { ruleAt(t).bin = +t.value; changed(true); return; }
-    if (t.hasAttribute("data-on")) { ruleAt(t).on = t.checked; changed(true); return; }
+    if (t.hasAttribute("data-not")) { const c = condAt(t); c.not = t.value === "1"; delete c.fill; changed(true); return; }
     if (t.hasAttribute("data-add")) {
       const f = t.value; if (!f) return;
       ruleAt(t).conds.push({ f, not: false, ...clone(FIELDS[f][1]) });
@@ -364,41 +451,69 @@
   $("rules").onclick = e => {
     const t = e.target, row = t.closest(".rule2"); if (!row) return;
     const i = +row.dataset.i, r = draft.rules[i];
-    const chip = t.closest("[data-chip]"), not = t.closest("[data-not]"), match = t.closest("[data-match]");
+    const chip = t.closest("[data-chip]"), to = t.closest("[data-tobin]"), match = t.closest("[data-match]");
     const move = t.closest("[data-move]"), del = t.closest("[data-del]"), dup = t.closest("[data-dup]"), cdel = t.closest("[data-cdel]");
-    if (chip) {
+    if (t.closest("[data-open]") || t.closest("[data-done]")) { openRule = openRule === r ? null : r; renderRules(); showRule(); return; }
+    if (to) r.bin = +to.dataset.tobin;
+    else if (chip) {
       const c = condAt(chip), k = chip.dataset.chip, v = chip.dataset.v;
       c[k] = c[k].includes(v) ? c[k].filter(x => x !== v) : [...c[k], v];
     } else if (t.closest("[data-fill]")) { const c = condAt(t); if (c.fill) delete c.fill; else c.fill = true; }
     else if (t.closest("[data-unhold]")) {
       const h = (info.held_back || []).find(x => x.rule === i + 1); if (!h) return;
       draft.rules.splice(i, 1, ...clone(h.fix));
-    } else if (not) { const c = condAt(not); c.not = !c.not; delete c.fill; }
+    } else if (t.closest("[data-off]")) r.on = !r.on;
     else if (match) r.match = match.dataset.match;
     else if (cdel) r.conds.splice(+cdel.closest(".cond2").dataset.j, 1);
     else if (t.closest("[data-top]")) draft.rules.unshift(draft.rules.splice(i, 1)[0]);
     else if (t.closest("[data-anyof]")) r.conds.forEach(c => { if (!c.not && c.f === "type" && c.mode === "all" && clash(c.types)) c.mode = "any"; });
     else if (move) { const j = i + +move.dataset.move; [draft.rules[i], draft.rules[j]] = [draft.rules[j], draft.rules[i]]; }
-    else if (dup) draft.rules.splice(i + 1, 0, clone(r));
+    else if (dup) draft.rules.splice(i + 1, 0, openRule = clone(r));
     else if (del) draft.rules.splice(i, 1);
     else return;
     changed(true);
   };
-  $("addRule").onclick = () => {
-    const free = trays().find(b => !draft.rules.some(r => r.bin === b)) ?? trays()[0];
-    draft.rules.push({ bin: free, match: "all", on: true, conds: [{ f: "type", not: false, ...clone(FIELDS.type[1]) }] });
-    changed(true);
-    setTimeout(() => { const all = $("rules").querySelectorAll(".rule2"); all[all.length - 1]?.scrollIntoView({ behavior: "smooth", block: "center" }); }, 50);
+  // ---------- adding a rule: pick what to sort out, then where it goes ----------
+  const CHOICES = [
+    ["Worth a lot", "Every card above a price you pick", { f: "price", min: 10, max: null }],
+    ["Upgrades for decks", "Missing cards, nicer copies, better cards to swap in", { f: "finds" }, "first"],
+    ["Cards in my decks", "Anything one of your decks plays", { f: "deck" }, "first"],
+    ["Accepted trades", "", { f: "trade" }, "first"],
+    ["Lands", "Basic lands and all the others", { f: "type", types: ["Land"] }],
+    ["Tokens", "Creature tokens, treasures, emblems", { f: "type", types: ["Token"] }],
+    ["A color", "One color, or a few together", { f: "color", colors: ["W"] }],
+    ["Rares and mythics", "By the rarity on the card", { f: "rarity", values: ["rare", "mythic"] }],
+    ["Foils", "Every foil card", { f: "foil" }],
+    ["Extra copies", "Copy 5 and up of the same card", { f: "copies" }],
+    ["My wishlist", "Cards you're looking for", { f: "wishlist" }],
+  ];
+  const hintOf = ([, hint, c]) => c.f !== "trade" ? hint : owedCards("") ? `${owedCards("")} card${owedCards("") === 1 ? "" : "s"} you owe right now` : "Cards you've agreed to hand over";
+  function openPicker(bin) {
+    pickFor = bin ?? null;
+    $("picker").innerHTML = `<div class="p-head"><b>${bin == null ? "What do you want to sort out?" : `What goes in ${W()} ${bin}?`}</b><button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <div class="p-grid">${CHOICES.map((c, i) => c[2].f === "trade" && piles() ? "" : `<button type="button" class="preset" data-pick="${i}"><b>${esc(c[0])}</b><small>${esc(hintOf(c))}</small></button>`).join("")}
+      <label class="preset p-other"><b>Something else</b><select class="field" data-other aria-label="Something else"><option value="">Pick one…</option>${groups()}</select></label></div>`;
+    $("picker").hidden = false; $("addRule").hidden = true; $("addRule").setAttribute("aria-expanded", "true");
+    $("picker").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  function closePicker() { $("picker").hidden = true; $("addRule").hidden = false; $("addRule").setAttribute("aria-expanded", "false"); }
+  function addRule(cond, first) {
+    // an empty bin, else the one with the fewest cards that isn't the catch-all
+    const free = trays().find(b => !used(b)) ?? trays().filter(b => b !== draft.fallback).sort((x, y) => (info.preview[x]?.cards || 0) - (info.preview[y]?.cards || 0))[0] ?? trays()[0];
+    const r = { bin: pickFor ?? free, match: "all", on: true, conds: [{ not: false, ...clone(FIELDS[cond.f][1]), ...clone(cond) }] };
+    // Above the rules that would take its cards first: the price rules, and for decks and
+    // trades every other rule ("lands" would take the land a deck is missing).
+    const wide = draft.rules.findIndex(x => !x.conds.length || x.conds.every(c => c.f === "price"));
+    draft.rules.splice(first ? 0 : wide < 0 ? draft.rules.length : wide, 0, r);
+    openRule = r; closePicker(); changed(true); showRule();
+  }
+  $("addRule").onclick = () => openPicker(null);
+  $("picker").onclick = e => {
+    const b = e.target.closest("[data-pick]");
+    if (b) addRule(CHOICES[+b.dataset.pick][2], CHOICES[+b.dataset.pick][3]);
+    else if (e.target.closest("[data-close]")) closePicker();
   };
-  // The cards worth keeping out for your decks, in a bin of their own. First, or a rule like
-  // "in one of my decks" would take them before it.
-  $("addFinds").onclick = () => {
-    const free = trays().find(b => !draft.rules.some(r => r.bin === b)) ?? trays()[0];
-    draft.rules.unshift({ bin: free, match: "all", on: true, conds: [{ f: "finds", not: false, ...clone(FIELDS.finds[1]) }] });
-    changed(true);
-    setTimeout(() => $("rules").querySelector(".rule2")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
-  };
-  $("fallback").onchange = () => { draft.fallback = +$("fallback").value; changed(true); };
+  $("picker").onchange = e => { const f = e.target.value; if (e.target.dataset.other !== undefined && f) addRule({ f }, f === "finds" || f === "deck" || f === "trade"); };
 
   // ---------- wanted cards (checked before the rules) ----------
   const realBins = () => trays();
@@ -467,15 +582,6 @@
   };
   $("wClear").onclick = () => { Object.assign(draft.wanted, { text: "", source: "" }); renderWanted(true); changed(false); };
 
-  // ---------- bin names left over from a ready-made setup ----------
-  function renderNames() {
-    const better = Object.entries(info.better_names || {}), n = $("namesNote");
-    n.hidden = !better.length;
-    if (better.length) n.innerHTML = `<span>${better.length === 1 ? "A bin still has a name" : "Some bins still have names"} from an older setup: ${better.map(([b, name]) => `bin ${b} “${esc(draft.names[b])}” could be <b>${esc(name)}</b>`).join(", ")}.</span>
-      <button type="button" class="btn ghost" id="useNames">Use ${better.length === 1 ? "that name" : "those names"}</button>`;
-    if (better.length) $("useNames").onclick = () => { for (const [b, name] of better) draft.names[b] = name; changed(true); };
-  }
-
   // ---------- decks being filled ("until it has them all") ----------
   // Goes by the saved rules, and the sorter keeps the count.
   function renderFill(decks) {
@@ -486,8 +592,8 @@
       return `<div class="fill-deck" style="--c: var(--bin${d.bin})">
         <div class="fill-head"><span class="pill bin-${d.bin}">Bin ${d.bin}</span><b>${esc(d.name)}</b><span class="sub">${d.have} of ${d.need}</span></div>
         <div class="share"><span style="width:${(100 * d.have / Math.max(1, d.need)).toFixed(1)}%"></span></div>
-        <div class="fill-foot"><span class="sub">${full ? "Full. The rest go by your next rules" : `Still needs ${shown}${left.length > 8 ? ` and ${left.length - 8} more` : ""}`}</span>
-          ${full ? "" : `<button type="button" class="btn ghost" data-deck="${esc(d.deck)}" data-full="1">It has them all</button>`}
+        <div class="fill-foot"><span class="sub">${full ? (d.trade ? "All found and ready to hand over" : "Full. The rest go by your next rules") : `Still needs ${shown}${left.length > 8 ? ` and ${left.length - 8} more` : ""}`}</span>
+          ${full ? "" : `<button type="button" class="btn ghost" data-deck="${esc(d.deck)}" data-full="1">${d.trade ? "Already handed over" : "It has them all"}</button>`}
           ${d.have ? `<button type="button" class="btn ghost" data-deck="${esc(d.deck)}">Count again from 0</button>` : ""}</div></div>`;
     }).join("");
   }
@@ -498,7 +604,7 @@
   }
   $("fillDecks").onclick = async e => {
     const b = e.target.closest("button[data-deck]"); if (!b) return;
-    if (!b.dataset.full && !confirm("Start this deck's count again from 0?")) return;
+    if (!b.dataset.full && !confirm("Start this count again from 0?")) return;
     try { renderFill((await api("/api/bins/fill", { deck: b.dataset.deck, full: !!b.dataset.full })).decks || []); }
     catch (err) { toast(err.message); }
   };
@@ -534,7 +640,7 @@
 
   // ---------- preview and save ----------
   function changed(rerender) {
-    if (rerender) renderRules();
+    if (rerender) { renderBins(); renderRules(); }
     updateBar();
     clearTimeout(previewT);
     previewT = setTimeout(async () => {
@@ -550,52 +656,22 @@
     $("saveNote").className = "sub";
     $("resetBtn").textContent = piles() ? "Follow the sorter's bins again" : "Back to the original price bins";
     $("resetBtn").title = piles() ? "Drop your own piles: your hand scans go by the sorter's bins again" : "Go back to the starting price bins";
-    $("saveNote").textContent = d ? "Not saved yet. The counts above show what would happen."
+    $("saveNote").textContent = d ? "Not saved yet. The counts show what would happen."
       : piles() ? (info.custom ? "These are your saved piles." : "You're following the sorter's bins. Change anything and save to make piles of your own.")
         : info.custom ? "These are your saved rules." : "Using the starting price bins.";
   }
-  // ---------- where each bin is (the Mault sorter, seen from above) ----------
-  // Nic (2026-12-14): "a visual representation of what number is the bins". The machine
-  // says which model it is and which bins its built modules have (/api/machine).
+  // The machine says which model it is and which bins its built modules have.
   if (!document.documentElement.classList.contains("lacks-machine")) api("/api/machine").then(js => { machineInfo = js; if (draft) render(); }).catch(() => {});
-  const SIDES = { 1: [1, "left"], 2: [1, "right"], 3: [2, "left"], 4: [2, "right"], 5: [null, "end"] };
-  function renderMap() {
-    const box = $("binMap"), m = machineInfo;
-    if (piles() || !m || m.model !== "mault" || !Array.isArray(m.bins) || !m.bins.length) { box.hidden = true; return; }
-    const built = m.bins.filter(b => SIDES[b]);
-    const modules = Math.max(1, ...built.map(b => SIDES[b][0] || 0));
-    const unread = info.fallback_tray;
-    const bin = b => {
-      if (!built.includes(b)) return `<div class="spot gap"></div>`;
-      const notes = [b === draft.fallback || (b === unread && !trays().includes(draft.fallback)) ? "catch-all" : "", draft.wanted.on && draft.wanted.bin === b ? "wanted cards" : "",
-                     used(b) || b === unread ? "" : "no rule sends cards here"].filter(Boolean);
-      return `<div class="spot bin" style="--c: var(--bin${b})"><span class="no">Bin ${b}${b === 5 ? " (end)" : ""}</span>
-        <span class="nm">${esc(draft.names[b] || "")}</span>${notes.length ? `<span class="tag">${notes.join(" · ")}</span>` : ""}</div>`;
-    };
-    let cells = `<div class="spot gap"></div><div class="spot part">Hopper</div><div class="spot gap"></div>
-      <div class="spot gap"></div><div class="spot arrow" aria-hidden="true">↓</div><div class="spot gap"></div>`;
-    for (let mod = 1; mod <= modules; mod++) {
-      const left = mod === 1 ? 1 : 3, right = mod === 1 ? 2 : 4;
-      cells += `${bin(left)}<div class="spot part">◀ Module ${mod} ▶${mod === 1 ? '<span class="sub">camera reads here</span>' : ""}</div>${bin(right)}`;
-      cells += `<div class="spot gap"></div><div class="spot arrow" aria-hidden="true">↓</div><div class="spot gap"></div>`;
-    }
-    cells += `<div class="spot gap"></div>${bin(5)}<div class="spot gap"></div>`;
-    box.innerHTML = `<div class="map-title"><h3>Where each bin is</h3>
-      <span class="sub">Seen from above, standing at the hopper and looking down the machine</span></div>
-      <div class="map">${cells}</div>
-      <div class="sub map-note">Bin 5 is straight through, past the last module. Not sure which side is which on yours? Press Bin 1 on the Machine page and watch where the card goes.</div>`;
-    box.hidden = false;
-  }
 
   function render() {
-    renderPresets(); renderBins(); renderNames(); renderMap(); renderWanted();
+    renderPresets(); renderBins(); renderWanted();
     // Don't rebuild the rule rows while someone is typing in them (it would lose the cursor):
     // only the counts change.
     const typing = $("rules").contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
     if (!typing) renderRules();
     else {
       const hits = info.rule_hits || [];
-      $("rules").querySelectorAll(".rule2").forEach((row, i) => { const r = draft.rules[i]; row.querySelector(".hits").textContent = r && r.on ? `${(hits[i] || 0).toLocaleString()} of your cards` : "Off"; });
+      $("rules").querySelectorAll(".rule2").forEach((row, i) => { const r = draft.rules[i]; if (r) row.querySelector(".hits").textContent = gets(r, hits[i]); });
       renderFactsNote();
     }
     updateBar();
@@ -613,7 +689,7 @@
     }
     catch (e) { toast(e.message); }
   };
-  $("undoBtn").onclick = () => { draft = clone(saved); renderRules(); renderWanted(true); changed(false); };
+  $("undoBtn").onclick = () => { draft = clone(saved); openRule = null; closePicker(); renderRules(); renderWanted(true); changed(false); };
   $("resetBtn").onclick = async () => {
     if (!confirm(piles() ? "Follow the sorter's bins again? Your own piles are deleted." : "Go back to the original price bins? Your rules here are deleted.")) return;
     try { take(await api(BASE() + "/reset", {}), { isSaved: true }); toast(piles() ? "Following the sorter's bins" : "Back to the price bins"); }
@@ -673,10 +749,10 @@
       // Someone who can't change the sorter's bins, or whose address asked for piles they can't have.
       const want = js.can && !js.can.bins && js.can.piles ? "piles" : js.can && !js.can.piles ? "bins" : MODE;
       if (want !== MODE) { MODE = want; js = await api(BASE()); }
-      saved = null; $("binCards").innerHTML = "";
+      saved = null; openBin = null; closePicker();
       take(js, { isSaved: true }); renderWanted(true); loadFill(); checkRun();
       if (draft.wanted.on) window.SortRFold?.open($("wantedPanel"));   // in use: in view
-      $("setups").open = !js.custom;     // first time here: the ready-made setups are the way in
+      if (!js.custom) window.SortRFold?.open($("setups"));     // first time here: the ready-made setups are the way in
       history.replaceState(null, "", piles() ? "#piles" : location.pathname + location.search);
     } catch (e) {
       if (piles()) { MODE = "bins"; return open("bins"); }   // no accounts here: only the sorter's bins
