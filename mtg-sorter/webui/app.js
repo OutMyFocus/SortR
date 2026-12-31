@@ -1211,7 +1211,7 @@
   // After a run that sorted without saving: its cards can still be added to the collection
   // (run_add.py). Asked here when the run ends; the Machine page's past runs keep the button.
   const unsavedOf = run => (!run || run.error || run.save !== false || run.saved_before) ? []
-    : (run.cards || []).filter(k => k.status === "saved" && k.resort && !k.added);
+    : (run.cards || []).filter(k => k.status === "saved" && k.resort && !k.added && !k.traded);
   function showSortAsk(d) {
     const loose = (!d || d.running || !d.id || d.left) ? [] : unsavedOf(d);
     $("sortAsk").hidden = !loose.length;

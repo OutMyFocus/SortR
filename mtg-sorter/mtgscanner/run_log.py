@@ -112,7 +112,8 @@ def unsaved(run: dict) -> list[dict]:
     if run.get("saved_before"):
         return []
     return [c for c in run.get("cards") or []
-            if isinstance(c, dict) and c.get("status") == "saved" and c.get("resort") and not c.get("added")]
+            if isinstance(c, dict) and c.get("status") == "saved" and c.get("resort") and not c.get("added")
+            and not c.get("traded")]
 
 
 def rewrite(run_id: str, run: dict) -> bool:

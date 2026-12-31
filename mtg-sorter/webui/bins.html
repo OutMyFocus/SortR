@@ -43,62 +43,45 @@
   <script src="/static/find.js"></script>
   <script src="/static/shell.js"></script>
 
-  <main class="coll">
-    <section class="panel bins-intro">
+  <main class="coll bins-page">
+    <section class="panel bins-top">
       <div class="seg mode-switch" id="modeSwitch" role="group" aria-label="Whose rules" hidden>
         <button type="button" data-mode="bins" aria-pressed="true">The sorter's bins</button>
         <button type="button" data-mode="piles" aria-pressed="false">My scanning piles</button>
       </div>
-      <h3 id="binsTitle">What goes in each bin</h3>
-      <p class="sub"><span id="trayNote"></span><span data-w="Build a rule for anything: lands, tokens, a color, a price, the cards in your decks. A card goes into the {w} of the first rule it fits.">Build a rule for anything: lands, tokens, a color, a price, the cards in your decks. A card goes into the bin of the first rule it fits.</span></p>
-      <details class="how">
-        <summary>How the rules work</summary>
-        <p class="sub" data-lacks="machine">Your piles sort the cards you scan by hand, with a phone or a computer's camera. The sorting machine keeps its own bins.</p>
-        <p class="sub" data-w="Rules are checked from the top, and a card goes into the {w} of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all {w}. A rule can also look at extra copies, a format, or words in the rules text. The counts show how your collection would be split, so you can try things before saving.">Rules are checked from the top, and a card goes into the bin of the first rule it fits. Cards no rule fits (and cards it can't read) go to the catch-all bin. A rule can also look at extra copies, a format, or words in the rules text. The counts show how your collection would be split, so you can try things before saving.</p>
-      </details>
-      <details class="setups" id="setups">
-        <summary>Start over from a ready-made setup</summary>
-        <div class="presets" id="presets"></div>
-      </details>
-    </section>
-
-    <section class="panel bin-map" id="binMap" hidden aria-label="Where each bin is on the sorter"></section>
-
-    <div class="names-note" id="namesNote" hidden></div>
-    <section class="bin-cards" id="binCards"></section>
-
-    <section class="panel fill-panel" id="fillPanel" hidden>
-      <div class="panel-head"><h3>Filling your decks</h3><span class="sub">What the sorter has dropped for each deck so far, over all your runs</span></div>
-      <div id="fillDecks"></div>
+      <div class="panel-head"><h3 id="binsTitle">Your bins</h3><span class="sub" data-w="Tap a {w} to change it. The counts show where the cards you own would go">Tap a bin to change it. The counts show where the cards you own would go</span></div>
+      <div id="binTiles"></div>
+      <div class="bin-open" id="binOpen" hidden></div>
     </section>
 
     <section class="panel rules">
-      <div class="panel-head"><h3>Rules</h3><span class="sub">Checked from the top. First match wins</span></div>
+      <div class="panel-head"><h3>What goes where</h3><span class="sub">Each card goes to the first line it fits, from the top</span></div>
       <div class="facts-note" id="factsNote" hidden></div>
       <div id="rules"></div>
-      <div class="rules-foot">
-        <button class="btn ghost" id="addRule"><svg><use href="#i-plus" /></svg>Add a rule</button>
-        <button class="btn ghost" id="addFinds" type="button" title="Nicer copies, better cards to swap in and missing cards, in a bin of their own"><svg><use href="#i-plus" /></svg>Good finds for my decks</button>
-      </div>
-      <div class="catch-all">
-        <span class="catch-tag">Catch-all</span>
-        <label class="goto-else">Anything else, and cards it can't read, go to <select class="field" id="fallback"></select></label>
-      </div>
+      <div class="catch-all" id="catchAll"></div>
+      <button class="btn add-rule" id="addRule" type="button" aria-expanded="false" aria-controls="picker"><svg><use href="#i-plus" /></svg>Sort out something else</button>
+      <div class="picker" id="picker" hidden></div>
     </section>
 
-    <section class="panel run-check" id="runCheck" hidden>
-      <div class="panel-head"><h3>Your last run, by these rules</h3><select class="field" id="runPick" aria-label="Which run"></select></div>
-      <div id="runOut" aria-live="polite"></div>
+    <section class="panel fill-panel" id="fillPanel" hidden>
+      <div class="panel-head"><h3>Set aside so far</h3><span class="sub">What the sorter has dropped for each deck and trade, over all your runs</span></div>
+      <div id="fillDecks"></div>
     </section>
 
-    <section class="panel try-panel" id="tryPanel">
-      <div class="panel-head"><h3>Try a card</h3><span class="sub" data-w="Where would it go? Uses the rules above, saved or not">Where would it go? Uses the rules above, saved or not</span></div>
+    <section class="panel try-panel" id="tryPanel" data-fold="bins-try" data-note="See where it would go by the rules above, saved or not">
+      <div class="panel-head"><h3>Try a card</h3></div>
       <div class="try-row">
         <input class="field" id="tryName" type="search" placeholder="Type a card name, like Forest or Treasure" autocomplete="off" spellcheck="false" aria-label="Card name">
         <label class="switch"><input type="checkbox" id="tryFoil"><span></span>Foil</label>
       </div>
       <div class="try-picks" id="tryPicks"></div>
       <div class="try-out" id="tryOut" aria-live="polite"></div>
+    </section>
+
+    <section class="panel run-check" id="runCheck" data-fold="bins-run" data-note="Which cards of a real run would go somewhere else" hidden>
+      <div class="panel-head"><h3>Your last run, by these rules</h3></div>
+      <select class="field" id="runPick" aria-label="Which run"></select>
+      <div id="runOut" aria-live="polite"></div>
     </section>
 
     <section class="panel wanted-panel" id="wantedPanel" data-fold="bins-wanted" data-note="Pull certain cards out of your bulk, like the ones a deck needs">
@@ -127,9 +110,14 @@
       </div>
     </section>
 
+    <section class="panel setups" id="setups" data-fold="bins-setups" data-note="By price, by color, by rarity and more">
+      <div class="panel-head"><h3>Start over from a ready-made setup</h3></div>
+      <div class="presets" id="presets"></div>
+      <button class="btn ghost" id="resetBtn" type="button" title="Go back to the starting price bins">Back to the original price bins</button>
+    </section>
+
     <div class="panel save-bar">
       <span class="sub" id="saveNote"></span>
-      <button class="btn ghost" id="resetBtn" title="Go back to the starting price bins">Back to the original price bins</button>
       <button class="btn ghost" id="undoBtn" disabled>Undo changes</button>
       <button class="btn primary" id="saveBtn" disabled>Save</button>
     </div>

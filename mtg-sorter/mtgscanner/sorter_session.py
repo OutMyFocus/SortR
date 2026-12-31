@@ -141,7 +141,7 @@ class SorterSession:
         for c in run.get("cards") or []:
             if not isinstance(c, dict) or c.get("status") != "saved" or not c.get("name"):
                 continue
-            unsaved = bool(c.get("resort") and not c.get("added"))
+            unsaved = bool(c.get("resort") and not c.get("added") and not c.get("traded"))
             if self._unsaved_only and not c.get("resort"):
                 continue
             at = c.get("at")         # records from before 2026-12-29 don't have it

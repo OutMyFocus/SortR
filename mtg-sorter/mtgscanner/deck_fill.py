@@ -8,6 +8,9 @@ The count goes on from run to run (filling a deck takes more than one hopper) an
 on the computer that sorts, in data/deck_fill.json: {deck id: {name key: copies}}. The
 Bins page shows it and can start a deck again or call it full. It counts what the sorter
 dropped, not what was in the deck before: nobody has told it that.
+
+The cards owed in an accepted trade are counted the same way (offers.owed), under the
+trade's id and by printing: "id#foil" and not a name, as a trade is for one printing.
 """
 
 import json
@@ -55,11 +58,12 @@ def note(rules: dict, n: int | None, ask, filled: dict) -> str | None:
     hit = rules["rules"][n - 1]
     for r in [hit] + [r for r in rules["rules"] if r is not hit and r["bin"] == hit["bin"] and r.get("on", True)]:
         for c in r["conds"]:
-            if c.get("fill") and sort_rules.fits(r, ask):
-                deck = room(sort_rules.fill_needs(c), ask.key, filled)
+            if sort_rules.counted(c) and sort_rules.fits(r, ask):
+                key = ask.printing() if c["f"] == "trade" else ask.key
+                deck = room(sort_rules.fill_needs(c), key, filled)
                 if deck is not None:
                     got = filled.setdefault(deck, {})
-                    got[ask.key] = got.get(ask.key, 0) + 1
+                    got[key] = got.get(key, 0) + 1
                     return deck
     return None
 
@@ -95,9 +99,22 @@ def progress(rules: dict, filled: dict) -> list[dict]:
     from . import card_facts, sort_rules
     from .bins_check import _Named
     decks, out = sort_rules.deck_info(), {}
+    trades = {}
+    if any(c["f"] == "trade" for r in rules["rules"] for c in r["conds"]):
+        from . import accounts, offers
+        trades = {t["id"]: t for t in offers.owed(accounts.current())}
     for r in rules["rules"]:
         for c in r["conds"] if r.get("on", True) else []:
-            if not c.get("fill"):
+            if not sort_rules.counted(c):
+                continue
+            if c["f"] == "trade":
+                for one in sort_rules.fill_needs(c):
+                    if one in trades and one not in out:
+                        got = filled.get(one, {})
+                        out[one] = {"deck": one, "name": f"Trade with {trades[one]['name']}", "trade": True, "bin": r["bin"],
+                                    "cards": {x["key"]: {"key": x["key"], "name": x["name"] + (" (foil)" if x["foil"] else ""),
+                                                         "need": x["qty"], "have": min(x["qty"], got.get(x["key"], 0))}
+                                              for x in trades[one]["cards"]}}
                 continue
             free = {**r, "conds": [x for x in r["conds"] if x is not c]}
             for deck, cards in sort_rules.fill_needs(c).items():

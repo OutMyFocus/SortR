@@ -1332,6 +1332,22 @@ class SortRun:
         if how:
             card["price_check"] = how       # the run's record says where its price came from
 
+    def _traded(self, shown, foil, track, rules) -> bool:
+        """Whether a rule pulls this card out for an accepted trade. It is in the other
+        member's collection since they accepted, so it isn't saved into this one again."""
+        if (track.saved or not getattr(self, "save", True) or getattr(self.scanner, "proxy", False)
+                or self._other_set(shown) or not sort_rules.uses(rules, "trade")
+                or sort_rules.wanted_for(shown, rules, self.taken)):
+            return False
+        live = getattr(self.scanner, "live", None)
+        price = card_price(shown, foil, getattr(self.scanner, "vault", None), live)[0]
+        key = sort_rules.name_key(shown.name)
+        copy = self.owned.get(key, 0) + self.seen.get(key, 0) + 1
+        ask = sort_rules.Ask(shown, foil, price, copy, live, rules.get("finds"), False, self.found, self.filled)
+        n = sort_rules.rule_for(shown, foil, price, rules, copy, live, False, self.found, self.filled)
+        return bool(n) and any(c["f"] == "trade" and not c["not"] and sort_rules.fits({"conds": [c]}, ask)
+                               for c in rules["rules"][n - 1]["conds"])
+
     def _finish(self, card: dict, track, rules, fallback) -> int:
         """Save a recognized card and pick its bin; anything else goes to the fallback bin."""
         if track is None:
@@ -1347,12 +1363,15 @@ class SortRun:
                 if extra.get("printing") is not None and not track.saved:
                     shown = track.card = extra["printing"]
                 foil = bool(self.scanner.foil or extra.get("foil"))
-                if not getattr(self, "save", True):
+                traded = self._traded(shown, foil, track, rules)
+                if not getattr(self, "save", True) or traded:
                     # sorted again, not saved again: only its price is needed, for the rules
                     saved = {"price": card_price(shown, foil, getattr(self.scanner, "vault", None),
                                                  getattr(self.scanner, "live", None))[0],
                              "proxy": bool(getattr(self.scanner, "proxy", False))}
                     card["resort"] = True
+                    if traded:
+                        card["traded"] = True
                 else:
                     if not track.saved:
                         self.scanner._save(shown, foil, track, auto=True)

@@ -18,6 +18,7 @@ def preview(rules: dict, items: list[dict], taken: dict | None = None, live=None
     for wanted_summary. Copies are counted one by one, so "copies beyond 4" sends the
     fifth and later copies of a card on."""
     from .database import Card
+    rules = sort_rules.no_trades(rules)
     out = {str(b): {"cards": 0, "value": 0.0, "examples": []} for b in sort_rules.BINS}
     hits = [0] * len(rules["rules"])
     want = sort_rules.wanted_counts(rules)
@@ -103,6 +104,16 @@ def add_bins_routes(app, scanner, web_dir):
                 out.append({"username": who, "name": accounts.public(who)["name"], "decks": theirs})
         return out
 
+    def owed() -> list[dict]:
+        """[{username, name, trades, cards}] for each member an accepted trade owes cards."""
+        from . import offers
+        out: dict[str, dict] = {}
+        for t in offers.owed(accounts.current()):
+            who = out.setdefault(t["to"], {"username": t["to"], "name": t["name"], "trades": 0, "cards": 0})
+            who["trades"] += 1
+            who["cards"] += sum(c["qty"] for c in t["cards"])
+        return list(out.values())
+
     def answer(rules=None, run=None):
         rules = rules or sort_rules.load()
         piles = sort_rules.whose() != sort_rules.MACHINE
@@ -118,9 +129,7 @@ def add_bins_routes(app, scanner, web_dir):
                     "piles": bool(accounts.enabled() and accounts.current() and accounts.can("scan"))},
             "preview": split,
             "rule_hits": hits,
-            # names left over from a ready-made setup, and rules that drop your decks' own
-            # cards into the catch-all (bins_check.py)
-            "better_names": {} if piles else bins_check.better_names(rules),
+            # rules that drop your decks' own cards into the catch-all (bins_check.py)
             "held_back": bins_check.held_back(rules),
             "types": sort_rules.TYPES,
             "formats": sort_rules.FORMATS,
@@ -138,6 +147,8 @@ def add_bins_routes(app, scanner, web_dir):
             "decks": [{"id": k, "name": d["name"], "ci": d["ci"], "cards": len(d["names"])}
                       for k, d in sort_rules.deck_info().items()],
             "members": members(),
+            # who is owed cards in accepted trades, for a rule that pulls them out
+            "trades": owed(),
             "wishlist": len(wishlist.load_items()),
             # after a save: "following" when a sort run that is going took the new rules
             "run": run,
@@ -154,7 +165,7 @@ def add_bins_routes(app, scanner, web_dir):
                      else sort_rules.from_page(js))
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
-        return answer(rules)
+        return answer(sort_rules._named(rules))
 
     def save():
         try:

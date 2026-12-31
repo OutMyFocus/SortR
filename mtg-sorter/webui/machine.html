@@ -632,7 +632,7 @@ function showSort(d) {
     `<tr><td>${k.n}</td><td>${k.name ? `${k.name} <small>${k.set || ""} ${k.number || ""}${k.foil ? " · foil" : ""}</small>` : (k.status === "none" ? "nothing came out" : "not recognized")}${k.status === "unsure" ? " <small>(unsure)</small>" : ""}${k.other_set ? " <small>(other set)</small>" : ""}${k.find ? ` <span class="deck-find">${html(k.find)}</span>` : ""}${k.picture ? ` <small><a href="/api/machine/sort/picture/${k.n}" target="_blank" rel="noopener">what the camera saw</a></small>` : ""}</td><td>${money(k.price)}</td><td>${k.bin == null ? "-" : `${k.bin} ${k.bin_label || ""}`}</td><td>${k.status === "none" ? "no card" : (k.dropped === false ? "still on the bed" : (k.drop_tries > 1 ? "dropped (2nd try)" : "dropped"))}</td><td>${k.seconds ?? "-"} s${k.seconds_reading != null ? ` <small>(read ${k.seconds_reading} s${k.dimmed ? ", dimmed" : ""}${k.by_name ? ", by its name" : ""}${k.tilt >= 8 ? `, lay ${Math.round(k.tilt)}° crooked` : ""}${Math.abs(k.aside || 0) >= 0.1 ? `, ${Math.round(Math.abs(k.aside) * 100)} % to the ${k.aside > 0 ? "right" : "left"}` : ""})</small>` : ""}</td></tr>`).join("");
   // A run that sorted without saving: its cards can still be added (run_add.py)
   const loose = (d.running || d.save !== false || !d.id || d.left || d.saved_before) ? []
-    : cards.filter((k) => k.status === "saved" && k.resort && !k.added);
+    : cards.filter((k) => k.status === "saved" && k.resort && !k.added && !k.traded);
   $("sortAsk").hidden = !loose.length;
   if (loose.length) {
     $("sortAsk").dataset.run = d.id;

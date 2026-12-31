@@ -24,6 +24,7 @@ MAX_CARDS = 200        # different printings on one side of an offer
 MAX_OPEN = 50          # open offers one member can have sent at once
 MAX_KEPT = 2000        # offers kept in the file (the oldest finished ones go first)
 OPEN = "open"
+OWED_DAYS = 60         # an accepted trade's cards are looked for this long (they've been handed over by then)
 _lock = threading.RLock()
 
 
@@ -37,6 +38,35 @@ def load() -> list[dict]:
         return [o for o in items if isinstance(o, dict) and o.get("id")]
     except (OSError, ValueError, AttributeError):
         return []
+
+
+_kept: dict = {"stamp": None, "offers": []}
+
+
+def owed(me: str | None, who: str = "") -> list[dict]:
+    """The cards `me` still has to hand over (to `who`, or to anyone): the accepted trades of
+    the last OWED_DAYS, oldest first, [{id, to, name, cards: [{key, qty, name, foil}]}]. In the app
+    those cards moved when the trade was accepted; on the table someone has to find them, so
+    a Bins rule can pull them out. Proxies are left out: the sorter can't tell them apart."""
+    if not me:
+        return []
+    try:
+        st = offers_file().stat()
+        stamp = (str(offers_file()), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    if _kept["stamp"] != stamp:         # asked once a card: the file is read when it changes
+        _kept.update(stamp=stamp, offers=[o for o in load() if o.get("status") == "accepted"])
+    out, since = [], time.time() - OWED_DAYS * 86400
+    for o in sorted(_kept["offers"], key=lambda o: o.get("updated", 0)):
+        if me not in (o.get("from"), o.get("to")) or o.get("updated", 0) < since:
+            continue
+        mine, to = (o.get("give"), o["to"]) if o.get("from") == me else (o.get("get"), o["from"])
+        cards = [{"key": c["key"], "qty": c["qty"], "name": c["name"], "foil": bool(c.get("foil"))}
+                 for c in mine or [] if not c.get("proxy")]
+        if cards and (not who or to == who):
+            out.append({"id": "trade:" + o["id"], "to": to, "name": name_of(to), "cards": cards})
+    return out
 
 
 def _save(items: list[dict]):
