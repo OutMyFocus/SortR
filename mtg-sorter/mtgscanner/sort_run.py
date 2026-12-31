@@ -648,6 +648,19 @@ class SortRun:
         health.event("run", "The sort run follows the Bins rules saved just now")
         return True
 
+    def follow_decks(self, rules: dict) -> bool:
+        """The server's rules came in while its run goes (pi_sync.py): the bins change only when
+        they are saved (follow_rules), but a deck edited since the start counts from the next
+        card on. Returns whether anything changed."""
+        if not self.state.get("running") or getattr(self, "follows", "fixed") != "sent":
+            return False
+        with self.lock:
+            finds = deck_finds.new_decks(self.rules.get("finds"), rules.get("finds"))
+            if finds is None or not self.state.get("running"):
+                return False
+            self.rules = {**self.rules, "finds": finds}
+        return True
+
     @staticmethod
     def _new_record(started_at):
         """This run's record on disk (run_log.py), or None when none are kept."""
@@ -1556,6 +1569,9 @@ def add_sort_run_routes(app, watcher, scanner, machine, sensors=None):
             except Exception as e:
                 log.warning("Telling the sorter's Pi about sort only failed: %s", e)
         return jsonify(sort_only=on)
+
+    if run is not None:
+        pi_sync.rules_heard["run"] = run.follow_decks
 
     @app.post("/api/machine/sort/rules")
     def sort_follow_rules():

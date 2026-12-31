@@ -972,12 +972,18 @@ def resolve(rules: dict, collection: Path | None = None) -> dict:
             elif c["f"] == "copies" and "owned" not in c and collection is not None:
                 c["owned"] = dict(owned_counts(collection))
     if "finds" not in out:      # also without a rule for them: the run says what it finds
-        finds, members = _finds_now(), _members(out)
-        if members:
-            finds = with_members(finds, members)
-        if finds.get("decks") or members:
+        if finds := finds_for(out):
             out["finds"] = finds
     return out
+
+
+def finds_for(rules: dict) -> dict | None:
+    """What the decks of whoever is acting could use, and those of the members these rules
+    look for (deck_finds.py). None when there are no decks to look for."""
+    finds, members = _finds_now(), _members(rules)
+    if members:
+        finds = with_members(finds, members)
+    return finds if finds.get("decks") or members else None
 
 
 def owned_before(rules: dict, collection: Path | None = None) -> dict[str, int]:

@@ -72,6 +72,11 @@ def rules_file():
     return config.DATA_DIR / "server_rules.json"
 
 
+# On the Pi: called with the server's rules each time they come in (a run that is going takes
+# the decks edited since it started, sort_run.py).
+rules_heard: dict = {}
+
+
 def server_rules() -> dict | None:
     """On the Pi: the server's Bins rules, while the server keeps asking (FOLLOW_SECONDS).
     A run started on the Pi's own page goes by these, so it sorts the way the site's Bins
@@ -355,12 +360,19 @@ class PiSync:
 
     def _rules_now(self) -> dict:
         """This server's Bins rules for the machine, with the decks, wishlist and copies of the
-        account the machine scans into written in, as a run started here would send them."""
+        account the machine scans into written in, as a run started here would send them. What
+        "my decks" could use is the owner's: the Bins page is theirs, whoever's cards are being
+        sorted (Nic, 2026-12-31: "i want it to pull all good cards for both of all of our decks")."""
         from . import sort_rules
         owner = accounts.owner() if accounts.enabled() else None
         who = machine_account.for_machine(owner)
+        rules = sort_rules.machine_rules()
+        if who != owner:
+            with accounts.acting_as(owner):
+                if finds := sort_rules.finds_for(rules):
+                    rules = {**rules, "finds": finds}
         with accounts.acting_as(who):
-            return sort_rules.resolve(sort_rules.machine_rules(), accounts.collection_csv(who))
+            return sort_rules.resolve(rules, accounts.collection_csv(who))
 
     def _send_rules(self):
         rules = self._rules_now()
@@ -584,6 +596,8 @@ def install(app):
             _write_json(rules_file(), {"rules": rules, "at": time.time()})
         except OSError as e:
             return jsonify({"error": f"Couldn't keep the rules: {e}"}), 500
+        for heard in list(rules_heard.values()):
+            heard(rules)
         return jsonify({"ok": True})
 
     @app.post("/api/machine/server_prices")

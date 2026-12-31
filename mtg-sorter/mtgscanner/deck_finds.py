@@ -26,6 +26,7 @@ gets it with the rules (sort_rules.resolve), as the decks, the collection and ED
 lists live on the server. find() answers for one card.
 """
 
+import json
 import logging
 import math
 import re
@@ -262,7 +263,8 @@ def for_rules() -> dict:
     """What the decks of whoever is acting could use, as plain data (don't change it):
     {"decks": {id: name},
      "cards": {name key: {"decks": [ids], "need": copies they play together, "copies":
-               [[look, foil, price, proxy, how many]] you own, "looks": {printing: look}}},
+               [[look, foil, price, proxy, how many]] you own, "own": {printing: [real plain
+               copies, real foil ones]}, "looks": {printing: look}}},
      "swaps": {name key: [[deck id, the card to take out]]}}"""
     from . import decks
     from .allocation import deck_needs
@@ -278,7 +280,7 @@ def for_rules() -> dict:
     cards: dict[str, dict] = {}
     for d in saved:
         for key, (name, n) in deck_needs(d).items():
-            c = cards.setdefault(key, {"decks": [], "need": 0, "copies": [], "looks": looks.special(name)})
+            c = cards.setdefault(key, {"decks": [], "need": 0, "copies": [], "own": {}, "looks": looks.special(name)})
             c["decks"].append(d["id"])
             c["need"] += n
     if cards:
@@ -287,6 +289,8 @@ def for_rules() -> dict:
             if c is not None:
                 c["copies"].append([c["looks"].get(row_id(r), 0), row_foil(r), _float(r.get("Price CAD")),
                                     row_proxy(r), qty(r)])
+                if not row_proxy(r):
+                    c["own"].setdefault(row_id(r), [0, 0])[bool(row_foil(r))] += qty(r)
     out = {"decks": {d["id"]: str(d.get("name") or "Untitled deck") for d in saved}, "cards": cards, "swaps": swaps}
     with _lock:
         if len(_finds) > 50:
@@ -340,6 +344,8 @@ def _clean(data) -> dict:
                 "decks": [str(d) for d in c["decks"] if str(d) in decks], "need": int(c["need"]),
                 "copies": [[int(look), bool(foil), num(price), bool(proxy), int(n)] for look, foil, price, proxy, n in c["copies"]],
                 "looks": {str(i): int(v) for i, v in c["looks"].items()}}
+            if isinstance(c.get("own"), dict):       # (an older server doesn't send it)
+                cards[str(key)]["own"] = {str(i): [int(plain), int(shiny)] for i, (plain, shiny) in c["own"].items()}
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     for key, s in list(part["swaps"].items())[:MAX_NAMES]:
@@ -359,6 +365,15 @@ def _look(card, listed: dict, live) -> int:
             js = None
         known = looks.look_of(js) if js else 0
     return known
+
+
+def _is_yours(c: dict, card, foil: bool, look: int) -> bool:
+    """Sorting without saving: this card can be one of the copies you own. Only when it's the
+    same printing and finish as one of them; another printing is another card, even when it
+    looks no different (a loose Command Tower was taken for the one in a deck)."""
+    if "own" in c:
+        return bool(c["own"].get(getattr(card, "id", None) or "", (0, 0))[bool(foil)])
+    return any(x[0] == look and x[1] == bool(foil) and not x[3] for x in c["copies"])
 
 
 def _said(ids: list[str], names: dict) -> str:
@@ -383,6 +398,7 @@ def find(card, foil: bool, price, finds: dict | None, kinds=KINDS, deck: str = "
             return find(card, foil, price, theirs, kinds, deck_id, owned, taken, live)
         mine = (finds.get("cards") or {}).get(key)
         if mine:
+            owned = owned and _is_yours(mine, card, foil, _look(card, mine["looks"], live))
             got = sum(1 for x in (taken or {}).get(key) or [] if x[4] != "swap")
             if sum(x[4] for x in mine["copies"]) + got + (0 if owned else 1) <= mine["need"]:
                 return None        # a deck here plays it, and there's no copy to spare
@@ -397,7 +413,7 @@ def find(card, foil: bool, price, finds: dict | None, kinds=KINDS, deck: str = "
         before = [x for x in before if x[4] != "swap"]
         me = (_look(card, c["looks"], live), bool(foil), price, False)
         # sorting without saving: cards that were never saved can be among them
-        owned = owned and any(x[0] == me[0] and x[1] == me[1] and not x[3] for x in copies)
+        owned = owned and _is_yours(c, card, foil, me[0])
         have = sum(x[4] for x in copies)
         if not owned and have + len(before) < need:
             if "missing" in kinds:
@@ -412,6 +428,7 @@ def find(card, foil: bool, price, finds: dict | None, kinds=KINDS, deck: str = "
                 return {"kind": "nicer", "text": f"Nicer copy for {_said(ids, names)}: {_why(me, copies)}",
                         "decks": ids, "copy": [*me, "nicer"]}
     # A deck without it could play it, once the decks that list it have theirs.
+    owned = owned and (c is None or _is_yours(c, card, foil, _look(card, c["looks"], live)))
     spare = c is None or sum(x[4] for x in c["copies"]) + (0 if owned else 1) > c["need"]
     if "swap" in kinds and spare:
         before = [x for x in (taken or {}).get(key) or [] if x[4] == "swap"]
@@ -421,6 +438,31 @@ def find(card, foil: bool, price, finds: dict | None, kinds=KINDS, deck: str = "
             return {"kind": "swap", "text": f"Swap into {names.get(to, 'a deck')}: take out {cut}", "decks": [to],
                     "copy": [0, bool(foil), price, False, "swap"]}
     return None
+
+
+def new_decks(old: dict | None, new: dict | None) -> dict | None:
+    """The decks were edited while a run goes: `old` finds (the run's) with what the decks look
+    for in `new`. None when nothing about the decks changed, or they're someone else's. The
+    copies owned stay those from the start of the run: the ones it saved since are counted by
+    the run itself (note)."""
+    if not old or not new or not set(old.get("decks") or {}) & set(new.get("decks") or {}):
+        return None
+    out = _new_decks(old, new)
+    others = dict(old.get("others") or {})
+    for who, theirs in (new.get("others") or {}).items():
+        if who in others:
+            others[who] = _new_decks(others[who], theirs) | {"mine": others[who].get("mine") is True}
+    if others:
+        out["others"] = others
+    same = json.dumps(out, sort_keys=True) == json.dumps(old, sort_keys=True)
+    return None if same else out
+
+
+def _new_decks(old: dict, new: dict) -> dict:
+    had = old.get("cards") or {}
+    cards = {key: c | {k: had[key][k] for k in ("copies", "own") if k in had[key]} if key in had else c
+             for key, c in (new.get("cards") or {}).items()}
+    return {"decks": new.get("decks") or {}, "cards": cards, "swaps": new.get("swaps") or {}}
 
 
 def note(taken: dict, card, found: dict):
