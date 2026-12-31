@@ -776,7 +776,7 @@ def test_sort_run_pulls_wanted_cards_into_their_bin(watched, quick_sort, db):
     assert [c["bin"] for c in d["cards"]] == [3, 2], d
     assert d["cards"][0]["wanted"] and d["cards"][0]["bin_label"] == "Wanted cards"
     assert "wanted" not in d["cards"][1]
-    assert d["wanted"] == {"bin": 3, "cards": 1, "found": 1, "pulled": ["Card 1"]}
+    assert d["wanted"] == {"bin": 3, "cards": 1, "source": "", "found": 1, "pulled": ["Card 1"]}
     assert not sort_rules.is_custom()              # the rules sent weren't saved on the Pi
 
 

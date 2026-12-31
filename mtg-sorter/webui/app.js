@@ -1067,6 +1067,17 @@
   $("camToolsBtn").onclick = () => $("camToolsBtn").setAttribute("aria-expanded", $("camTools").classList.toggle("open"));
   $("sessionCsv").onclick = () => { location.href = "/api/session.csv" + (device.token ? `?scanner=${encodeURIComponent(device.token)}` : ""); };
 
+  // ---------- the cards found for the decks, kept on the Decks page (deck_found.py) ----------
+  async function lookFound() {
+    if (document.hidden) return;
+    try {
+      const n = (await api("/api/decks/found")).open;
+      $("sessionFound").hidden = !n;
+      $("sessionFound").querySelector("span").textContent = `Found for decks: ${n}`;
+    } catch (e) { /* the button stays as it was */ }
+  }
+  lookFound(); setInterval(lookFound, 30000);
+
   // ---------- a deck of exactly this session's cards (session_deck.py) ----------
   let deckLook = null, deckNamed = false;        // what the server said it would hold; a name was typed
   const deckDay = () => `Scanned ${new Date().toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;

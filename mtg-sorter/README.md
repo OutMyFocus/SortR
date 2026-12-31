@@ -452,6 +452,10 @@ python scan.py --image card1.jpg card2.jpg --save
   look-alikes it couldn't tell apart, or a match that was only "likely"). Each is shown next
   to the other cards it could be: tap the right one and that copy is fixed and priced again.
   The doubt is the `Check` column of `collection.csv`, so it comes along from the Pi.
+- **Cards found for your decks** (Decks page): every card a sort run, or a scan by hand, found
+  for one of your decks stays on that deck's list, with its picture, the bin it dropped in and
+  (for a swap) the card to take out, until you tick it off. Sort only runs count too, and the
+  owner also sees the lists of the members the sorter pulls cards for.
 - **Cards your decks share** (Decks page): which saved decks list the same card, whether you
   own a copy for each, and what is still to buy for real (missing, or a proxy stands in).
 - **Bins** (`/bins`): a map of the sorter's bins, each called after what its rules put in it, and one line per rule saying

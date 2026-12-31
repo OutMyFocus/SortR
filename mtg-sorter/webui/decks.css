@@ -562,3 +562,22 @@ main.shared { padding-top: 16px; }
   .shared-top { padding: calc(12px + env(safe-area-inset-top)) 16px 0; }
   .shared-hero h1 { font-size: 1.35rem; }
 }
+
+/* Cards found for your decks (found.js): deck by deck, each card with what it's for and its bin */
+.found { padding: var(--pad); scroll-margin-top: 84px; }
+.fnd-deck + .fnd-deck { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.fnd-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 10px; }
+.fnd-head h4 { margin: 0; font-size: 1rem; }
+.fnd-head .actions { display: flex; gap: 8px; margin-left: auto; }
+.fnd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
+.fnd { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.fnd .pic { margin-bottom: 4px; }
+.fnd.in .pic { opacity: .6; }
+.fnd p { margin: 0; font-size: .84rem; line-height: 1.4; overflow-wrap: anywhere; }
+.fnd-name { font-size: .92rem; line-height: 1.25; }
+.fnd-foil { position: absolute; top: 12.5%; right: 6px; padding: 2px 7px; border-radius: 999px; background: rgba(0, 0, 0, .72); color: #fff; font-size: .72rem; font-weight: 700; }
+.fnd-acts { display: flex; gap: 6px; margin-top: 4px; }
+.fnd-acts .btn:first-child { flex: 1; }
+.fnd-deck details { margin-top: 14px; }
+.fnd-deck summary { cursor: pointer; color: var(--muted); font-size: .88rem; padding: 6px 0; }
+@media (max-width: 640px) { .fnd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fnd-head .actions { margin-left: 0; width: 100%; } .fnd-head .actions .btn { flex: 1; } }

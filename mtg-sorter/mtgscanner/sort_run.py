@@ -258,7 +258,7 @@ class SortRun:
         s["counts"] = {k: sum(1 for c in cards if c.get("status") == k)
                        for k in ("saved", "unsure", "unknown", "none", "stuck", "double", "over", "crowded")}
         want = sort_rules.wanted_counts(rules)
-        s["wanted"] = {"bin": rules["wanted"]["bin"], "cards": sum(want.values()),
+        s["wanted"] = {"bin": rules["wanted"]["bin"], "cards": sum(want.values()), "source": rules["wanted"].get("source") or "",
                        "found": sum(min(self.taken.get(k, 0), q) for k, q in want.items()),
                        "pulled": [c["name"] for c in cards if c.get("wanted")]} if want else None
         s["finds"] = [{"n": c.get("n"), "name": c["name"], "text": c["find"], "kind": c.get("find_kind"),
@@ -1421,6 +1421,7 @@ class SortRun:
                 if find:
                     deck_finds.note(self.found, shown, find)
                     card["find"], card["find_kind"] = find["text"], find["kind"]
+                    card["find_decks"] = find["decks"]      # (kept on those decks' lists: deck_found.py)
                 if foil:
                     card["foil"] = True
                 if wanted:

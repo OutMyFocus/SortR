@@ -39,7 +39,7 @@ import numpy as np
 from flask import Flask, Request, Response, abort, jsonify, make_response, request, send_file, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
-from mtgscanner import camera as cameras_mod, config, deck_finds, embedder, view
+from mtgscanner import camera as cameras_mod, config, deck_finds, deck_found, embedder, view
 from mtgscanner.printings import FETCH_SECONDS, StockPictures
 from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa: F401  (tests patch these here)
 from mtgscanner.captures import CaptureLog, true_card
@@ -1908,6 +1908,8 @@ class Scanner:
                               check=review.doubt(track, card))
         with accounts.acting_as(self.account):   # their own alerts and wishlist
             special = not self.proxy and self._special(card, price[0], needed)
+            if not self.sorting and (needed or find):    # (a sort run's come out of its record)
+                deck_found.scanned(card, foil, price[0], bin_label, needed, find)
         self._light("valuable" if special else "saved")
         self.session.append(
             card_info(card, foil, self.vault, live=self.live)
@@ -2298,6 +2300,8 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_system_routes(app, scanner, machine, WEB)  # the /maintenance page
     add_collection_routes(app, scanner, WEB)  # the /collection page
     add_deck_routes(app, scanner, WEB)  # the /decks page
+    deck_found.add_deck_found_routes(app)     # ...and the cards found for them, until they're in
+    app.config["deck_found"] = deck_found.Follow(machine, run)
     add_sealed_routes(app, scanner, WEB)  # boxes and packs, opening them, graded cards
     add_rule_routes(app, WEB)    # the rulebook and the keywords
     add_precon_routes(app, scanner)  # decks sold in a box, and an Archidekt link
@@ -2970,6 +2974,8 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                     wrong.get("_csv") or sc.collection(), wrong["id"], wrong["scanned_at"]
                 ):
                     sc.session.remove(wrong)
+                    with accounts.acting_as(sc.account):
+                        deck_found.unscanned(wrong["id"], wrong.get("foil"))
                 t.status, t.card, t.confidence, t.candidates = "locked", card, None, []
             sc._save(card, bool(body.get("foil")), t)
         return state_for(sc)
@@ -3085,6 +3091,8 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
                 # Gone from the collection already (deleted or changed on another page):
                 # it leaves the session all the same, or Undo would be stuck on it for good.
                 sc.session.pop()
+                with accounts.acting_as(sc.account):
+                    deck_found.unscanned(last["id"], last.get("foil"))
                 result = {"undone": removed, "name": last["name"]}
                 t = sc.track(last["track"])
                 if removed and t and t.card and t.card.id == last["id"]:
@@ -3454,6 +3462,10 @@ def main():
     # The server: copy the cards the sorter's Pi saves into the collection here, and hand the
     # Pi this site's store prices, so the sorter prices a card as the site does.
     pi_sync.start(unlisted=app.config["weekly"].watch.unlisted)
+    if not demo.ON and not price_watch.follows_a_server():
+        # The cards the sorter finds for the decks go on their lists (mtgscanner/deck_found.py).
+        # Not on a sorter Pi that a server reads: the decks and the lists are on the server.
+        app.config["deck_found"].start()
     if not demo.ON:
         # A backup a day, kept in data/backups (mtgscanner/backups.py). Not while a sort run goes.
         backups.Daily(busy=lambda: scanner.sorting or getattr(scanner.source, "sorting", False)).start()
