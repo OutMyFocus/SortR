@@ -4,6 +4,7 @@ each account's money, the store's price of a pack, and what's kept when the inte
 import gzip
 import json
 import re
+import subprocess
 import threading
 import time
 from datetime import datetime, timezone
@@ -834,6 +835,37 @@ def test_the_page_is_a_short_list_that_opens_pack_by_pack():
     kept = re.search(r"const DEVICE_ONLY = /(.+)/;", (WEB / "prefs.js").read_text(encoding="utf-8"))
     assert kept and re.match(kept.group(1), "mtg-boosters-cards")
     assert not re.match(kept.group(1), "mtg-boosters-sort")     # the way to sort still follows the account
+
+
+def test_every_pack_open_stays_light_enough_for_a_phone():
+    """An iPhone closed the page again and again with every pack's cards showing: each card's badge
+    blurred what's behind it and every pack was drawn at once, over 1 GB of graphics memory."""
+    css = re.sub(r"/\*.*?\*/", "", (WEB / "boosters.css").read_text(encoding="utf-8"), flags=re.S)
+    assert "backdrop-filter" not in css
+    rules = {m[1].strip(): m[2] for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css)}
+    assert "content-visibility: auto" in rules[".pack:not(.folded)"]     # out of sight, not drawn
+    assert "animation: none" in rules[".pack-list > .pack"]               # no layer a pack while it opens
+
+
+def test_a_page_the_phone_closed_opens_folded_the_next_time():
+    js = (WEB / "boosters.js").read_text(encoding="utf-8")
+    code = js[js.index("  let showCards = "):js.index("  const flipped")]
+    run = """
+      const kept = new Map(Object.entries(JSON.parse(process.argv[1]))), timers = [], on = {};
+      const localStorage = { removeItem: k => kept.delete(k) };
+      const saved = k => kept.get(k) || "", save = (k, v) => kept.set(k, v), CARDS = "mtg-boosters-cards";
+      const setTimeout = f => timers.push(f), clearTimeout = () => {}, addEventListener = (n, f) => { on[n] = f; };
+      const document = { hidden: false, addEventListener };
+    """ + code + """
+      const start = [showCards, kept.get(OPENING) || ""]; timers.forEach(f => f());
+      console.log(JSON.stringify([...start, kept.get(OPENING) || "", kept.get(CARDS) || ""]));
+    """
+    def visit(**kept):
+        out = subprocess.run(["node", "-e", run, json.dumps({k.replace("_", "-"): v for k, v in kept.items()})], capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+    assert visit() == [False, "", "", ""]
+    assert visit(mtg_boosters_cards="all") == [True, "1", "", "all"]                      # opened fine: the mark goes
+    assert visit(mtg_boosters_cards="all", boosters_opening="1") == [False, "", "", ""]   # it never got that far last time
 
 
 def test_members_see_it_in_their_own_money(app, tmp_path, web, store):  # noqa: F811

@@ -10,6 +10,17 @@
   const open = new Set(), full = {};      // packs showing all their cards, and those cards
   // The page is a short list: one row a pack, opened by a tap. "Show cards" opens them all.
   let showCards = saved(CARDS) === "all";
+  // A phone short of memory closes a page that asks for too much, opens it again and then gives
+  // up on it. So opening every pack leaves a mark that goes once the page has held for a while:
+  // a mark still there means it didn't, and the page starts folded.
+  const OPENING = "boosters-opening";
+  let heldT = 0;
+  const held = () => { clearTimeout(heldT); try { localStorage.removeItem(OPENING); } catch (e) {} };
+  const opening = () => { save(OPENING, "1"); clearTimeout(heldT); heldT = setTimeout(held, 10000); };
+  if (showCards && saved(OPENING)) { showCards = false; save(CARDS, ""); held(); }
+  if (showCards) opening();
+  addEventListener("pagehide", held);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) held(); });
   const flipped = new Set();              // packs opened (or, with every pack open, folded) by hand
   const unfolded = p => p.ready && showCards !== flipped.has(p.key);
   let drawn = "";                         // the packs as last drawn
@@ -312,7 +323,7 @@
     renderPacks();
   };
   $("sortBy").onchange = () => { sort = $("sortBy").value; save(SORT, sort); renderPacks(); };
-  $("cardsBtn").onclick = () => { showCards = !showCards; flipped.clear(); save(CARDS, showCards ? "all" : ""); syncCards(); renderPacks(); };
+  $("cardsBtn").onclick = () => { showCards = !showCards; flipped.clear(); save(CARDS, showCards ? "all" : ""); showCards ? opening() : held(); syncCards(); renderPacks(); };
   $("packQ").oninput = () => renderPacks();
   // A picture that doesn't load leaves its grey card shape, not a broken-picture sign.
   $("packs").addEventListener("error", e => { if (e.target.tagName === "IMG") e.target.remove(); }, true);

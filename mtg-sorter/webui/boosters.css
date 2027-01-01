@@ -64,7 +64,12 @@
 .pack-also b { font-size: .95rem; font-weight: 650; color: var(--muted); }
 .row-arrow { width: 18px; height: 18px; color: var(--muted); }
 
-/* one pack, open */
+/* No easing in here: each pack would be its own layer while it did. */
+.pack-list > .pack { animation: none; }
+
+/* one pack, open. With every pack open the page is some 30 screens of card pictures on a phone,
+   more than it has memory for: the packs out of sight aren't drawn. */
+.pack:not(.folded) { content-visibility: auto; contain-intrinsic-height: auto 640px; }
 .pack { padding: var(--pad); display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .pack-head { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px 12px; }
 .pack-head .pack-fold { grid-column: -2 / -1; grid-row: 1; width: 34px; height: 34px; border-radius: 11px; }
@@ -93,7 +98,7 @@
 .hit:hover .art { transform: translateY(-2px); }
 .hit .art img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .hit .versions { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 999px; background: rgba(10, 11, 16, .82); color: #fff;
-  font: 650 .68rem/1.5 var(--font); font-style: normal; backdrop-filter: blur(4px); }
+  font: 650 .68rem/1.5 var(--font); font-style: normal; }
 .hit b { font-size: .88rem; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hit small { color: var(--muted); font-size: .75rem; line-height: 1.3; min-height: 2.6em; }
 .hit-price { font-family: var(--display); font-weight: 700; font-size: 1.05rem; letter-spacing: -.01em; }
