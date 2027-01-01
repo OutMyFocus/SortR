@@ -1082,6 +1082,8 @@ label.inline > input:not([type="checkbox"], [type="radio"]) { min-width: 0; max-
 :where(main) > :where(div, section):not(.panel) > :where(.panel:nth-child(2)) { animation-delay: .06s; }
 :where(main) > :where(div, section):not(.panel) > :where(.panel:nth-child(3)) { animation-delay: .12s; }
 :where(main) > :where(div, section):not(.panel) > :where(.panel:nth-child(n+4)) { animation-delay: .18s; }
+/* (the first screen of them: each is a layer of its own while it moves, and a long list of them is more than a phone holds) */
+:where(main) > :where(div, section):not(.panel) > :where(.panel:nth-child(n+9)) { animation: none; }
 
 /* Every panel's title is the same size and weight, on every page. */
 :where(main, .wrap) .panel:not(.hero) > :is(h2, h3), :where(main, .wrap) .panel > :is(header, .panel-head, .head) :is(h2, h3),

@@ -598,7 +598,10 @@ def add_feed_watch_routes(app, scanner, machine):
     @app.get("/api/machine/feed_zone")
     def machine_feed_zone_get():
         if watcher is None:
-            return jsonify({"zone": machine.feed_zone()})
+            try:
+                return jsonify({"zone": machine.feed_zone()})
+            except (RuntimeError, ValueError) as e:      # the sorter's Pi is off
+                return jsonify(error=str(e)), 503
         return jsonify({"zone": feed_zone()})
 
     @app.post("/api/machine/feed_zone")

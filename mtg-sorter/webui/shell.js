@@ -630,6 +630,32 @@
   addEventListener("offline", () => { net.hidden = false; });
   addEventListener("online", () => { fails = 0; net.hidden = true; });
 
+  // ---------- trouble on this page ----------
+  // A page the phone closes for lack of memory can't say so, but the next one in the same tab
+  // can: an open page leaves a mark, and takes it back when it's left or put away. That and a
+  // script's errors go in the app's log (page_trouble.py), so a page that fails is seen.
+  (() => {
+    const OPEN = "page-open";
+    let said = 0;
+    const tell = body => { if (said++ < 3) realFetch("/api/trouble", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {}); };
+    try {
+      const was = sessionStorage.getItem(OPEN); if (was) tell({ page: was, kind: "closed" });
+      const mark = () => { try { document.hidden ? sessionStorage.removeItem(OPEN) : sessionStorage.setItem(OPEN, location.pathname); } catch (e) {} };
+      mark();
+      document.addEventListener("visibilitychange", mark);
+      addEventListener("pagehide", () => sessionStorage.removeItem(OPEN));
+      addEventListener("pageshow", mark);
+    } catch (e) {}      // no storage in this browser: nothing to tell by
+    addEventListener("error", e => {
+      if (!e.message || !String(e.filename || "").startsWith(location.origin)) return;
+      tell({ page: location.pathname, kind: "error", said: `${e.message} (${e.filename.split("/").pop().split("?")[0] || "page"} line ${e.lineno})` });
+    });
+    addEventListener("unhandledrejection", e => {
+      const r = e.reason; if (!(r instanceof TypeError || r instanceof ReferenceError) || /fetch|load failed|network/i.test(r.message)) return;
+      tell({ page: location.pathname, kind: "error", said: `${r.name}: ${r.message}` });
+    });
+  })();
+
   // ---------- a new version of SortR ----------
   // Every answer says which version of the app sent it. When that changes, this page was
   // loaded from the one before: it loads again by itself the next time it's out of sight

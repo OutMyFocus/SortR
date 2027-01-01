@@ -72,6 +72,7 @@ from mtgscanner.auto_straighten import AutoStraighten
 from mtgscanner.wishlist import add_wishlist_routes
 from mtgscanner.precons import add_precon_routes
 from mtgscanner.rulebook import add_rule_routes
+from mtgscanner.page_trouble import add_trouble_routes
 from mtgscanner.sealed import add_sealed_routes
 from mtgscanner.play import add_play_routes
 from mtgscanner.table import add_table_routes
@@ -2330,6 +2331,7 @@ def create_app(scanner: Scanner, machine: Machine | None = None, lights: Lights 
     add_home_routes(app, scanner, machine, WEB)  # the Home page's summary
     add_sets_routes(app, scanner, WEB)  # the /sets page
     add_news_routes(app, scanner, WEB)  # the /news page: Magic news, new sets, previews, bans
+    add_trouble_routes(app)  # a page that crashed on someone's phone says so in the log
     add_boosters_routes(app, scanner, WEB)  # the /boosters page: collector packs by their chase cards
 
     @app.get("/settings")

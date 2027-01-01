@@ -157,6 +157,7 @@
     return s.sets.map(v => ({ label: v.name || v.set, swatch: "var(--accent)", n: v[m], filter: ["fSet", v.set] }));
   }
   function renderBars() {
+    if (!data) return;      // tapped before the cards are here: drawn when they are
     for (const b of $("breakSeg").children) b.setAttribute("aria-pressed", b.dataset.v === prefs.breakdown);
     for (const b of $("measureSeg").children) b.setAttribute("aria-pressed", b.dataset.v === prefs.measure);
     const rows = breakdownRows().filter(r => r.n > 0), max = Math.max(1, ...rows.map(r => r.n));
@@ -338,6 +339,7 @@
   };
 
   function renderResults() {
+    if (!data) return;
     shown = filtered();
     const active = FILTER_IDS.some(id => $(id).value);
     renderChips();

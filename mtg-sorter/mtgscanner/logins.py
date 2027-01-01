@@ -31,7 +31,7 @@ POST_NEEDS = {
     "": ["/api/collection/export", "/api/collection/refresh", "/api/decks/check", "/api/decks/link", "/api/decks/combos", "/api/decks/tokens", "/api/decks/ideas/build", "/api/bins/preview",
          "/api/bins/wanted/list", "/api/piles/preview",
          "/api/history/export", "/api/password", "/api/leave", "/api/logout/everywhere", "/api/prefs", "/api/push/",
-         "/api/place"],
+         "/api/place", "/api/trouble"],
     "scan": ["/api/frame", "/api/camera", "/api/camera/release", "/api/add", "/api/save_all",
              "/api/correct", "/api/undo", "/api/session/clear", "/api/wrong", "/api/photos", "/api/settings", "/api/piles"],
     "edit": ["/api/collection/edit", "/api/collection/add", "/api/collection/delete", "/api/collection/details",
