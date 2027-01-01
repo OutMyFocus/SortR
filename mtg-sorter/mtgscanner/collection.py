@@ -218,6 +218,35 @@ def remove_entry(path: Path, card_id: str, scanned_at: str) -> bool:
         return False
 
 
+def set_finish(path: Path, card_id: str, scanned_at: str, foil: bool, price: tuple[float | None, str] | None = None) -> bool:
+    """Change the Foil of one saved card (matched like remove_entry): the camera saw its
+    shine only after it was saved. price: (CAD, source) as that finish, or None to keep it."""
+    with COLLECTION_LOCK:
+        if not path.exists() or not scanned_at:
+            return False
+        rows = _read_lists(path)
+        if not rows:
+            return False
+        head = rows[0]
+        try:
+            id_col, at_col, foil_col = head.index("Scryfall ID"), head.index("Scanned at"), head.index("Foil")
+            cad_col, source_col = head.index("Price CAD"), head.index("Price source")
+        except ValueError:
+            return False
+        for i in range(len(rows) - 1, 0, -1):
+            r = rows[i]
+            if len(r) > max(id_col, at_col, foil_col, cad_col, source_col) and r[id_col] == card_id and r[at_col] == scanned_at:
+                if r[foil_col] == ("foil" if foil else "normal"):
+                    continue        # a second copy saved in the same second: this one is done
+                r[foil_col] = "foil" if foil else "normal"
+                if price is not None:
+                    r[cad_col] = "" if price[0] is None else f"{price[0]:.2f}"
+                    r[source_col] = price[1] if price[0] is not None else ""
+                replace_csv(path, [], rows, plain=True)
+                return True
+        return False
+
+
 def set_bin(path: Path, card_id: str, scanned_at: str, label: str) -> bool:
     """Change the Bin of one saved card (matched like remove_entry): a sort run dropped it
     into another bin than the one it was saved with (a wanted card, a full bin, bin 0)."""

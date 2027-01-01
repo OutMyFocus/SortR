@@ -1310,12 +1310,27 @@ class SortRun:
         except Exception:
             log.exception("Looking at a card's small print and shine failed")
             return
+        # A printing that only comes one way is that, whatever the shine looked like (2026-12-29:
+        # five precon lands never made in foil were saved as foils).
+        # Only a printing that is sure: named by its small print, or all its look-alikes agree.
+        shown = found.card or track.card
+        says = getattr(self.scanner, "printing_says", None)
+        known = says(shown, track, named=found.card is not None) if says is not None and shown is not None else None
+        if known is not None:
+            found.foil = known
         if found.foil is not None:
             self._extra["foil"] = card["foil"] = bool(found.foil)
         if found.card is not None:
             self._extra["printing"] = found.card
         if found.line:
             card["small_print"] = found.line
+
+    def _foil(self, shown, track, extra: dict) -> bool:
+        """Foil or not, the way the save will say it (Scanner.finish): the price asked for
+        and the bin picked are then for the copy that is saved."""
+        foil = bool(self.scanner.foil or extra.get("foil"))
+        finish = getattr(self.scanner, "finish", None)
+        return bool(finish(shown, foil, track)) if finish is not None else foil
 
     def _price_first(self, card: dict, track):
         """Before a read card is priced and its bin picked: is a current store price at hand
@@ -1333,7 +1348,7 @@ class SortRun:
             extra = getattr(self, "_extra", None) or {}     # the same printing and finish _finish goes by
             if extra.get("printing") is not None and not track.saved:
                 shown = extra["printing"]
-            foil = bool(self.scanner.foil or extra.get("foil"))
+            foil = self._foil(shown, track, extra)
         asker = getattr(self, "_asker", None)
         if asker is None:
             asker = self._asker = price_now.PriceNow(self.scanner)
@@ -1375,7 +1390,7 @@ class SortRun:
                 extra = getattr(self, "_extra", None) or {}
                 if extra.get("printing") is not None and not track.saved:
                     shown = track.card = extra["printing"]
-                foil = bool(self.scanner.foil or extra.get("foil"))
+                foil = self._foil(shown, track, extra)
                 traded = self._traded(shown, foil, track, rules)
                 if not getattr(self, "save", True) or traded:
                     # sorted again, not saved again: only its price is needed, for the rules

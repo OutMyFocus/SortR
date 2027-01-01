@@ -17,6 +17,14 @@ from .vision import CARD_H, CARD_W
 
 SHINE_FOIL = 0.035        # at or above: the shine of a foil
 SHINE_REGULAR = 0.024     # at or below: a regular card; between the two it isn't said
+# A card held under a phone or a webcam is looked at many times, from a little elsewhere each
+# time, and a foil only shines at some of them: it is a foil once SHINE_LOOKS looks showed
+# the shine, or one showed twice as much of it. Measured on 231 real phone scans
+# (2027-01-01): every one of the 18 scans of regular-looking piles at or above SHINE_FOIL
+# showed rainbow patches to the eye, and the regular cards stayed under 0.02; but one
+# picture alone found only half of a binder of foils.
+SHINE_LOOKS = 2
+SHINE_SURE = 2 * SHINE_FOIL
 
 
 def head_down(card_bgr, stock_bgr) -> bool:
@@ -51,6 +59,25 @@ def shine(card_bgr, stock_bgr) -> float | None:
     hue = seen[..., 0][vivid].astype(np.float32) * (2 * np.pi / 180)
     spread = 1 - float(np.hypot(np.cos(hue).mean(), np.sin(hue).mean()))    # 0: one tint, 1: every colour
     return float(vivid.sum() / plain.sum()) * spread
+
+
+def by_printing(finishes) -> bool | None:
+    """What the printing itself says (`finishes`: Scryfall's list of what it was made in):
+    True for one that only exists in foil, False for one never made in foil, None when it
+    comes both ways or nobody knows. Of all paper printings about half come one way only."""
+    made = set(finishes or ())
+    if not made:
+        return None
+    shiny = bool(made & {"foil", "etched"})
+    if shiny and "nonfoil" not in made:
+        return True
+    return None if shiny else False
+
+
+def seen_shining(levels) -> bool:
+    """Whether the looks at a hand-held card (their shine levels) show a foil."""
+    levels = [v for v in levels or () if v is not None]
+    return bool(levels) and (max(levels) >= SHINE_SURE or sum(v >= SHINE_FOIL for v in levels) >= SHINE_LOOKS)
 
 
 def decide(mark: bool | None, shine_level: float | None) -> bool | None:

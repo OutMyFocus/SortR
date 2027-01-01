@@ -43,7 +43,7 @@ from mtgscanner import camera as cameras_mod, config, deck_finds, deck_found, em
 from mtgscanner.printings import FETCH_SECONDS, StockPictures
 from mtgscanner.camera import BrowserSource, CameraSource, list_cameras  # noqa: F401  (tests patch these here)
 from mtgscanner.captures import CaptureLog, true_card
-from mtgscanner.collection import add_card, remove_entry, remove_last
+from mtgscanner.collection import add_card, remove_entry, remove_last, set_finish
 from mtgscanner.database import Card, Matcher, fingerprint_distance, open_matcher
 from mtgscanner.vision import (_order_corners, skew, squared, bare_look, card_in_mask, changed_mask, changed_share, fill_outlines,
                                fingerprint, warp_card)
@@ -53,6 +53,7 @@ from mtgscanner.decks import deck_needs, name_key
 from mtgscanner.history import add_history_routes
 from mtgscanner.places import add_places_routes
 from mtgscanner import review
+from mtgscanner import foil as foil_signs
 from mtgscanner.home import add_home_routes
 from mtgscanner.kindle import add_kindle_routes
 from mtgscanner.sets import add_sets_routes
@@ -1845,6 +1846,7 @@ class Scanner:
             result.corners.mean(axis=0),
             time.monotonic(),
         )
+        self._note_shine(t, frame, result.corners, card)
         key = card.id if card else "unknown"
         # Every look's answer (by name: printings of one card are one answer), for a sort
         # run that checks a read with a few more looks (SortRun._confirmed)
@@ -1884,6 +1886,87 @@ class Scanner:
             # the server copies what the sorter's Pi saved: the server's own Auto saved them
             # a second time, Nic 2026-12-14.)
             self._save(shown, self.foil, t, auto=True)
+        elif t.saved and t.status == "locked":
+            self._now_foil(t)
+
+    def _note_shine(self, t: Track, frame, corners, card):
+        """One more look at a card held under the camera: how much foil shine it shows
+        (foil.shine, against its stock picture). Not in a sort run, which looks for itself
+        once the card is read (card_details). Never waits for a stock picture: one that
+        isn't here yet is sent for, and the next look has it."""
+        if card is None or corners is None or frame is None or self.sorting or getattr(self.source, "sorting", False):
+            return
+        pictures = getattr(Scanner.reading(self), "pictures", None)
+        here = getattr(pictures, "colour_here", None)
+        if here is None:
+            return
+        try:
+            stock = here(card.id)         # from the disk only: the lock is held, nothing is fetched here
+            if stock is None:
+                pictures.get_all([card.id], wait=0)
+                return
+            level = foil_signs.shine(warp_card(frame, np.asarray(corners, np.float32)), stock)
+        except Exception:
+            return
+        if level is not None:
+            # with the printing it was measured against: art that differs from another
+            # printing's stock picture (borderless, full art) looks like shine
+            t.shines.append((card.id, level))
+            del t.shines[:-40]
+
+    def finish(self, card: Card, foil: bool, track: Track | None = None) -> bool:
+        """Is this copy a foil? What the printing says when it only comes one way, else the
+        Foil switch (or what the page sent), else the shine the camera saw on it. Micheal,
+        2027-01-01: a binder of foils scanned by phone was saved as regular cards, because
+        only the switch was asked."""
+        if self.proxy:
+            return bool(foil)       # a printed copy is what you say it is
+        known = self.printing_says(card, track)
+        if known is True or foil:
+            return True
+        if known is False or track is None or self.sorting:
+            return False
+        # look-alikes share their picture (not after you picked the card yourself: they were the guess's)
+        same = {card.id} if track.fix else {card.id, *(track.lookalikes or ())}
+        return foil_signs.seen_shining([level for i, level in track.shines if i in same])
+
+    def printing_says(self, card: Card, track: Track | None = None, named: bool = False) -> bool | None:
+        """Foil or regular, when this printing only comes one way (None: both, or not known).
+        A printing the picture alone picked among look-alikes only counts when they all say
+        the same: the pick is wrong often enough (a regular card read as its foil-only promo).
+        `named`: its small print, or you, said which printing it is."""
+        live = self.live
+        if live is None or not hasattr(live, "finishes"):
+            return None
+        known = foil_signs.by_printing(live.finishes(card.id))
+        if known is None or named or track is None or track.fix:
+            return known
+        for other in track.lookalikes or ():
+            if other != card.id and foil_signs.by_printing(live.finishes(other)) is not known:
+                return None
+        return known
+
+    # Called with the lock held.
+    def _now_foil(self, t: Track):
+        """A card saved as regular a moment ago shows its shine now (the phone moved): the
+        copy just saved becomes the foil it is."""
+        last = next((e for e in reversed(self.session) if e.get("track") == t.id), None)
+        if (last is None or last.get("foil") or last.get("proxy") or t.card is None or last.get("id") != t.card.id
+                or not self.finish(t.card, False, t)):
+            return
+        if not remote_url() and pi_sync.main_site():
+            return      # the server has copied this row as it was saved: a changed one would be copied again
+        path = last.get("_csv") or self.collection()
+        price = card_price(t.card, True, self.vault, self.live)
+        if not set_finish(path, t.card.id, last.get("scanned_at", ""), True, price):
+            return
+        if last.get("needed") or last.get("find"):      # the deck it was found for hears of the foil too
+            with accounts.acting_as(self.account):
+                deck_found.unscanned(t.card.id, False)
+                deck_found.scanned(t.card, True, price[0], last.get("bin_label") or "", last.get("needed") or [], last.get("find"))
+        # (it stays in the bin it was saved to: that is where you were told to put it)
+        last.update({k: v for k, v in card_info(t.card, True, self.vault, live=self.live).items()
+                     if k not in ("bin", "bin_label")})
 
     def other_set(self, card) -> bool:
         """Is this a card of a set the pile isn't said to hold? (Never with no sets chosen.)"""
@@ -1900,6 +1983,7 @@ class Scanner:
         self, card: Card, foil: bool, track: Track | None = None, auto: bool = False
     ):
         path = self.collection()
+        foil = self.finish(card, foil, track)
         bin_no, bin_label = choose_bin(card, foil, self.vault, self.live, path)
         price = card_price(card, foil, self.vault, self.live)
         with accounts.acting_as(self.account):   # before it's saved: then it isn't missing any more
@@ -2086,7 +2170,7 @@ class Scanner:
                         # not one of the sets chosen for this pile
                         "other_set": self.other_set(t.card),
                         "card": card_info(
-                            t.card, self.foil, self.vault, None if t.fix else t.distance, self.live
+                            t.card, self.finish(t.card, self.foil, t), self.vault, None if t.fix else t.distance, self.live
                         )
                         if t.card
                         else None,

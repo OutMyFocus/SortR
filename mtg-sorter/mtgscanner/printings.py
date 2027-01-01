@@ -151,6 +151,10 @@ class StockPictures:
             return None
         return _read_whole(self.folder / f"{card_id}.jpg")
 
+    def colour_here(self, card_id: str) -> np.ndarray | None:
+        """The same, but only when it's on the disk already: never fetched, never waited for."""
+        return _read_whole(self.folder / f"{card_id}.jpg")
+
     def get_all(self, card_ids: list[str], wait: float = FETCH_SECONDS) -> dict[str, np.ndarray]:
         """Several printings at once (fetched side by side), without the ones that failed
         or that didn't arrive within `wait` seconds. Those keep coming in the background

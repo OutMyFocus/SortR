@@ -233,3 +233,17 @@ def test_small_print_strips_are_read_side_by_side(monkeypatch):
     start = time.monotonic()
     line = collector_line.read(frame, corners, False, seconds=5)
     assert (line.number, line.set_code) == ("355", "fra") and time.monotonic() - start < 0.8
+
+
+def test_a_printing_that_only_comes_one_way_says_so():
+    assert foil.by_printing(["foil"]) is True and foil.by_printing(["etched"]) is True
+    assert foil.by_printing(["nonfoil"]) is False
+    assert foil.by_printing(["nonfoil", "foil"]) is None
+    assert foil.by_printing(None) is None and foil.by_printing([]) is None
+
+
+def test_a_hand_held_card_is_a_foil_once_its_shine_showed_twice_or_strongly():
+    assert not foil.seen_shining([]) and not foil.seen_shining([None, 0.01, 0.02])
+    assert not foil.seen_shining([0.04, 0.01])              # once, and weakly: not yet
+    assert foil.seen_shining([0.04, 0.01, 0.05])
+    assert foil.seen_shining([0.01, 0.09])

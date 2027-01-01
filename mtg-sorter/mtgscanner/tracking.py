@@ -97,6 +97,9 @@ class Track:
     lookalikes: tuple = ()          # ids of the printings the fingerprint couldn't tell from it
     printing_pending: bool = False  # ...and their stock pictures hadn't arrived at the last look
     looks: list = field(default_factory=list)   # [(time.monotonic, name or None)] of the last looks
+    # how much foil shine each look at this card showed (foil.shine), each with the printing
+    # whose stock picture it was measured against: (card id, level)
+    shines: list = field(default_factory=list)
 
     @property
     def center(self) -> np.ndarray:
