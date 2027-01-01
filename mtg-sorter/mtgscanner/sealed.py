@@ -208,12 +208,47 @@ def put_sealed(js: dict, ask: dict):
         else:
             raise ValueError("Pick a product, or type its name")
     item["qty"] = _count(ask.get("qty", item.get("qty", 1)))
+    if "foil" in ask:                       # ticked: every card in it is a foil
+        item["foil"] = ask["foil"] is True
     item["paid"] = _money(ask["paid"]) if "paid" in ask else item.get("paid")
     if "worth" in ask:                      # typed in, for something nobody lists a price of
         item["worth"] = _money(ask["worth"])
     if item not in js["sealed"]:
         js["sealed"].append(item)
     return item
+
+
+def all_foil(item: dict) -> bool:
+    """Is every card in this one a foil? What was ticked for it, else its name: the foil
+    version of a Secret Lair drop is sold as "... Foil"."""
+    said = item.get("foil")
+    name = str(item.get("name") or "")         # ("... Non Foil" and "Non-Foil" are the regular ones)
+    return said if isinstance(said, bool) else bool(re.search(r"\bfoil\b", name, re.I) and not re.search(r"\bnon[\s-]*foil\b", name, re.I))
+
+
+_opening: dict = {}       # {the account's file: (when it changed, when its all-foil opening ends by itself or None)}
+
+
+def opening_foil() -> bool:
+    """Is this account opening something whose cards are all foils right now? Then what it
+    scans is saved as foil (Nic, 2027-01-01: a foil drop's cards went in as regular ones).
+    Asked at every look at a card, so the file is only read again when it changed."""
+    path = accounts.user_file(FILE_NAME)
+    try:
+        changed = path.stat().st_mtime_ns
+    except OSError:
+        return False
+    was = _opening.get(path)
+    if was is None or was[0] != changed:
+        try:
+            o = running(load())
+            until = datetime.fromisoformat(o["start"]) + OPEN_FOR if o and o.get("foil") else None
+        except Exception:
+            until = None
+        if len(_opening) > 500:
+            _opening.clear()
+        was = _opening[path] = (changed, until)
+    return was[1] is not None and was[1] > datetime.now()
 
 
 def _now() -> str:
@@ -247,7 +282,8 @@ def open_one(js: dict, ident, scanner, rows: list[dict]) -> dict:
     item = _find(js["sealed"], ident)
     finish(js, scanner, rows)
     o = {"id": secrets.token_hex(6), "name": item["name"], "kind": item.get("kind", ""), "tcg": item.get("tcg", ""),
-         "paid": item.get("paid"), "worth": price_of(item)[0] or item.get("worth"), "start": _now(), "end": "", "item": dict(item, qty=1)}
+         "paid": item.get("paid"), "worth": price_of(item)[0] or item.get("worth"), "start": _now(), "end": "", "foil": all_foil(item),
+         "item": dict(item, qty=1)}
     item["qty"] -= 1
     if item["qty"] <= 0:
         js["sealed"].remove(item)
@@ -335,7 +371,7 @@ def shown(js: dict, scanner, rows: list[dict] | None = None) -> dict:
         price, day = price_of(x)
         worth = price if price is not None else x.get("worth")
         sealed.append({**{k: x.get(k) for k in ("id", "name", "set_name", "kind", "qty", "paid", "added", "tcg")}, "price": price,
-                       "worth": worth, "typed": price is None and worth is not None, "day": day,
+                       "worth": worth, "typed": price is None and worth is not None, "day": day, "foil": all_foil(x),
                        "gain": None if worth is None or x.get("paid") is None else round((worth - x["paid"]) * x["qty"], 2)})
     for x in js["graded"]:
         card = _card(scanner, x.get("card"))
@@ -347,7 +383,7 @@ def shown(js: dict, scanner, rows: list[dict] | None = None) -> dict:
     for o in reversed(js["openings"]):
         got = o.get("pulls") or (pulls(o, rows, scanner) if rows is not None else {"cards": 0, "value": 0, "unpriced": 0, "top": []})
         cost = o.get("paid") if o.get("paid") is not None else o.get("worth")
-        openings.append({**{k: o.get(k) for k in ("id", "name", "kind", "tcg", "paid", "worth", "start", "end")}, "pulls": got, "cost": cost,
+        openings.append({**{k: o.get(k) for k in ("id", "name", "kind", "tcg", "paid", "worth", "start", "end", "foil")}, "pulls": got, "cost": cost,
                          "result": None if cost is None else round(got["value"] - cost, 2)})
     everything = [(s["worth"], s["paid"], s["qty"]) for s in sealed] + [(g["worth"], g["paid"], 1) for g in graded]
     both = [(w, p, n) for w, p, n in everything if w is not None and p is not None]

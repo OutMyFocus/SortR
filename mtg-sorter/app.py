@@ -74,6 +74,7 @@ from mtgscanner.wishlist import add_wishlist_routes
 from mtgscanner.precons import add_precon_routes
 from mtgscanner.rulebook import add_rule_routes
 from mtgscanner.page_trouble import add_trouble_routes
+from mtgscanner import sealed
 from mtgscanner.sealed import add_sealed_routes
 from mtgscanner.play import add_play_routes
 from mtgscanner.table import add_table_routes
@@ -1914,7 +1915,7 @@ class Scanner:
             t.shines.append((card.id, level))
             del t.shines[:-40]
 
-    def finish(self, card: Card, foil: bool, track: Track | None = None) -> bool:
+    def finish(self, card: Card, foil: bool, track: Track | None = None, opening: bool = True) -> bool:
         """Is this copy a foil? What the printing says when it only comes one way, else the
         Foil switch (or what the page sent), else the shine the camera saw on it. Micheal,
         2027-01-01: a binder of foils scanned by phone was saved as regular cards, because
@@ -1924,11 +1925,20 @@ class Scanner:
         known = self.printing_says(card, track)
         if known is True or foil:
             return True
+        if opening and known is not False and self._opening_foils():
+            return True         # pulled from a box or drop whose cards are all foils (the Sealed page)
         if known is False or track is None or self.sorting:
             return False
         # look-alikes share their picture (not after you picked the card yourself: they were the guess's)
         same = {card.id} if track.fix else {card.id, *(track.lookalikes or ())}
         return foil_signs.seen_shining([level for i, level in track.shines if i in same])
+
+    def _opening_foils(self) -> bool:
+        try:
+            with accounts.acting_as(self.account):
+                return sealed.opening_foil()
+        except Exception:
+            return False
 
     def printing_says(self, card: Card, track: Track | None = None, named: bool = False) -> bool | None:
         """Foil or regular, when this printing only comes one way (None: both, or not known).
@@ -1952,7 +1962,7 @@ class Scanner:
         copy just saved becomes the foil it is."""
         last = next((e for e in reversed(self.session) if e.get("track") == t.id), None)
         if (last is None or last.get("foil") or last.get("proxy") or t.card is None or last.get("id") != t.card.id
-                or not self.finish(t.card, False, t)):
+                or not self.finish(t.card, False, t, opening=False)):     # (its shine only: it may be from before a box was opened)
             return
         if not remote_url() and pi_sync.main_site():
             return      # the server has copied this row as it was saved: a changed one would be copied again

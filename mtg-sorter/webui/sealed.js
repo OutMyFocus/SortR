@@ -35,7 +35,7 @@
       p.innerHTML = `<div class="panel-head"><h3>Opening ${esc(now.name)}</h3></div>
         <div class="sl-now"><div class="sl-big ${cost != null ? tone(got - cost) : ""}">${money(got)}</div><div class="sub">from ${now.pulls.cards} card${now.pulls.cards === 1 ? "" : "s"}${cost != null ? `, and it cost ${money(cost)}` : ""}${now.pulls.unpriced ? ` (${now.pulls.unpriced} without a price)` : ""}</div>
         ${cost ? `<div class="sl-bar"><i style="width:${pct}%"></i></div>` : ""}</div>
-        <p class="sub">Scan each card you pull. Everything you scan counts until you press Done.</p>
+        <p class="sub">Scan each card you pull. Everything you scan counts until you press Done.${now.foil ? " Its cards are all foils, so each one is saved as a foil." : ""}</p>
         <div class="sl-acts" data-needs="edit"><a class="btn primary" href="/scan">Scan the pulls</a><button class="btn ghost" data-done>Done</button><button class="btn ghost" data-unopen="${now.id}">I didn’t open it</button></div>
         ${now.pulls.top.length ? pullCards(now.pulls.top) : ""}`;
     }
@@ -72,10 +72,11 @@
   function sealedForm(p, x) {
     show(x ? "Edit" : "Add it", `<div class="sl-picked">${photo(p.tcg)}<div><b>${esc(p.name)}</b><small id="slToday">${x ? (x.price != null ? `${money(x.price)} today` : "") : p.id ? "Looking up today’s price…" : ""}</small></div></div>
       <form class="sl-form">${field("qty", "How many", x ? x.qty : 1, 'type="number" min="1" max="999" inputmode="numeric"')}${field("paid", "Paid for each", x ? x.paid : "", MONEY)}${!p.tcg && (!x || x.price == null) ? field("worth", "Worth each today", x ? x.worth : "", MONEY) : ""}
+      <label class="sl-check"><input type="checkbox" name="foil"${(x ? x.foil : /\bfoil\b/i.test(p.name) && !/\bnon[\s-]*foil\b/i.test(p.name)) ? " checked" : ""}> Every card in it is a foil</label>
       <button class="btn primary">Save</button>${x ? '<button type="button" class="btn ghost" data-gone>Remove it</button>' : ""}</form>`);
     if (!x && p.id) api("/api/sealed/price/" + encodeURIComponent(p.id)).then(js => { if ($("slToday")) $("slToday").textContent = js.price != null ? `${money(js.price)} today` : "No price listed for it"; }).catch(() => {});
     $("slBody").querySelector("form").onsubmit = e => {
-      e.preventDefault(); const f = new FormData(e.target), body = { qty: f.get("qty"), paid: f.get("paid") };
+      e.preventDefault(); const f = new FormData(e.target), body = { qty: f.get("qty"), paid: f.get("paid"), foil: f.has("foil") };
       if (f.has("worth")) body.worth = f.get("worth");
       if (x) body.id = x.id; else if (p.id) body.product = p.id; else body.name = p.name;
       send("save", body, x ? "Saved" : `Added ${p.name}`);

@@ -1,6 +1,7 @@
 """Sealed boxes, opening one, and graded cards (mtgscanner/sealed.py)."""
 
 import csv
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -146,3 +147,38 @@ def test_a_kept_file_stays_when_the_site_is_away(monkeypatch):
     assert sealed._fresh("x.json", 10, lambda: {"a": 1})["a"] == 1
     assert sealed._fresh("x.json", 0, away)["a"] == 1
     assert sealed._fresh("x.json", 0, away)["a"] == 1 and len(calls) == 1     # and it isn't asked again at once
+
+
+def test_what_is_scanned_while_an_all_foil_one_is_open_is_a_foil(db):  # noqa: F811
+    scanner = Scanner(db, None, source=None)
+    client = create_app(scanner).test_client()
+    card = db.find_card("id1")
+    assert scanner.finish(card, False) is False
+    js = post(client, "save", name="Secret Lair Drop Something Foil", qty=2, worth=50).get_json()["sealed"][0]
+    plain = [s for s in post(client, "save", product="box", qty=1).get_json()["sealed"] if s["name"] != js["name"]][0]
+    assert js["foil"] is True and plain["foil"] is False
+    assert scanner.finish(card, False) is False                               # on the shelf: nothing changes
+    assert post(client, "open", id=js["id"]).get_json()["openings"][0]["foil"] is True
+    assert scanner.finish(card, False) is True
+    assert scanner.finish(card, False, opening=False) is False               # (a card saved earlier isn't changed by it)
+    post(client, "done")
+    assert scanner.finish(card, False) is False
+    post(client, "open", id=plain["id"])                                      # a box of regular cards
+    assert scanner.finish(card, False) is False
+    post(client, "done")
+    ticked = post(client, "save", id=js["id"], foil=False).get_json()["sealed"][0]   # unticked: not all foils after all
+    assert ticked["foil"] is False
+    post(client, "open", id=js["id"])
+    assert scanner.finish(card, False) is False
+
+
+def test_a_non_foil_product_is_not_all_foils_and_an_old_opening_ends():
+    assert sealed.all_foil({"name": "Secret Lair Drop Fallout Rad Foil"}) is True
+    assert sealed.all_foil({"name": "Secret Lair Bundle December Superdrop Non Foil"}) is False
+    assert sealed.all_foil({"name": "The Lost Caverns of Ixalan Non-Foil Box Topper Pack"}) is False
+    assert sealed.all_foil({"name": "A Box", "foil": True}) is True
+    start = datetime.now() - sealed.OPEN_FOR + timedelta(seconds=3)
+    sealed.save({"sealed": [], "graded": [], "openings": [{"id": "a", "name": "X Foil", "foil": True, "start": start.isoformat(timespec="seconds"), "end": ""}]})
+    assert sealed.opening_foil() is True
+    time.sleep(3.2)
+    assert sealed.opening_foil() is False                                     # a week old: over, with the file untouched
