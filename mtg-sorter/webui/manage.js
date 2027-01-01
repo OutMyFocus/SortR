@@ -21,6 +21,7 @@
   document.documentElement.classList.add("managing", "lacks-scan", "lacks-machine", "lacks-admin");
 
   const plain = window.fetch.bind(window);
+  window.SortRManage.plain = plain;       // for what belongs to the owner's own account (SortRLeft)
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url || String(input), location.href);
     if (url.origin !== location.origin) return plain(input, init);

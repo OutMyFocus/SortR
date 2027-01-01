@@ -168,6 +168,7 @@
   document.body.prepend(skip);
   try { if (localStorage.getItem("sortr-side") === "mini") root.classList.add("side-mini"); } catch (e) {}
   side.querySelector("[data-collapse]").onclick = () => {
+    root.classList.add("side-moves");
     const mini = root.classList.toggle("side-mini");
     try { localStorage.setItem("sortr-side", mini ? "mini" : ""); } catch (e) {}
   };
@@ -208,6 +209,46 @@
     if (on) subNav.scrollLeft = on.offsetLeft - (subNav.clientWidth - on.offsetWidth) / 2;   // on a phone the row can be wider than the screen
   }
   drawMenus();
+  // Card changes the last page had no answer for yet when it was left (collection.js): kept in
+  // this tab with the account they belong to, and sent from here in their order. One that did
+  // arrive isn't made twice (its `tap` id), so each stays here until it's answered.
+  const LEFT = "left-changes";
+  const left = now => {
+    try {
+      if (!now) return JSON.parse(sessionStorage.getItem(LEFT) || "[]");
+      if (now.length) sessionStorage.setItem(LEFT, JSON.stringify(now)); else sessionStorage.removeItem(LEFT);
+    } catch (e) { }
+    return now || [];
+  };
+  window.SortRLeft = {
+    sent: null,
+    keep(jobs) {
+      const member = window.SortRManage?.who?.username || "";
+      if (jobs.length) left([...left(), ...jobs.map(j => ({ ...j, member }))]);
+    },
+    send() {
+      if (!left().length) return;
+      const ask = window.SortRManage?.plain || window.fetch;
+      this.sent = (async () => {
+        for (let j; (j = left()[0]);) {
+          const headers = { "Content-Type": "application/json", ...(j.member ? { "X-Manage-Account": j.member } : {}) };
+          try { await ask(j.path, { method: "POST", headers, body: JSON.stringify(j.body) }); } catch (e) { return; }   // no signal: the next page tries
+          left(left().slice(1));
+        }
+      })();
+    },
+  };
+  window.SortRLeft.send();
+  // Room for a list that is still loading: as tall as it was the last time on this device, in
+  // --room (the page's CSS uses it while the list is empty).
+  window.SortRRoom = el => {
+    const key = `room:${location.pathname}#${el.id}`;      // (not mtg- or sortr-: it stays on this device)
+    try { const px = +localStorage.getItem(key); if (px) el.style.setProperty("--room", px + "px"); } catch (e) { }
+    addEventListener("pagehide", () => {
+      if (!el.firstElementChild || !el.offsetHeight) return;
+      try { localStorage.setItem(key, el.offsetHeight); } catch (e) { }
+    });
+  };
   root.classList.add("has-tab-bar");
   // Scrolling down a page tucks the tab bar away so there's more to read; scrolling up, or
   // reaching the bottom of the page, brings it back.

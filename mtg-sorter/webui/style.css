@@ -751,7 +751,9 @@ main:not(.home) > .welcome { margin-bottom: var(--gap); }
 .side { position: fixed; z-index: 30; top: 0; bottom: 0; left: 0; width: var(--side-w); display: flex; flex-direction: column; gap: 10px;
   padding: calc(16px + env(safe-area-inset-top)) 12px 14px max(12px, env(safe-area-inset-left)); background: var(--bg-side); border-right: 1px solid var(--line);
   transition: width var(--speed) var(--ease); }
-.has-shell body { padding-left: var(--side-w); transition: padding var(--speed) var(--ease); }
+.has-shell body { padding-left: var(--side-w); }
+/* Only when the sidebar is folded by its button: on every load, each page slid in from the left. */
+.side-moves body { transition: padding var(--speed) var(--ease); }
 .side-brand { display: flex; align-items: center; gap: 11px; padding: 4px 8px 10px; color: var(--text); text-decoration: none; }
 /* On a short screen the lower pages scroll: the thin scrollbar shows there are more. */
 .side-nav { flex: 1; overflow-y: auto; margin: 0 -6px; padding: 2px 6px; display: flex; flex-direction: column; gap: 10px; }

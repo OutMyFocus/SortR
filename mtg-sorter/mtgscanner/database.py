@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS extra_cards (
 );
 """
 
+# A card looked up by its name read the whole table, every printing ever made: 5 ms, and
+# Decks and the Wishlist do it for a hundred names.
+NAME_INDEX = "CREATE INDEX IF NOT EXISTS cards_by_name ON cards (name COLLATE NOCASE)"
+
 _COLUMNS = "id, name, set_code, set_name, collector_number, rarity, colors, price_usd, price_usd_foil"
 
 
@@ -99,6 +103,11 @@ def connect(path: Path) -> sqlite3.Connection:
     except BaseException:
         conn.close()   # not left open on a file that open_matcher is about to move away
         raise
+    try:
+        conn.execute(NAME_INDEX)
+        conn.commit()
+    except sqlite3.Error:
+        pass           # a read-only or full disk: names are found without it, slower
     return conn
 
 

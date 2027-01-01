@@ -33,8 +33,10 @@
     clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2400);
   }
 
+  // A small change goes on its way even if the page is left right after the tap (keepalive).
+  const posted = body => { const text = JSON.stringify(body); return { method: "POST", headers: { "Content-Type": "application/json" }, body: text, keepalive: text.length < 50000 }; };
   async function api(path, body) {
-    const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const r = await fetch(path, body === undefined ? {} : posted(body));
     const js = await r.json().catch(() => ({}));
     if (r.status === 401 && js.locked) { location.href = "/lock?next=" + encodeURIComponent(location.pathname); throw new Error("Locked"); }
     if (!r.ok) throw new Error(js.error || `Error ${r.status}`);
@@ -43,12 +45,70 @@
 
   let loadedAt = 0;
   async function load() {
+    if (queue.length) { reload = true; return; }   // changes on their way: read the list after them
+    reload = false;
     loadedAt = Date.now();
+    await window.SortRLeft?.sent;
     try { setData(await api("/api/collection")); }
     catch (e) { $("metaText").textContent = "Can't reach the scanner. Is the app running?"; document.querySelector(".meta").classList.add("down"); }
   }
 
+  // ---------- changing a card ----------
+  // A tap shows at once (change.js) and goes to the server in turn, one at a time, so ten taps
+  // in a row are ten changes. Its own numbers (the new price, the totals) go in once the last
+  // one is answered: put in earlier, they'd undo the taps after it for a moment.
+  const queue = [];
+  let reload = false;
+  async function change(path, body, { message, print, then } = {}) {
+    const { cards, keys } = SortRChange.apply(data.cards, body, print);
+    data.cards = cards;
+    if (keys[detailKey]) detailKey = keys[detailKey];
+    for (const [was, now] of Object.entries(keys)) if (picked.delete(was)) picked.add(now);
+    renderResults();
+    if (detailKey) renderDetail();
+    if (selecting) renderSelectBar();
+    // + + + on one card while an earlier tap is on its way goes as one change of three.
+    const wait = queue.length > 1 ? queue[queue.length - 1] : null;
+    if (wait && body.step && wait.body.step && wait.body.key === body.key && Math.abs(wait.body.step + body.step) <= 100) {
+      wait.body = { ...body, step: wait.body.step + body.step }; wait.message = message;
+      return;
+    }
+    const tap = Date.now().toString(36) + Math.random().toString(36).slice(2).padEnd(8, "0");
+    queue.push({ path, body, message, then, tap });
+    if (queue.length > 1) return;
+    const answers = [];
+    let failed = false;
+    while (queue.length) {
+      const job = queue[0];
+      try {
+        const js = await api(job.path, { ...job.body, brief: true, tap: job.tap });
+        if (js.again) reload = true; else answers.push(js);
+        const text = typeof job.message === "function" ? job.message(js) : job.message;
+        if (text) toast(text);
+      } catch (e) { failed = true; toast(e instanceof TypeError ? "No signal: that change wasn't saved" : e.message); }
+      queue.shift();
+      job.then?.();
+    }
+    let now = data.cards;
+    for (const js of answers) now = now && SortRChange.merge(now, js, js !== answers[answers.length - 1]);
+    const last = answers[answers.length - 1];
+    if (failed || reload || !now || !last) return load();
+    setData({ ...data, cards: now, summary: last.summary, history: last.history, places: last.places,
+      conditions: data.condOrder, languages: data.langOrder });
+  }
+  // Left with taps still unanswered: the next page sends them again (SortRLeft in shell.js), and
+  // the server makes each only once (its `tap` id). A closing page can't send them itself, nor
+  // know if the last one arrived: the browser drops its requests once sw.js looks after it.
+  addEventListener("pagehide", () => {
+    window.SortRLeft?.keep(queue.map(j => ({ path: j.path, body: { ...j.body, brief: true, tap: j.tap } })));
+    if (queue.length) reload = true;
+    queue.splice(1);
+  });
+  // Back on a page the browser had kept: show what was saved meanwhile.
+  addEventListener("pageshow", e => { if (e.persisted) { window.SortRLeft?.send(); if (!queue.length) load(); } });
+
   function setData(js) {
+    if (queue.length) { reload = true; return; }   // tapped meanwhile: this list may be from before that
     data = js;
     // Nothing saved yet: the first steps stand in for the numbers, charts and the empty list.
     const none = !(js.cards || []).length;
@@ -185,7 +245,6 @@
   };
   // A proxy: kept, but worth nothing to the collection (its price is the real card's)
   const proxyBadge = c => c.proxy ? '<span class="proxy-badge" title="Proxy: not counted in the value">PROXY</span>' : "";
-  const proxyKey = (key, on) => key.replace(/#proxy$/, "") + (on ? "#proxy" : "");
   const PICK_MARK = '<i class="pick-mark" aria-hidden="true"><svg><use href="#i-check"/></svg></i>';
   function tile(c, extra = "", sizes = "(max-width: 600px) 46vw, 170px") {
     const on = selecting && picked.has(c.key);
@@ -193,9 +252,31 @@
       <span class="art">${picture(c, sizes)}${c.qty > 1 ? `<span class="qty">×${c.qty}</span>` : ""}${c.foil ? '<span class="foil-badge">FOIL</span>' : ""}${badges(c)}${proxyBadge(c)}${selecting && !extra ? PICK_MARK : ""}</span>
       <b>${esc(c.name)}</b><span>${esc(c.set)} #${esc(c.number)}<em>${priceOf(c)}</em></span></button>`;
   }
+  // Cards into a box, keeping the ones that haven't changed: drawn all over again after every
+  // tap, each picture on the screen blinked.
+  const drawn = new WeakMap(), scrap = document.createElement("template");
+  function draw(box, cards, html) {
+    const before = new Map([...box.children].filter(el => drawn.has(el)).map(el => [el.dataset.key, el]));
+    let at = box.firstElementChild;
+    for (const c of cards) {
+      const text = html(c);
+      let el = before.get(c.key);
+      if (!el || drawn.get(el) !== text) {
+        scrap.innerHTML = text;
+        const fresh = scrap.content.firstElementChild, img = fresh.querySelector("img"), was = el?.querySelector("img");
+        if (img && was && img.src === was.src && img.srcset === was.srcset) img.replaceWith(was);
+        drawn.set(fresh, text);
+        if (el) { if (at === el) at = fresh; el.replaceWith(fresh); }
+        el = fresh;
+      }
+      if (el === at) at = at.nextElementSibling; else box.insertBefore(el, at);
+    }
+    while (at) { const next = at.nextElementSibling; at.remove(); at = next; }
+  }
   function renderTop() {
     const top = data.summary.top.map(byKey).filter(Boolean);
-    $("topStrip").innerHTML = top.length ? top.map(c => tile(c, " in-strip", "130px")).join("") : '<p class="none">Scan some cards and they show up here.</p>';
+    if (top.length) draw($("topStrip"), top, c => tile(c, " in-strip", "130px"));
+    else $("topStrip").innerHTML = '<p class="none">Scan some cards and they show up here.</p>';
   }
   $("topStrip").onclick = e => { const t = e.target.closest(".tile"); if (t) openDetail(t.dataset.key); };
 
@@ -350,11 +431,15 @@
     $("results").classList.toggle("is-binder", prefs.view === "binder" && shown.length > 0);
     if (!data.cards.length) $("results").innerHTML = `<p class="results-empty">No cards saved yet. Scan some on the <a href="/scan">Scanner</a>, or press <b>Add a card</b>.</p>`;
     else if (!shown.length) $("results").innerHTML = '<p class="results-empty">No cards match these filters.</p>';
-    else if (prefs.view === "grid") $("results").innerHTML = `<div class="results-grid">${page.map(c => tile(c)).join("")}</div>`;
+    else if (prefs.view === "grid") {
+      if (!$("results").querySelector(":scope > .results-grid")) $("results").innerHTML = '<div class="results-grid"></div>';
+      draw($("results").firstElementChild, page, c => tile(c));
+    }
     else if (prefs.view === "binder") renderBinder();
-    else $("results").innerHTML = `<div class="table-wrap"><table class="list"><thead><tr>
-        <th>Card</th><th class="hide-sm">Set</th><th class="hide-sm">Rarity</th><th>Copies</th><th class="num">Price</th><th class="num mtl-col" title="This exact printing at Face to Face Games, or at the next Montreal store that lists it">${window.Montreal && !Montreal.title.startsWith("Montreal") ? "Canada" : "Montreal"}</th><th class="num hide-sm">Value</th><th class="num hide-sm">Since scanned</th><th class="num hide-sm" title="What you paid for each, and the gain since">Paid</th><th class="hide-sm">Bin</th></tr></thead><tbody>
-      ${page.map(c => `<tr data-key="${esc(c.key)}"${selecting && picked.has(c.key) ? ' class="picked"' : ""}>
+    else {
+      if (!$("results").querySelector(":scope > .table-wrap")) $("results").innerHTML = `<div class="table-wrap"><table class="list"><thead><tr>
+        <th>Card</th><th class="hide-sm">Set</th><th class="hide-sm">Rarity</th><th>Copies</th><th class="num">Price</th><th class="num mtl-col" title="This exact printing at Face to Face Games, or at the next Montreal store that lists it">${window.Montreal && !Montreal.title.startsWith("Montreal") ? "Canada" : "Montreal"}</th><th class="num hide-sm">Value</th><th class="num hide-sm">Since scanned</th><th class="num hide-sm" title="What you paid for each, and the gain since">Paid</th><th class="hide-sm">Bin</th></tr></thead><tbody></tbody></table></div>`;
+      draw($("results").querySelector("tbody"), page, c => `<tr data-key="${esc(c.key)}"${selecting && picked.has(c.key) ? ' class="picked"' : ""}>
         <td class="card-cell">${c.image ? `<img class="thumb" src="${esc(small(c.image))}" alt="" loading="lazy">` : '<span class="thumb"></span>'}<span><span class="dotc" style="background:var(--mana-${esc(c.color)})" title="${esc(COLORS[c.color] ?? "")}"></span><span class="nm">${esc(c.name)}</span>${c.foil ? '<span class="foil-tag">foil</span>' : ""}${c.proxy ? '<span class="proxy-tag" title="Proxy: not counted in the value">proxy</span>' : ""}${c.condition !== "NM" || c.language !== "EN" ? `<span class="foil-tag cond-tag">${esc([c.condition !== "NM" ? c.condition : "", c.language !== "EN" ? c.language : ""].filter(Boolean).join(" · "))}</span>` : ""}${(c.tags || []).map(t => `<span class="tag-pill">${esc(t)}</span>`).join("")}<small class="sub show-sm">${esc(c.set)} #${esc(c.number)}</small></span></td>
         <td class="hide-sm">${esc(c.set)} #${esc(c.number)}</td>
         <td class="rar hide-sm">${esc(c.rarity)}</td>
@@ -364,7 +449,8 @@
         <td class="num hide-sm">${c.value == null ? "" : money(c.value)}</td>
         <td class="num chg hide-sm ${c.change > 0 ? "up" : c.change < 0 ? "down" : ""}">${c.change ? signed(c.change) : ""}</td>
         <td class="num hide-sm paid-cell">${c.paid == null ? "" : `${money(c.paid)}${c.gain ? `<small class="${c.gain > 0 ? "up" : "down"}">${signed(c.gain)}</small>` : ""}`}</td>
-        <td class="hide-sm"><span class="pill bin-${c.bin}">${c.bin}</span></td></tr>`).join("")}</tbody></table></div>`;
+        <td class="hide-sm"><span class="pill bin-${c.bin}">${c.bin}</span></td></tr>`);
+    }
     $("moreBtn").hidden = shown.length <= limit || prefs.view === "binder";
     $("moreBtn").textContent = `Show more (${(shown.length - limit).toLocaleString()} left)`;
   }
@@ -378,6 +464,7 @@
   // ---------- binder: the cards in 9-pocket pages, two side by side on a computer ----------
   const POCKETS = 9;
   const binderSpread = () => matchMedia("(min-width: 900px)").matches ? 2 : 1;
+  let binderHtml = "";
   function renderBinder(turn = "") {
     const pps = binderSpread(), per = POCKETS * pps;
     const pages = Math.max(1, Math.ceil(shown.length / POCKETS));
@@ -397,13 +484,24 @@
     const first = at * pps, last = Math.min(pages, first + pps);
     const label = last - first > 1 ? `Pages ${first + 1}–${last} of ${pages}` : `Page ${first + 1} of ${pages}`;
     const value = shown.slice(first * POCKETS, last * POCKETS).reduce((v, c) => v + (c.value || 0), 0);
-    $("results").innerHTML = `<div class="binder-wrap">
+    const html = `<div class="binder-wrap">
         <button class="binder-turn" data-turn="-1" aria-label="Page before" ${at ? "" : "disabled"}><svg><use href="#i-left"/></svg></button>
         <div class="binder${turn ? " turn-" + turn : ""}" style="--pps:${pps}">${Array.from({ length: pps }, (_, i) => sheet(first + i)).join("")}</div>
         <button class="binder-turn" data-turn="1" aria-label="Next page" ${at < spreads - 1 ? "" : "disabled"}><svg><use href="#i-right"/></svg></button>
       </div>
       <div class="binder-foot"><span><b>${label}</b> · ${money(value)} on ${last - first > 1 ? "these pages" : "this page"}</span>
         ${spreads > 1 ? `<input type="range" id="binderRange" min="1" max="${spreads}" value="${at + 1}" aria-label="Jump to a page">` : ""}</div>`;
+    if (turn || html !== binderHtml || !$("results").querySelector(".binder-wrap")) {
+      // The pictures that stay keep their place on the screen (see draw): no blink after a tap.
+      const had = new Map([...$("results").querySelectorAll(".pocket img")].map(i => [i.srcset, i]));
+      scrap.innerHTML = html;
+      for (const img of scrap.content.querySelectorAll(".pocket img")) {
+        const was = had.get(img.srcset);
+        if (was) { had.delete(img.srcset); img.replaceWith(was); }
+      }
+      $("results").replaceChildren(scrap.content);
+    }
+    binderHtml = html;
   }
   function turnBinder(d) {
     const per = POCKETS * binderSpread(), spreads = Math.ceil(shown.length / per);
@@ -452,6 +550,8 @@
     const key = el.dataset.key;
     if (picked.has(key)) picked.delete(key); else picked.add(key);
     const on = picked.has(key);
+    drawn.delete(el);           // not as it was drawn any more
+    binderHtml = "";
     el.classList.toggle("picked", on);
     if (el.hasAttribute("aria-pressed")) el.setAttribute("aria-pressed", on);
     renderSelectBar();
@@ -533,18 +633,10 @@
   };
 
   // message: the toast text, or a function of the answer that returns it.
-  async function edit(change, message) {
-    try {
-      const js = await api("/api/collection/edit", change);
-      setData(js);
-      const text = typeof message === "function" ? message(js) : message;
-      if (text) toast(text);
-    }
-    catch (e) { toast(e.message); load(); }
-  }
+  const edit = (body, message, print) => change("/api/collection/edit", body, { message, print });
   // After one fewer: say "Deleted" only if the card really is gone.
   function gone(js, c) {
-    const now = js.cards.find(x => x.key === c.key);
+    const now = js.changed.find(x => x.key === c.key);
     if (!now) return `Deleted ${c.name}`;
     return now.qty >= c.qty ? `More were saved since. You have ${now.qty} now.` : null;
   }
@@ -695,12 +787,7 @@
   };
   $("bPlaceInput").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("bPlaceSet").click(); } };
   $("bPlaceClear").onclick = () => bulk({ location: "" }, "No place for those now");
-  async function details(keys, change, message) {
-    try {
-      setData(await api("/api/collection/details", { keys, ...change }));
-      if (message) toast(message);
-    } catch (e) { toast(e.message); }
-  }
+  const details = (keys, what, message, then) => change("/api/collection/details", { keys, ...what }, { message, then });
   $("dCond").onclick = e => {
     const b = e.target.closest("[data-cond]"), c = byKey(detailKey); if (!b || !c) return;
     details([c.key], { condition: b.dataset.cond }, `Condition: ${data.conditions[b.dataset.cond]}`);
@@ -745,7 +832,7 @@
     $("bCond").innerHTML = condButtons(conds.size === 1 ? [...conds][0] : "", cards.some(c => c.mixed));
     $("bNote").textContent = `${cards.reduce((t, c) => t + c.qty, 0).toLocaleString()} cards. Each change is saved straight away.`;
   }
-  const bulk = (change, message) => details([...picked], change, message).then(() => { if (!$("bulk").hidden) renderBulk(); });
+  const bulk = (what, message) => { details([...picked], what, message, () => { if (!$("bulk").hidden) renderBulk(); }); if (!$("bulk").hidden) renderBulk(); };
   $("selEdit").onclick = openBulk;
   $("bTagAdd").onclick = () => {
     const t = $("bTagInput").value.replace(/,/g, " ").trim(); if (!t) return $("bTagInput").focus();
@@ -779,51 +866,45 @@
     } catch (e) { toast(e.message); }
   };
   window.COLLECTION = { reload: () => load() };
-  $("dPlus").onclick = () => { const c = byKey(detailKey); edit({ key: c.key, step: 1 }); };
+  $("dPlus").onclick = () => { const c = byKey(detailKey); if (c) edit({ key: c.key, step: 1 }); };
   $("dMinus").onclick = () => {
-    const c = byKey(detailKey);
+    const c = byKey(detailKey); if (!c) return;
     if (c.qty <= 1) return $("dDelete").click();
     edit({ key: c.key, step: -1 });
   };
   $("dFoil").onclick = () => {
-    const c = byKey(detailKey);
-    detailKey = c.key.replace(/#(foil|normal)(#proxy)?$/, (_, f, p) => (c.foil ? "#normal" : "#foil") + (p || ""));   // joins any copies already there
+    const c = byKey(detailKey); if (!c) return;
     edit({ key: c.key, foil: !c.foil }, c.foil ? "Marked as normal" : "Marked as foil");
   };
   // Proxy or real: the copies move to a key of their own (id#normal#proxy), joining any there
-  async function markProxy(keys, on, message) {
-    try {
-      const js = await api("/api/collection/details", { keys, proxy: on });
-      for (const k of keys) if (picked.delete(k)) picked.add(proxyKey(k, on));
-      if (detailKey && keys.includes(detailKey)) detailKey = proxyKey(detailKey, on);
-      setData(js); toast(message);
-      if (!$("bulk").hidden) renderBulk();
-    } catch (e) { toast(e.message); }
-  }
+  const markProxy = (keys, on, message) => {
+    details(keys, { proxy: on }, message, () => { if (!$("bulk").hidden) renderBulk(); });
+    if (!$("bulk").hidden) renderBulk();
+  };
   $("dProxy").onclick = () => {
     const c = byKey(detailKey); if (!c) return;
     markProxy([c.key], !c.proxy, c.proxy ? "Marked as the real card" : "Marked as a proxy: not counted in the value");
   };
   $("dDelete").onclick = () => {
-    const c = byKey(detailKey);
+    const c = byKey(detailKey); if (!c) return;
     if (!confirm(`Delete all ${c.qty} of ${c.name} (${c.set}${c.foil ? " foil" : ""}) from the collection?`)) return;
     // seen: the server refuses if more were saved since, so none are deleted unseen.
     closeModal("detail"); edit({ key: c.key, delete: true, seen: c.qty }, `Deleted ${c.name}`);
   };
+  let prints = [];
   $("dPrintings").onclick = async () => {
-    const c = byKey(detailKey), list = $("dPrintList");
+    const c = byKey(detailKey), list = $("dPrintList"); if (!c) return;
     list.hidden = false; list.innerHTML = '<p class="sub">Looking up every printing…</p>';
     try {
-      const prints = await api(`/api/printings?name=${encodeURIComponent(c.name)}&foil=${c.foil ? 1 : 0}`);
+      prints = await api(`/api/printings?name=${encodeURIComponent(c.name)}&foil=${c.foil ? 1 : 0}`);
       list.innerHTML = `<p class="sub">Pick the printing you really have:</p><div class="print-grid">` + prints.map(p => tile({ ...p, key: p.id, qty: 1, foil: c.foil }, p.id === c.id ? " is-current in-print" : " in-print", "110px")).join("") + "</div>";
     } catch (e) { list.innerHTML = `<p class="sub">${esc(e.message)}</p>`; }
   };
   $("dPrintList").onclick = e => {
     const t = e.target.closest(".tile"), c = byKey(detailKey);
-    if (!t || t.dataset.key === c.id) return;
-    detailKey = `${t.dataset.key}#${c.foil ? "foil" : "normal"}${c.proxy ? "#proxy" : ""}`;
+    if (!t || !c || t.dataset.key === c.id) return;
     $("dPrintList").hidden = true;
-    edit({ key: c.key, printing: t.dataset.key }, "Printing changed");
+    edit({ key: c.key, printing: t.dataset.key }, "Printing changed", prints.find(p => p.id === t.dataset.key));
   };
 
   // ---------- add a card by hand ----------

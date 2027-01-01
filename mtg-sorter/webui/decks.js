@@ -4,6 +4,7 @@
 // be shown to someone without an account through a link.
 (() => {
   const $ = id => document.getElementById(id);
+  window.SortRRoom?.($("savedDecks"));
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const money = v => v == null ? "–" : window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   // (The owner in a member's account, manage.js, has a separate draft for it.)

@@ -21,6 +21,7 @@ import json
 import math
 import shutil
 import threading
+from collections import OrderedDict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -208,7 +209,7 @@ def holdings(rows: list[dict], matcher, vault=None, live=None) -> list[dict]:
         w = g["where"].setdefault(place.lower(), [place, 0])
         w[1] += qty(r)
 
-    rules = sort_rules.no_trades(sort_rules.load())   # once, not once a card
+    rules = sort_rules.ready(sort_rules.no_trades(sort_rules.load()))   # once, not once a card
     place = region.current()    # whose money and stores, the same
     counting = sort_rules.uses(rules, "copies")
     seen: dict[str, int] = {}
@@ -894,10 +895,27 @@ def add_collection_routes(app, scanner, web_dir):
             rows = read_rows(accounts.collection_csv())
         return holdings(rows, scanner.matcher, scanner.vault, getattr(scanner, "live", None))
 
-    def everything():
+    def names_of(keys) -> set[str]:
+        """The names of these printings in the collection, for `only` below: asked before a
+        change, as a deleted card has no name after it."""
+        ids = {split_key(str(k))[0] for k in keys}
+        return {sort_rules.name_key(r.get("Name")) for r in read_rows(accounts.collection_csv()) if row_id(r) in ids}
+
+    def everything(only: set[str] | None = None):
+        """The whole collection. With `only` (names), a short answer for a page that has the
+        rest already: every printing of those names as it is now, and the new totals. On a
+        phone that is 2 KB a tap in place of 200."""
         items = current()
         add_trends(items, note_card_prices(items))
         summary = summarize(items)
+        if only is not None:
+            return jsonify({
+                "changed": [i for i in items if sort_rules.name_key(i["name"]) in only],
+                "names": sorted(only),
+                "summary": summary,
+                "history": note_value(summary),
+                "places": _place_names(),
+            })
         live = getattr(scanner, "live", None)
         return jsonify({
             "cards": items,
@@ -945,10 +963,29 @@ def add_collection_routes(app, scanner, web_dir):
             raise ValueError(f"{what} must be a whole number from {low} to {high}")
         return int(value)
 
+    done: OrderedDict[tuple[str, str], bool] = OrderedDict()
+
+    def sent_before(js: dict) -> bool:
+        """Whether this very tap (its `tap` id) already came in: a page that was left can't
+        know if its last one arrived, so the next page sends it again. Ask it with the locks
+        held."""
+        tap = js.get("tap")
+        if not isinstance(tap, str) or not 8 <= len(tap) <= 64:
+            return False
+        mark = (str(accounts.collection_csv()), tap)
+        if mark in done:
+            return True
+        done[mark] = True
+        if len(done) > 5000:
+            done.popitem(last=False)
+        return False
+
     @app.post("/api/collection/edit")
     def collection_edit():
         """Change one printing: {key, step} (one more or fewer than there are now) /
         {key, qty} / {key, foil} / {key, printing: id} / {key, delete: true, seen}.
+        With brief: true the answer is only what changed (everything, `only`).
+        With tap (an id of its own) the same change sent twice is made once.
         With seen (the count the page showed), a delete is refused when more copies were
         saved since, so they aren't deleted unseen."""
         js = body()
@@ -968,7 +1005,10 @@ def add_collection_routes(app, scanner, web_dir):
             else:
                 new_price = None
             with scanner.lock, COLLECTION_LOCK:
+                if sent_before(js):
+                    return jsonify(again=True)
                 path = accounts.collection_csv()
+                only = names_of([key]) if js.get("brief") is True else None
                 if js.get("delete"):
                     if js.get("seen") is not None:
                         seen = whole(js["seen"], 0, 1_000_000, "seen")
@@ -992,7 +1032,7 @@ def add_collection_routes(app, scanner, web_dir):
             return jsonify({"error": str(e) or "Bad request"}), 400
         if not ok:
             return jsonify({"error": "That card isn't in the collection any more"}), 404
-        return everything()
+        return everything(only)
 
     @app.post("/api/collection/delete")
     def collection_delete():
@@ -1042,7 +1082,7 @@ def add_collection_routes(app, scanner, web_dir):
         """Condition, language, price paid, tags and proxy, for one card or many (Select):
         {keys: [...], condition: "LP", language: "JA", paid: 4.5 (null clears it),
         tags: [...] (the whole list), add_tag: "...", remove_tag: "...",
-        proxy: true (they're proxies) or false (real cards)}."""
+        proxy: true (they're proxies) or false (real cards), brief: true (a short answer)}."""
         js = body()
         keys = js.get("keys")
         if not isinstance(keys, list) or not keys or len(keys) > 20_000:
@@ -1093,12 +1133,15 @@ def add_collection_routes(app, scanner, web_dir):
             return jsonify({"error": "Nothing to change"}), 400
         try:
             with scanner.lock, COLLECTION_LOCK:
+                if sent_before(js):
+                    return jsonify(again=True)
+                only = names_of(keys) if js.get("brief") is True else None
                 found = set_details(accounts.collection_csv(), [str(k) for k in keys], **change)
         except ValueError:
             return jsonify({"error": "Unknown card"}), 400
         if not found:
             return jsonify({"error": "Those cards aren't in the collection any more"}), 404
-        return everything()
+        return everything(only)
 
     @app.post("/api/collection/add")
     def collection_add():

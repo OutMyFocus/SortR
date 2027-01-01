@@ -160,3 +160,6 @@
 .save-bar:not(.dirty) { position: static; background: none; border: 0; box-shadow: none; padding-block: 0; }
 .setups #resetBtn { margin-top: 10px; }
 @media (max-width: 600px) { .bin-open .o-head { flex-wrap: wrap; } .bin-open .o-head .field { order: 3; flex-basis: 100%; } .bin-open .o-head [data-close] { margin-left: auto; } }
+
+/* As tall as it was last time (shell.js, SortRRoom) while it loads, so what comes after doesn't jump. */
+#rules:empty { min-height: var(--room, 0); }

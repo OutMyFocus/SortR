@@ -18,7 +18,7 @@ def preview(rules: dict, items: list[dict], taken: dict | None = None, live=None
     for wanted_summary. Copies are counted one by one, so "copies beyond 4" sends the
     fifth and later copies of a card on."""
     from .database import Card
-    rules = sort_rules.no_trades(rules)
+    rules = sort_rules.ready(sort_rules.no_trades(rules))   # looked up once, not once a card
     out = {str(b): {"cards": 0, "value": 0.0, "examples": []} for b in sort_rules.BINS}
     hits = [0] * len(rules["rules"])
     want = sort_rules.wanted_counts(rules)

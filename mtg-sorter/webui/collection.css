@@ -441,3 +441,6 @@ html.viewing .copy-details { pointer-events: none; }
 /* a search box lights up as one piece, not a second frame inside it */
 .search input:focus { outline: none; box-shadow: none; }
 .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 35%, transparent); }
+
+/* Room for the cards while they load, so what comes after doesn't jump down. */
+#results:empty { min-height: 80vh; }

@@ -581,3 +581,6 @@ main.shared { padding-top: 16px; }
 .fnd-deck details { margin-top: 14px; }
 .fnd-deck summary { cursor: pointer; color: var(--muted); font-size: .88rem; padding: 6px 0; }
 @media (max-width: 640px) { .fnd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fnd-head .actions { margin-left: 0; width: 100%; } .fnd-head .actions .btn { flex: 1; } }
+
+/* As tall as it was last time (shell.js, SortRRoom) while it loads, so what comes after doesn't jump. */
+#savedDecks:empty { min-height: var(--room, 0); }

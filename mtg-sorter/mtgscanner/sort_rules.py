@@ -1042,6 +1042,13 @@ def resolve(rules: dict, collection: Path | None = None) -> dict:
     return out
 
 
+def ready(rules: dict) -> dict:
+    """The rules with everything they look up written in (resolve), for listing many cards at
+    once. Without this each card looked up the decks, the wishlist and the other members'
+    decks again: over half the time a collection of 2,000 cards took to open."""
+    return resolve(rules if uses(rules, "finds") else {"finds": {}, **rules})
+
+
 def finds_for(rules: dict) -> dict | None:
     """What the decks of whoever is acting could use, and those of the members these rules
     look for (deck_finds.py). None when there are no decks to look for."""

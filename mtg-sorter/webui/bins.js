@@ -1,6 +1,7 @@
 // The Bins page: rules for which bin each card goes into (any mix of conditions), with a live preview.
 (() => {
   const $ = id => document.getElementById(id);
+  window.SortRRoom?.($("rules"));
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const money = v => window.sortrMoney ? window.sortrMoney(v) : "$" + Number(v || 0).toFixed(2);
   const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", M: "Multicolor", C: "Colorless" };
